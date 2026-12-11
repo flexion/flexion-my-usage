@@ -97,6 +97,10 @@ function record(overrides: Partial<CliDeps> = {}): Recorded {
 		opened: undefined,
 		deps: {
 			nodeVersion: NODE_FLOOR.join("."),
+			readPackageJson: async () => {
+				r.calls.push("readPackageJson");
+				return '{"name":"@flexion.us/my-usage","version":"1.2.3"}';
+			},
 			loadAssets: async () => {
 				r.calls.push("loadAssets");
 				return FILES;
@@ -261,6 +265,79 @@ describe("runCli: flags", () => {
 		expect(r.stdout).toBe(USAGE);
 		expect(r.stderr).toBe("");
 		expect(r.calls).toEqual([]);
+	});
+
+	it.each([["--version"], ["-v"]])(
+		"%s prints the package version and a newline to stdout, exits 0, and starts no scan, price fetch, server or browser",
+		async (flag) => {
+			const r = record();
+			expect(await runCli([flag], r.deps)).toBe(EXIT_OK);
+			expect(r.stdout).toBe("1.2.3\n");
+			expect(r.stderr).toBe("");
+			// Every other dep records itself in `calls` (loadAssets, discover, read, price, serve,
+			// openBrowser), so this list being only the package.json read is the proof none ran.
+			expect(r.calls).toEqual(["readPackageJson"]);
+		},
+	);
+
+	it("--version needs nothing the Node floor provides, so it works on an older Node", async () => {
+		const r = record({ nodeVersion: "18.0.0" });
+		expect(await runCli(["--version"], r.deps)).toBe(EXIT_OK);
+		expect(r.stdout).toBe("1.2.3\n");
+		expect(r.stderr).toBe("");
+	});
+
+	it.each([
+		[["--help", "--version"]],
+		[["--version", "--help"]],
+		[["-v", "-h"]],
+	])("%j prints the help, not the version: --help wins", async (argv) => {
+		const r = record();
+		expect(await runCli(argv, r.deps)).toBe(EXIT_OK);
+		expect(r.stdout).toBe(USAGE);
+		expect(r.stderr).toBe("");
+		expect(r.calls).toEqual([]);
+	});
+
+	it.each([["--no-open"], ["--refresh-prices"]])(
+		"--version with another valid flag (%s) still just prints the version, with no scan or price fetch",
+		async (flag) => {
+			const r = record();
+			expect(await runCli([flag, "--version"], r.deps)).toBe(EXIT_OK);
+			expect(r.stdout).toBe("1.2.3\n");
+			expect(r.stderr).toBe("");
+			expect(r.calls).toEqual(["readPackageJson"]);
+		},
+	);
+
+	it("--version with an unknown flag is still a usage error (exit 2) and reads nothing", async () => {
+		const r = record();
+		expect(await runCli(["--version", "--bogus"], r.deps)).toBe(EXIT_USAGE);
+		expect(r.stderr).toContain("--bogus");
+		expect(r.stdout).toBe("");
+		expect(r.calls).toEqual([]);
+	});
+
+	it("--version when package.json can't be read names the problem on stderr, exits 1, prints nothing to stdout", async () => {
+		const r = record({
+			readPackageJson: async () => {
+				throw new Error("ENOENT: no such file");
+			},
+		});
+		expect(await runCli(["--version"], r.deps)).toBe(EXIT_FAILURE);
+		expect(r.stderr).toBe(
+			"my-usage: couldn't read its own version (ENOENT: no such file)\n",
+		);
+		expect(r.stdout).toBe("");
+		expect(r.calls).toEqual([]);
+	});
+
+	it("--version when package.json has no usable version fails the same way", async () => {
+		const r = record({ readPackageJson: async () => '{"name":"x"}' });
+		expect(await runCli(["--version"], r.deps)).toBe(EXIT_FAILURE);
+		expect(r.stderr).toContain("couldn't read its own version");
+		expect(r.stderr).toContain('no "version" string');
+		expect(r.stdout).toBe("");
 	});
 
 	it("a bad flag prints the usage error to stderr, exits 2, and does nothing else", async () => {

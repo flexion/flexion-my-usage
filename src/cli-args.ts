@@ -11,6 +11,11 @@ import { parseArgs as nodeParseArgs } from "node:util";
 export interface CliOptions {
 	/** Print USAGE and exit without doing anything else. */
 	help: boolean;
+	/**
+	 * Print the package version and exit without doing anything else. When `help` is also set,
+	 * help wins (runCli checks it first).
+	 */
+	version: boolean;
 	/** Force a refetch of the LiteLLM price table instead of using the cached copy. */
 	refreshPrices: boolean;
 	/**
@@ -46,6 +51,7 @@ Options:
   --refresh-prices    Refetch the LiteLLM price table instead of using the cached copy
   --no-price-refresh  Skip the automatic refresh of a stale price cache (--refresh-prices still forces one)
   -h, --help          Show this help
+  -v, --version       Print the version and exit
 `;
 
 const MAX_PORT = 65535;
@@ -60,6 +66,7 @@ export function parsePort(raw: string): number | undefined {
 export function parseCliArgs(argv: readonly string[]): ParsedArgs {
 	let values: {
 		help?: boolean;
+		version?: boolean;
 		"refresh-prices"?: boolean;
 		"no-price-refresh"?: boolean;
 		"no-open"?: boolean;
@@ -70,6 +77,7 @@ export function parseCliArgs(argv: readonly string[]): ParsedArgs {
 			args: [...argv],
 			options: {
 				help: { type: "boolean", short: "h" },
+				version: { type: "boolean", short: "v" },
 				"refresh-prices": { type: "boolean" },
 				"no-price-refresh": { type: "boolean" },
 				"no-open": { type: "boolean" },
@@ -103,6 +111,7 @@ export function parseCliArgs(argv: readonly string[]): ParsedArgs {
 		ok: true,
 		options: {
 			help: values.help === true,
+			version: values.version === true,
 			refreshPrices: values["refresh-prices"] === true,
 			noPriceRefresh: values["no-price-refresh"] === true,
 			open: values["no-open"] !== true,

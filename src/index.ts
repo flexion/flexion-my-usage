@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import { openBrowser, spawnDetached } from "./browser.js";
 import { runCli } from "./cli.js";
@@ -18,6 +19,10 @@ import { loadStaticFiles } from "./web-assets.js";
 // SIGTERM closes it (see server.ts), and exits with the code set here.
 process.exitCode = await runCli(process.argv.slice(2), {
 	nodeVersion: process.versions.node,
+	// dist/index.js sits one directory below the package root, so ../package.json is the one npm
+	// puts in the tarball (always, whatever "files" says) - and the one a checkout has.
+	readPackageJson: () =>
+		readFile(new URL("../package.json", import.meta.url), "utf8"),
 	discover: () => opencodeSource.discover(),
 	read: (handle) => opencodeSource.read(handle),
 	price: (rows, options) => price(rows, options),

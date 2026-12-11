@@ -6,6 +6,7 @@ import { parseCliArgs, parsePort, USAGE } from "./cli-args.js";
 
 const DEFAULTS = {
 	help: false,
+	version: false,
 	refreshPrices: false,
 	noPriceRefresh: false,
 	open: true,
@@ -30,6 +31,27 @@ describe("parseCliArgs: each flag", () => {
 		expect(parseCliArgs(["-h"])).toEqual({
 			ok: true,
 			options: { ...DEFAULTS, help: true },
+		});
+	});
+
+	it("--version", () => {
+		expect(parseCliArgs(["--version"])).toEqual({
+			ok: true,
+			options: { ...DEFAULTS, version: true },
+		});
+	});
+
+	it("-v is --version", () => {
+		expect(parseCliArgs(["-v"])).toEqual({
+			ok: true,
+			options: { ...DEFAULTS, version: true },
+		});
+	});
+
+	it("--help and --version together set both; runCli decides that help wins", () => {
+		expect(parseCliArgs(["--help", "--version"])).toEqual({
+			ok: true,
+			options: { ...DEFAULTS, help: true, version: true },
 		});
 	});
 
@@ -101,6 +123,7 @@ describe("parseCliArgs: each flag", () => {
 			ok: true,
 			options: {
 				help: false,
+				version: false,
 				refreshPrices: true,
 				noPriceRefresh: true,
 				open: false,
@@ -146,6 +169,7 @@ describe("parseCliArgs: usage errors", () => {
 
 	it("a boolean flag given a value", () => {
 		expectUsageError(["--help=true"], "--help");
+		expectUsageError(["--version=1"], "--version");
 	});
 
 	it.each([
@@ -207,6 +231,7 @@ describe("USAGE", () => {
 			"--refresh-prices",
 			"--no-price-refresh",
 			"-h, --help",
+			"-v, --version",
 		]) {
 			expect(USAGE).toContain(flag);
 		}

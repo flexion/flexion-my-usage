@@ -299,12 +299,16 @@ describe("runCli: flags", () => {
 		expect(r.calls).toEqual([]);
 	});
 
-	it("--version with another valid flag still just prints the version", async () => {
-		const r = record();
-		expect(await runCli(["--no-open", "--version"], r.deps)).toBe(EXIT_OK);
-		expect(r.stdout).toBe("1.2.3\n");
-		expect(r.calls).toEqual(["readPackageJson"]);
-	});
+	it.each([["--no-open"], ["--refresh-prices"]])(
+		"--version with another valid flag (%s) still just prints the version, with no scan or price fetch",
+		async (flag) => {
+			const r = record();
+			expect(await runCli([flag, "--version"], r.deps)).toBe(EXIT_OK);
+			expect(r.stdout).toBe("1.2.3\n");
+			expect(r.stderr).toBe("");
+			expect(r.calls).toEqual(["readPackageJson"]);
+		},
+	);
 
 	it("--version with an unknown flag is still a usage error (exit 2) and reads nothing", async () => {
 		const r = record();

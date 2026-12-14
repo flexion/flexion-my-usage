@@ -60,6 +60,14 @@ The opencode reader (`src/sources/opencode.ts`) and the price table (`src/pricin
 - If logic needs I/O (for example, cache-then-fetch with an offline fallback), take the dependency as an option we own (the price table takes `fetch`, `cacheDir`, `env`). Tests pass a fake or a temp directory.
 - A humble file stays excluded only while it stays logic-free. If it grows a branch or a transform, split it or remove it from `coverage.exclude` and cover it.
 
+## Where the Beads store syncs
+
+This repository is public, so its issue database is not stored here. `sync.remote` in `.beads/config.yaml` points the Beads store at the private repository `flexion/flexion-my-usage-beads` (`git+https://github.com/flexion/flexion-my-usage-beads.git`). This overrides the "your git remote" wording in the managed Beads blocks below.
+
+- A fresh clone gets the store with `bd bootstrap`. That needs read access to the private repository.
+- `bd dolt push` sends your changes there.
+- This public repository gets no Dolt remote and no `refs/dolt/data`.
+
 <!-- BEGIN BEADS INTEGRATION v:1 profile:minimal hash:1105d646 -->
 ## Beads Issue Tracker
 

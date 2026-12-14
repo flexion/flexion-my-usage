@@ -11,6 +11,7 @@
 import { aggregateDaily } from "./aggregate.js";
 import { parseCliArgs, USAGE } from "./cli-args.js";
 import { NODE_FLOOR, nodeUpgradeMessage } from "./node-version.js";
+import { parsePackageVersion } from "./package-version.js";
 import type { PricedRow } from "./pricing.js";
 import type { RunningServer, Site, StaticFile } from "./server.js";
 import type { NormalizedUsageRow, SourceHandle } from "./sources/types.js";
@@ -19,6 +20,8 @@ import { usagePayloadJson } from "./usage-payload.js";
 export interface CliDeps {
 	/** `process.versions.node` for real; any "X.Y.Z" string in tests. */
 	nodeVersion: string;
+	/** The text of the package.json that ships with this program (see src/index.ts). */
+	readPackageJson(): Promise<string>;
 	discover(): Promise<SourceHandle[]>;
 	read(handle: SourceHandle): Promise<NormalizedUsageRow[]>;
 	price(
@@ -97,6 +100,19 @@ export async function runCli(
 	const { options } = parsed;
 	if (options.help) {
 		deps.stdout(USAGE);
+		return EXIT_OK;
+	}
+	// After --help (help wins when both are given) and before everything else: the version needs
+	// no Node floor, no database, no price table, no server and no browser.
+	if (options.version) {
+		try {
+			deps.stdout(`${parsePackageVersion(await deps.readPackageJson())}\n`);
+		} catch (error) {
+			deps.stderr(
+				`my-usage: couldn't read its own version (${errorMessage(error)})\n`,
+			);
+			return EXIT_FAILURE;
+		}
 		return EXIT_OK;
 	}
 

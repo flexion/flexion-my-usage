@@ -13,7 +13,7 @@
 // drawn chart depend on frame timing, which is also what made it untestable deterministically
 // in jsdom, and a page read once over loopback gains nothing from the motion. The pie doesn't
 // animate in either.
-import { useState } from "react";
+import { type RefObject, useCallback, useRef, useState } from "react";
 import {
 	Bar,
 	BarChart,
@@ -117,7 +117,9 @@ function DayJumpInput({
 	onDaySelect,
 	first,
 	last,
+	inputRef,
 }: {
+	inputRef: RefObject<HTMLInputElement | null>;
 	selectedDay: string | null;
 	onDaySelect: (day: string | null) => void;
 	first: string;
@@ -135,6 +137,7 @@ function DayJumpInput({
 		>
 			Jump to day
 			<input
+				ref={inputRef}
 				type="date"
 				value={selectedDay ?? ""}
 				min={first}
@@ -171,7 +174,7 @@ function DrillDownHint({ selectedDay }: { selectedDay: string | null }) {
 					{" "}
 					Showing{" "}
 					<strong style={{ color: "var(--color-text)" }}>{selectedDay}</strong>{" "}
-					- click it again to close.
+					- click it again or press Escape to close.
 				</>
 			)}
 		</p>
@@ -194,11 +197,14 @@ export function DailyCostSection({
 	const [metric, setMetric] = useState<Metric>("cost");
 	const [hoveredKey, setHoveredKey] = useState<string | null>(null);
 	const [selectedDay, setSelectedDay] = useState<string | null>(null);
+	const dayInput = useRef<HTMLInputElement>(null);
 
 	const fmt = metricFormatters(metric);
 	const first = (days[0] as DayBucket).day;
 	const last = (days[days.length - 1] as DayBucket).day;
 	const detail = days.find((day) => day.day === selectedDay);
+
+	const closeDetail = useCallback(() => setSelectedDay(null), []);
 
 	// A bar click toggles that day's detail: clicking the open day again closes it.
 	const onBarClick = (item: { payload?: unknown }) => {
@@ -269,6 +275,7 @@ export function DailyCostSection({
 					<DayJumpInput
 						selectedDay={selectedDay}
 						onDaySelect={setSelectedDay}
+						inputRef={dayInput}
 						first={first}
 						last={last}
 					/>
@@ -385,7 +392,8 @@ export function DailyCostSection({
 				<DayDetail
 					day={detail}
 					labelFor={labelFor}
-					onClose={() => setSelectedDay(null)}
+					onClose={closeDetail}
+					fallbackFocus={dayInput}
 				/>
 			)}
 		</Card>

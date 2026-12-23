@@ -7,8 +7,9 @@
 // actually wired to a proxy - but it cannot decide (and must not be asked to decide) every
 // NO_PROXY form, case rule and precedence rule, because outcomes there depend on whatever
 // transport mechanism the eventual implementation uses. Node's built-in env-proxy support
-// (NODE_USE_ENV_PROXY) is startup-only and unavailable at this repo's Node floor
-// (engines.node ">=22.13.0" in package.json; added in Node 22.21.0 per the prior review round),
+// (NODE_USE_ENV_PROXY) is startup-only and not usable here
+// (engines.node ">=26.13.0" in package.json; it was added in Node 22.21.0 but cannot be turned on
+// from inside a running process),
 // so the only viable implementation is a hand-rolled CONNECT tunnel in pricing-table.ts - a file
 // the coverage gate never excludes. Every NO_PROXY/HTTP(S)_PROXY form below is therefore
 // specified here, against plain inputs, so whichever transport the implementer builds only has

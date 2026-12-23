@@ -93,7 +93,7 @@ const V2_ASSISTANT_USAGE_CANDIDATES_QUERY = `
 
 type SqliteModule = typeof import("node:sqlite");
 
-// node:sqlite prints an ExperimentalWarning on import in Node 22.x. Suppress exactly that
+// node:sqlite prints an ExperimentalWarning on import in some Node versions (22.x). Suppress exactly that
 // warning while importing (see sqlite-warning.ts), leave every other warning alone, and
 // import once so concurrent reads never nest the temporary patch. Loaded lazily so users who
 // never touch opencode never load it.
@@ -273,7 +273,7 @@ function isReadonlyDirectoryError(error: unknown): boolean {
 	return (error as { errcode?: unknown }).errcode === SQLITE_READONLY_DIRECTORY;
 }
 
-// On this repo's Node floor (22.13.x), node:sqlite's StatementSync.all() is typed as
+// On Node 22.13.x (this repo's floor before 26.13.0), node:sqlite's StatementSync.all() is typed as
 // unknown[] (@types/node's own sqlite.d.ts only types SELECT rows as
 // Record<string, SQLOutputValue>[] starting with the 22.14 line). Every row SQLite actually
 // returns is a plain object keyed by column name, so this narrows the real runtime shape
@@ -474,7 +474,7 @@ export const opencodeSource = {
 			//
 			// An immutable=1 URI open was tried here and reverted: it works on newer Node, but
 			// node:sqlite's DatabaseSync did not accept file: URI locations at all until after
-			// this repo's Node floor (22.13.0, where even a bare file: URI with no query string
+			// this repo's former Node floor (22.13.0, where even a bare file: URI with no query string
 			// fails with "unable to open database file" - confirmed directly against that
 			// engine). A fix this repo's own CI Node-floor job cannot pass is not a fix; name
 			// the cause and the remedy instead.

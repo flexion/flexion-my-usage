@@ -263,7 +263,7 @@ describe("loadPriceTable: defaults for what the caller does not inject", () => {
 // right value, but nothing before myusage-4yx proved the real transport actually dials it.
 describe("loadPriceTable: HTTPS_PROXY (real fetch, local proxy fixture)", () => {
 	// Loopback CONNECT + 502 + socket close is sub-25ms in practice (confirmed directly on
-	// Node 22.13.0/Linux, this repo's actual floor), so 2000ms leaves ample margin for a
+	// Node 22.13.0/Linux, this repo's former floor), so 2000ms leaves ample margin for a
 	// correctly-proxied request while bounding how long an unrouted request spends reaching
 	// the real host before its own AbortSignal cancels it. This number is not standing in for
 	// a real prior incident: this test once failed deterministically on CI regardless of the

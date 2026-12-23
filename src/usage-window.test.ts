@@ -50,16 +50,17 @@ describe("windowDayCount", () => {
 		else process.env.TZ = ambientTz;
 	});
 
-	const midMonth = new Date(2026, 2, 15, 12);
+	// A function, not a value: built inside each test, after beforeEach has set TZ.
+	const midMonth = () => new Date(2026, 2, 15, 12);
 
 	it("rolling windows are their own length, whatever the date", () => {
-		expect(windowDayCount("7d", midMonth)).toBe(7);
-		expect(windowDayCount("30d", midMonth)).toBe(30);
-		expect(windowDayCount("90d", midMonth)).toBe(90);
+		expect(windowDayCount("7d", midMonth())).toBe(7);
+		expect(windowDayCount("30d", midMonth())).toBe(30);
+		expect(windowDayCount("90d", midMonth())).toBe(90);
 	});
 
 	it("month to date counts the local calendar days from the 1st through today", () => {
-		expect(windowDayCount("mtd", midMonth)).toBe(15);
+		expect(windowDayCount("mtd", midMonth())).toBe(15);
 		// Just after local midnight on the 1st: one day, however the instant reads in UTC.
 		expect(windowDayCount("mtd", new Date(2026, 2, 1, 0, 5))).toBe(1);
 		// 20:00 on 28 February in New York is already 1 March in UTC.

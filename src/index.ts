@@ -5,10 +5,14 @@ import { openBrowser, spawnDetached } from "./browser.js";
 import { runCli } from "./cli.js";
 import { price } from "./pricing.js";
 import { LOOPBACK_HOST, startServer } from "./server.js";
+import { claudeSource } from "./sources/claude.js";
+import { combineSources } from "./sources/combine.js";
 import { opencodeSource } from "./sources/opencode.js";
 import { loadStaticFiles } from "./web-assets.js";
 
-// Composition root, and nothing else: hands the real world - process, the opencode reader, the
+const sources = combineSources([opencodeSource, claudeSource]);
+
+// Composition root, and nothing else: hands the real world - process, the opencode and Claude Code readers, the
 // price table, the frontend build, a node:http server, a browser launcher - to runCli
 // (src/cli.ts), which holds every decision and is covered at 100%. This file is excluded from
 // the coverage gate as a humble object (vitest.config.ts) and scanned by scripts/branch-guard.ts
@@ -23,8 +27,8 @@ process.exitCode = await runCli(process.argv.slice(2), {
 	// puts in the tarball (always, whatever "files" says) - and the one a checkout has.
 	readPackageJson: () =>
 		readFile(new URL("../package.json", import.meta.url), "utf8"),
-	discover: () => opencodeSource.discover(),
-	read: (handle) => opencodeSource.read(handle),
+	discover: () => sources.discover(),
+	read: (handle) => sources.read(handle),
 	price: (rows, options) => price(rows, options),
 	// dist/web/, next to this file once built (see vite.web.config.ts). Run from source (tsx on
 	// src/index.ts) this would point at src/web/ - the frontend's unbuilt source, which a browser

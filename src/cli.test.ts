@@ -380,9 +380,10 @@ describe("runCli: no data", () => {
 		// Hardcoded, not built from the imported NO_DATA_HINT constant (myusage-4xu.76): a
 		// self-comparison against the same constant would still pass if its wording were gutted.
 		expect(r.stderr).toBe(
-			"my-usage: no opencode database found - looked under $XDG_DATA_HOME/opencode (or " +
-				"~/.local/share/opencode when XDG_DATA_HOME is unset). If opencode keeps its data " +
-				"somewhere else, point OPENCODE_DB at the file.\n",
+			"my-usage: no usage data found - looked for opencode under $XDG_DATA_HOME/opencode (or " +
+				"~/.local/share/opencode when XDG_DATA_HOME is unset) and for Claude Code under " +
+				"$CLAUDE_CONFIG_DIR/projects (or ~/.claude/projects when it is unset). If opencode " +
+				"keeps its data somewhere else, point OPENCODE_DB at the file.\n",
 		);
 		expect(r.calls).toEqual([
 			"loadAssets",

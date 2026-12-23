@@ -495,6 +495,7 @@ describe("claudeSource through runCli: one response in two transcripts", () => {
 			loadAssets: async () => FILES,
 			discover: combined.discover,
 			read: combined.read,
+			now: () => new Date(),
 			price: async (rows) => {
 				scanned = rows.length;
 				return rows.map((row) => ({

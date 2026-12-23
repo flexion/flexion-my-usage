@@ -1,4 +1,5 @@
-// STUB (stage 1, red tests only): the real implementation lands in stage 2.
+// Groups the By Model table's rows into families (Claude Sonnet, Claude Opus, ...), so the
+// many dated versions of one tier collapse under a single line.
 import type { ModelRow } from "./modelStacks";
 
 /** One family row's worth of data: the versions beneath it and their summed totals. */
@@ -10,12 +11,48 @@ export interface ModelFamily {
 	unpricedTokens: number;
 }
 
-/** The family a model id belongs to, e.g. "claude-sonnet-4-5-20250929" -> "Claude Sonnet". */
+const OTHER = "Other";
+
+// "claude-<tier>-..." or the older "claude-<version>-<tier>", reached after a gateway prefix
+// ("anthropic/", Bedrock's "us.anthropic.") by a "/" or ".". Any tier word counts, so a new
+// tier groups itself. A dotted version ("opus-4.7") never matters: only the tier word is read.
+const CLAUDE_TIER = /(?:^|[/.])claude-(?:\d+(?:[-.]\d+)*-)?([a-z]+)(?:-|$)/;
+
+/**
+ * The family a model id belongs to, e.g. "claude-sonnet-4-5-20250929" -> "Claude Sonnet".
+ * Only Claude ids are grouped; every other vendor's model (gpt-5, gemini-*, grok-*) lands in
+ * "Other" on purpose, as a single bucket rather than a per-vendor guess.
+ */
 export function familyOf(model: string): string {
-	return model;
+	const tier = CLAUDE_TIER.exec(model.toLowerCase())?.[1];
+	return tier ? `Claude ${tier[0]?.toUpperCase()}${tier.slice(1)}` : OTHER;
 }
 
-/** Groups ranked model rows by family, families ordered by cost descending. */
-export function groupModelFamilies(_models: ModelRow[]): ModelFamily[] {
-	return [];
+/**
+ * Groups ranked model rows by family. Versions keep their input order; families come out by
+ * cost descending, then tokens, then name, so the order is stable.
+ */
+export function groupModelFamilies(models: ModelRow[]): ModelFamily[] {
+	const families = new Map<string, ModelFamily>();
+	for (const row of models) {
+		const name = familyOf(row.model);
+		const family = families.get(name) ?? {
+			name,
+			models: [],
+			tokens: 0,
+			notionalCost: 0,
+			unpricedTokens: 0,
+		};
+		family.models.push(row);
+		family.tokens += row.tokens;
+		family.notionalCost += row.notionalCost;
+		family.unpricedTokens += row.unpricedTokens;
+		families.set(name, family);
+	}
+	return [...families.values()].sort(
+		(a, b) =>
+			b.notionalCost - a.notionalCost ||
+			b.tokens - a.tokens ||
+			a.name.localeCompare(b.name),
+	);
 }

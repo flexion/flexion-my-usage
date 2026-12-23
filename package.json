@@ -44,7 +44,7 @@
 		"react-dom": "19.3.0",
 		"react-is": "19.3.0",
 		"recharts": "3.11.3",
-		"tsx": "4.23.15",
+		"tsx": "4.23.16",
 		"typescript": "7.0.2",
 		"vite": "8.3.0",
 		"vitest": "5.0.1"

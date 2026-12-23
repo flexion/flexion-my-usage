@@ -12,12 +12,12 @@ import {
 } from "../pricing.fixtures.js";
 import { price } from "../pricing.js";
 import type { StaticFile } from "../server.js";
-import { combineSources } from "./combine.js";
 import {
 	claudeSource,
 	discoverTranscripts,
 	type ListDirectory,
 } from "./claude.js";
+import { combineSources } from "./combine.js";
 
 // Fixtures are small transcripts written into a throwaway directory. The tests point
 // CLAUDE_CONFIG_DIR / HOME at that directory, so nothing here ever reads the real ~/.claude.

@@ -87,7 +87,7 @@ If no usage data is found at all, you get a hint on stderr and an empty dashboar
 ## Sources
 
 - **opencode** - every `opencode.db` / `opencode-<channel>.db` under `$XDG_DATA_HOME/opencode`, or `~/.local/share/opencode`; set `OPENCODE_DB` to point at a specific file.
-- **Claude Code** - every session transcript, `projects/*/*.jsonl` under `~/.claude`, or under `$CLAUDE_CONFIG_DIR` when that is set (it replaces `~/.claude`). Only the token counts, model and timestamp of each assistant response are read, never the message text. A response that Claude Code wrote on several lines is counted once, by its message id, and rows are priced as Anthropic API usage.
+- **Claude Code** - every session transcript, `projects/*/*.jsonl` under `~/.claude`, or under `$CLAUDE_CONFIG_DIR` when that is set (it replaces `~/.claude`). Only the token counts, model and timestamp of each assistant response are read, never the message text. A response that Claude Code wrote on several lines is counted once, by its message id, and so is a response copied into a second transcript when a session is resumed or forked. Rows are priced as Anthropic API usage, except that a Bedrock model id (`us.anthropic.claude-...-v1:0`, with or without a geo prefix) is priced at the Bedrock rate and a Vertex AI id (`claude-...@20250929`) at the Vertex rate. A model id the price table doesn't list, including any other id Claude Code reports, shows as unpriced: its tokens are counted and its cost is $0.
 
 ## Exit codes
 

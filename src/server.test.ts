@@ -18,13 +18,19 @@ import {
 	type Site,
 	startServer,
 } from "./server.js";
+import type { UsageWindow } from "./usage-window.js";
 
 // Non-ASCII on purpose: content-length must be the byte length, not the character count.
 const HTML =
 	"<!doctype html><html><body><h1>my-usage</h1><p>café</p></body></html>";
 const HTML_BYTES = String(Buffer.byteLength(HTML));
 const SCRIPT = "console.log('é');";
-const DATA = '{"days":[],"skipped":{"skipped":0,"total":0}}';
+// The data route's body is a function of the requested window; this fake echoes the window it
+// was asked for, so a test can tell which one the route chose.
+function dataFor(window: UsageWindow): string {
+	return `{"days":[],"window":"${window}","skipped":{"skipped":0,"total":0}}`;
+}
+const DATA = dataFor("30d");
 const SITE: Site = {
 	files: new Map([
 		[
@@ -39,7 +45,7 @@ const SITE: Site = {
 			},
 		],
 	]),
-	data: DATA,
+	data: dataFor,
 };
 const OK_HOST = "127.0.0.1:1";
 
@@ -119,6 +125,47 @@ describe("reply", () => {
 		expect(r.headers["cache-control"]).toBe("no-store");
 		expect(r.headers["content-security-policy"]).toBeUndefined();
 		expect(text(r)).toBe(DATA);
+	});
+
+	it("the data route takes the window from the query string", () => {
+		for (const window of ["7d", "30d", "90d", "mtd"] as const) {
+			expect(text(reply("GET", `${DATA_PATH}?window=${window}`, OK_HOST, SITE))).toBe(
+				dataFor(window),
+			);
+		}
+		expect(
+			text(reply("GET", `${DATA_PATH}?x=1&window=7d&y=2`, OK_HOST, SITE)),
+		).toBe(dataFor("7d"));
+	});
+
+	it("a missing, empty or unknown window falls back to the default rather than failing", () => {
+		for (const query of [
+			"",
+			"?",
+			"?window=",
+			"?window=14d",
+			"?window=%E0%A4%A",
+			"?other=7d",
+			"?window=__proto__",
+		]) {
+			const r = reply("GET", `${DATA_PATH}${query}`, OK_HOST, SITE);
+			expect(r.status, query).toBe(200);
+			expect(text(r), query).toBe(DATA);
+		}
+	});
+
+	it("when the window is repeated, the first one wins", () => {
+		expect(
+			text(reply("GET", `${DATA_PATH}?window=7d&window=90d`, OK_HOST, SITE)),
+		).toBe(dataFor("7d"));
+	});
+
+	it("HEAD on the data route carries the content-length of the chosen window's body", () => {
+		const head = reply("HEAD", `${DATA_PATH}?window=mtd`, OK_HOST, SITE);
+		expect(head.headers["content-length"]).toBe(
+			String(Buffer.byteLength(dataFor("mtd"))),
+		);
+		expect(head.body.length).toBe(0);
 	});
 
 	it("HEAD -> the GET's headers (full content-length) and an empty body, on every route", () => {
@@ -304,6 +351,8 @@ describe("startServer", () => {
 		expect(await asset.text()).toBe(SCRIPT);
 		const data = await fetch(new URL(DATA_PATH, server.url));
 		expect(await data.json()).toEqual(JSON.parse(DATA));
+		const week = await fetch(new URL(`${DATA_PATH}?window=7d`, server.url));
+		expect(await week.json()).toEqual(JSON.parse(dataFor("7d")));
 	});
 
 	it("answers HEAD with the headers and no body", async () => {

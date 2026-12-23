@@ -19,6 +19,7 @@ import type { PricedRow } from "./pricing.js";
 import type { RunningServer, Site, StaticFile } from "./server.js";
 import type { NormalizedUsageRow, SourceHandle } from "./sources/types.js";
 import type { UsagePayload } from "./usage-payload.js";
+import type { UsageWindow } from "./usage-window.js";
 
 const HANDLE_A: SourceHandle = {
 	source: "opencode",
@@ -66,8 +67,8 @@ const FILES: ReadonlyMap<string, StaticFile> = new Map([
 ]);
 
 /** The data route's body as served, parsed back into the wire shape. */
-function servedPayload(r: Recorded): UsagePayload {
-	return JSON.parse(r.served?.site.data ?? "null") as UsagePayload;
+function servedPayload(r: Recorded, window: UsageWindow = "30d"): UsagePayload {
+	return JSON.parse(r.served?.site.data(window) ?? "null") as UsagePayload;
 }
 
 /** Every model id with any usage anywhere in the served payload's window. */
@@ -210,6 +211,62 @@ describe("runCli: the happy path", () => {
 		expect(r.stdout).toContain(
 			"my-usage: 1 responses in the last 30 days (2 scanned in total)",
 		);
+	});
+
+	it("serves the same scan under each window the data route can ask for, defaulting to 30 days", async () => {
+		const tenDaysAgo = row("ten", 7);
+		tenDaysAgo.timestamp = new Date(Date.now() - 10 * 24 * 60 * 60 * 1000);
+		const sixtyDaysAgo = row("sixty", 9);
+		sixtyDaysAgo.timestamp = new Date(Date.now() - 60 * 24 * 60 * 60 * 1000);
+		const r = record({
+			discover: async () => [HANDLE_A],
+			read: async () => [row("now", 10), tenDaysAgo, sixtyDaysAgo],
+		});
+		expect(await runCli([], r.deps)).toBe(EXIT_OK);
+
+		const total = (window: UsageWindow) =>
+			servedPayload(r, window).days.reduce((n, day) => n + day.tokens, 0);
+		expect(servedPayload(r, "7d").days).toHaveLength(7);
+		expect(total("7d")).toBe(10);
+		expect(servedPayload(r, "30d").days).toHaveLength(30);
+		expect(total("30d")).toBe(17);
+		expect(servedPayload(r, "90d").days).toHaveLength(90);
+		expect(total("90d")).toBe(26);
+		// One scan and one pricing pass, however many windows are asked for.
+		expect(r.calls.filter((c) => c.startsWith("price"))).toHaveLength(1);
+		expect(r.calls.filter((c) => c.startsWith("read"))).toHaveLength(1);
+	});
+
+	it("month to date runs from the 1st of the local month through today", async () => {
+		const longAgo = row("long-ago", 9);
+		longAgo.timestamp = new Date(Date.now() - 40 * 24 * 60 * 60 * 1000);
+		const r = record({
+			discover: async () => [HANDLE_A],
+			read: async () => [row("now", 10), longAgo],
+		});
+		expect(await runCli([], r.deps)).toBe(EXIT_OK);
+		const { days } = servedPayload(r, "mtd");
+		const today = new Date();
+		expect(days).toHaveLength(today.getDate());
+		expect(days[0]?.day.endsWith("-01")).toBe(true);
+		expect(days.reduce((n, day) => n + day.tokens, 0)).toBe(10);
+	});
+
+	it("carries the skipped-database count into every window", async () => {
+		const r = record({
+			discover: async () => [HANDLE_A, HANDLE_B],
+			read: async (handle) => {
+				if (handle === HANDLE_B) throw new Error("bad");
+				return [row("a1", 10)];
+			},
+		});
+		expect(await runCli([], r.deps)).toBe(EXIT_OK);
+		for (const window of ["7d", "30d", "90d", "mtd"] as const) {
+			expect(servedPayload(r, window).skipped).toEqual({
+				skipped: 1,
+				total: 2,
+			});
+		}
 	});
 
 	it("prints the URL before trying to open the browser, so it's visible even if opening hangs", async () => {

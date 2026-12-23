@@ -11,14 +11,29 @@ describe("loadUsage", () => {
 		const payload = await loadUsage(async (url) => {
 			requested.push(url);
 			return new Response(JSON.stringify(PAYLOAD));
-		});
-		expect(requested).toEqual([DATA_PATH]);
+		}, "30d");
+		expect(requested).toEqual([`${DATA_PATH}?window=30d`]);
 		expect(payload).toEqual(PAYLOAD);
 	});
 
+	it.each(["7d", "30d", "90d", "mtd"] as const)(
+		"asks the route for the %s window",
+		async (window) => {
+			const requested: string[] = [];
+			await loadUsage(async (url) => {
+				requested.push(url);
+				return new Response(JSON.stringify(PAYLOAD));
+			}, window);
+			expect(requested).toEqual([`/api/usage.json?window=${window}`]);
+		},
+	);
+
 	it("rejects on a non-2xx status, naming it", async () => {
 		await expect(
-			loadUsage(async () => new Response("Not found\n", { status: 404 })),
+			loadUsage(
+				async () => new Response("Not found\n", { status: 404 }),
+				"30d",
+			),
 		).rejects.toThrow("couldn't load usage data (HTTP 404)");
 	});
 });

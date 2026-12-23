@@ -41,7 +41,6 @@ import {
 } from "../lib/chartTheme";
 import {
 	buildModelStacks,
-	MODEL_TOP_N,
 	OTHER_KEY,
 	type SeriesRow,
 	seriesRows,
@@ -208,7 +207,7 @@ export function DailyCostSection({
 	const hasAny = stacks.totals.length > 0;
 	// Pie mode only exists under By model; Total always draws bars.
 	const showPie = stackBy === "model" && shape === "pie";
-	const shares = toPercentShares(sumByKey(stacks.rows), MODEL_TOP_N);
+	const shares = toPercentShares(sumByKey(stacks.rows));
 	const legendKeys = stacks.hasOther
 		? [...stacks.keys, OTHER_KEY]
 		: stacks.keys;

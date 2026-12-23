@@ -17,11 +17,23 @@ import type { NormalizedUsageRow, SourceHandle, UsageSource } from "./types.js";
 // id. Only those fields are read: `message.content` (the text) and everything else on a line
 // is parsed past, never inspected or kept.
 //
+// The provider is read off the model id (see providerFor): Bedrock and Vertex ids are priced under
+// their own cloud's rule, anything else as Anthropic API usage.
+//
 // Anthropic's usage buckets are already disjoint (input_tokens excludes both cache buckets), and
 // thinking tokens are counted inside output_tokens, so `reasoning` stays 0.
 
 const SOURCE = "claude";
-const PROVIDER = "anthropic";
+// The provider rule a row is priced under (pricing-match.ts keys its rules by these ids).
+const PROVIDER_ANTHROPIC = "anthropic";
+const PROVIDER_BEDROCK = "amazon-bedrock";
+const PROVIDER_VERTEX = "google-vertex-anthropic";
+// Bedrock model and inference-profile ids: an optional geo prefix (us. eu. apac. us-gov. ...),
+// then anthropic.claude-..., e.g. us.anthropic.claude-sonnet-4-5-20250929-v1:0. The ids are
+// priced as written, so the table's regional keys apply (see pricing-match.ts).
+const BEDROCK_MODEL = /^(?:[a-z][a-z-]*\.)?anthropic\.claude-/;
+// Vertex AI ids carry the version after an "@": claude-sonnet-4-5@20250929.
+const VERTEX_MODEL = /^claude-[^@]+@/;
 const TRANSCRIPT = /\.jsonl$/;
 
 // Claude Code gives its own placeholder responses (no API call) this model name.
@@ -46,6 +58,17 @@ function bucket(value: unknown): number {
 	return typeof value === "number" && Number.isFinite(value) && value > 0
 		? value
 		: 0;
+}
+
+/**
+ * Claude Code can run against Bedrock or Vertex AI, and then the transcript's `model` is that
+ * cloud's own id. Pricing it as "anthropic" would find no key, so the row would show as unpriced
+ * with its tokens kept. Everything else stays on the Anthropic API rule.
+ */
+export function providerFor(model: string): string {
+	if (BEDROCK_MODEL.test(model)) return PROVIDER_BEDROCK;
+	if (VERTEX_MODEL.test(model)) return PROVIDER_VERTEX;
+	return PROVIDER_ANTHROPIC;
 }
 
 function parseLine(
@@ -87,7 +110,7 @@ function parseLine(
 	}
 	return {
 		source: SOURCE,
-		provider: PROVIDER,
+		provider: providerFor(model),
 		model,
 		timestamp,
 		sessionId,

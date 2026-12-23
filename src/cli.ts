@@ -14,6 +14,7 @@ import { NODE_FLOOR, nodeUpgradeMessage } from "./node-version.js";
 import { parsePackageVersion } from "./package-version.js";
 import type { PricedRow } from "./pricing.js";
 import type { RunningServer, Site, StaticFile } from "./server.js";
+import { dedupeRows } from "./sources/dedupe.js";
 import type { NormalizedUsageRow, SourceHandle } from "./sources/types.js";
 import { usagePayloadJson } from "./usage-payload.js";
 import {
@@ -42,6 +43,34 @@ export interface CliDeps {
 	now(): Date;
 	stdout(text: string): void;
 	stderr(text: string): void;
+}
+
+/**
+ * How many handles are read at once. Reading every handle in one `Promise.all` held every
+ * transcript's text in memory together and opened every file at once (a reviewer saw 2.2 GB
+ * peak over 60 x 20 MB transcripts, and EMFILE over 3000 files under a 1024 fd limit,
+ * myusage-gow.10). A small fixed pool keeps both bounded and still overlaps the I/O.
+ */
+export const READ_CONCURRENCY = 8;
+
+/** `fn` over `items` with at most `limit` calls in flight; results keep the items' order. */
+async function mapBounded<T, R>(
+	items: readonly T[],
+	limit: number,
+	fn: (item: T) => Promise<R>,
+): Promise<R[]> {
+	const results = new Array<R>(items.length);
+	let next = 0;
+	const worker = async (): Promise<void> => {
+		while (next < items.length) {
+			const index = next++;
+			results[index] = await fn(items[index] as T);
+		}
+	};
+	await Promise.all(
+		Array.from({ length: Math.min(limit, items.length) }, worker),
+	);
+	return results;
 }
 
 /** Exit codes: the conventional 0 / 1 / 2 split (ok / failed / called wrong). */
@@ -140,20 +169,22 @@ export async function runCli(
 		const files = await deps.loadAssets();
 		const handles = await deps.discover();
 		if (handles.length === 0) deps.stderr(NO_DATA_HINT);
-		// Each handle's read is caught right here, not left to reject out of this Promise.all: a
+		// Each handle's read is caught right here, not left to reject out of this pool: a
 		// promise that always resolves (to an ok/error result) can never abort the run its sibling
 		// reads are part of. If every handle fails, that's the EXIT_FAILURE case checked for below
 		// (myusage-4xu.97) - distinct from handles.length === 0 above, which means no database was
 		// ever found. The per-handle warnings already say why each one failed, so nothing further
 		// is needed here.
-		const reads = await Promise.all(
-			handles.map(async (handle): Promise<ReadResult> => {
+		const reads = await mapBounded(
+			handles,
+			READ_CONCURRENCY,
+			async (handle): Promise<ReadResult> => {
 				try {
 					return { ok: true, rows: await deps.read(handle) };
 				} catch (error) {
 					return { ok: false, handle, error };
 				}
-			}),
+			},
 		);
 		// A genuine failure, not "nothing to show": at least one database was discovered and every
 		// single one of them failed to read. Distinct from handles.length === 0 (no database
@@ -163,16 +194,20 @@ export async function runCli(
 		// "continuing with what's left" is only accurate when something actually is left
 		// (myusage-4xu.102) - when every database failed, the run is about to exit 1, not continue.
 		const allFailed = handles.length > 0 && reads.every((result) => !result.ok);
-		const rows = reads.flatMap((result) => {
-			if (result.ok) return result.rows;
-			deps.stderr(
-				`my-usage: couldn't read ${result.handle.path} (${errorMessage(result.error)}) - ` +
-					(allFailed
-						? "skipping it.\n"
-						: "skipping it, continuing with what's left.\n"),
-			);
-			return [];
-		});
+		// A response
+		// copied into a second transcript (resume, fork) is counted once (myusage-gow.9).
+		const rows = dedupeRows(
+			reads.flatMap((result) => {
+				if (result.ok) return result.rows;
+				deps.stderr(
+					`my-usage: couldn't read ${result.handle.path} (${errorMessage(result.error)}) - ` +
+						(allFailed
+							? "skipping it.\n"
+							: "skipping it, continuing with what's left.\n"),
+				);
+				return [];
+			}),
+		);
 		if (allFailed) {
 			deps.stderr(
 				"my-usage: every discovered database failed to read - nothing to show.\n",

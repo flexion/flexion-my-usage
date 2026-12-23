@@ -11,6 +11,7 @@ import {
 	EXIT_OK,
 	EXIT_USAGE,
 	errorMessage,
+	READ_CONCURRENCY,
 	runCli,
 } from "./cli.js";
 import { USAGE } from "./cli-args.js";
@@ -676,5 +677,171 @@ describe("errorMessage", () => {
 		expect(errorMessage("text")).toBe("text");
 		expect(errorMessage(42)).toBe("42");
 		expect(errorMessage(undefined)).toBe("undefined");
+	});
+});
+
+describe("runCli: bounded reads (myusage-gow.10)", () => {
+	it("never has more than READ_CONCURRENCY handles being read at once, and still reads them all", async () => {
+		const handles = Array.from(
+			{ length: READ_CONCURRENCY * 5 + 3 },
+			(_, i): SourceHandle => ({ source: "claude", path: `/t/${i}.jsonl` }),
+		);
+		let inFlight = 0;
+		let maxInFlight = 0;
+		const started: string[] = [];
+		const r = record({
+			discover: async () => handles,
+			read: async (handle) => {
+				started.push(handle.path);
+				inFlight++;
+				maxInFlight = Math.max(maxInFlight, inFlight);
+				// Yield a few turns so concurrent reads genuinely overlap.
+				for (let i = 0; i < 3; i++) await new Promise((r) => setImmediate(r));
+				inFlight--;
+				return [{ ...row(handle.path, 1), source: "claude" }];
+			},
+		});
+
+		const code = await runCli([], r.deps);
+
+		expect(code).toBe(EXIT_OK);
+		expect(maxInFlight).toBe(READ_CONCURRENCY);
+		expect(started.sort()).toEqual(handles.map((h) => h.path).sort());
+		expect(r.calls).toContain(`price ${handles.length}`);
+		expect(servedPayload(r).skipped).toEqual({
+			skipped: 0,
+			total: handles.length,
+		});
+	});
+
+	it("keeps rows in discovery order however the reads finish", async () => {
+		const handles = [0, 1, 2].map(
+			(i): SourceHandle => ({ source: "claude", path: `/t/${i}.jsonl` }),
+		);
+		let priced: string[] = [];
+		const r = record({
+			discover: async () => handles,
+			read: async (handle) => {
+				// The first handle finishes last.
+				const turns = handle === handles[0] ? 5 : 0;
+				for (let i = 0; i < turns; i++)
+					await new Promise((r) => setImmediate(r));
+				return [row(handle.path, 1)];
+			},
+			price: async (rows) => {
+				priced = rows.map((x) => x.messageId);
+				return rows.map(
+					(x): PricedRow => ({ ...x, notionalCost: 0, unpriced: false }),
+				);
+			},
+		});
+
+		await runCli([], r.deps);
+
+		expect(priced).toEqual(handles.map((h) => h.path));
+	});
+});
+
+describe("runCli: a response copied across transcripts (myusage-gow.9)", () => {
+	const TRANSCRIPT_1: SourceHandle = { source: "claude", path: "/p/one.jsonl" };
+	const TRANSCRIPT_2: SourceHandle = { source: "claude", path: "/p/two.jsonl" };
+
+	function claudeRow(
+		messageId: string,
+		sessionId: string,
+		output: number,
+	): NormalizedUsageRow {
+		return {
+			...row(messageId, 10),
+			source: "claude",
+			sessionId,
+			tokens: { ...row(messageId, 10).tokens, output },
+		};
+	}
+
+	it("prices and counts a message id seen in two transcripts of one source once", async () => {
+		let priced: NormalizedUsageRow[] = [];
+		const r = record({
+			discover: async () => [TRANSCRIPT_1, TRANSCRIPT_2],
+			read: async (handle) =>
+				handle === TRANSCRIPT_1
+					? [claudeRow("m1", "one", 5), claudeRow("m2", "one", 5)]
+					: [claudeRow("m2", "two", 5), claudeRow("m3", "two", 5)],
+			price: async (rows) => {
+				priced = rows;
+				return rows.map(
+					(x): PricedRow => ({ ...x, notionalCost: 1, unpriced: false }),
+				);
+			},
+		});
+
+		await runCli([], r.deps);
+
+		expect(priced.map((x) => x.messageId)).toEqual(["m1", "m2", "m3"]);
+		expect(servedPayload(r).days.at(-1)).toMatchObject({ responses: 3 });
+		expect(r.stdout).toContain("3 responses in the last 30 days (3 scanned");
+	});
+
+	it("keeps the copy with the fuller output when the copies disagree", async () => {
+		let priced: NormalizedUsageRow[] = [];
+		const r = record({
+			discover: async () => [TRANSCRIPT_1, TRANSCRIPT_2],
+			read: async (handle) =>
+				handle === TRANSCRIPT_1
+					? [claudeRow("m1", "one", 3)]
+					: [claudeRow("m1", "two", 9)],
+			price: async (rows) => {
+				priced = rows;
+				return rows.map(
+					(x): PricedRow => ({ ...x, notionalCost: 1, unpriced: false }),
+				);
+			},
+		});
+
+		await runCli([], r.deps);
+
+		expect(priced).toHaveLength(1);
+		expect(priced[0]).toMatchObject({ sessionId: "two" });
+		expect(priced[0]?.tokens.output).toBe(9);
+	});
+
+	it("keeps the first copy when the copies report the same output", async () => {
+		let priced: NormalizedUsageRow[] = [];
+		const r = record({
+			discover: async () => [TRANSCRIPT_1, TRANSCRIPT_2],
+			read: async (handle) =>
+				handle === TRANSCRIPT_1
+					? [claudeRow("m1", "one", 4)]
+					: [claudeRow("m1", "two", 4)],
+			price: async (rows) => {
+				priced = rows;
+				return rows.map(
+					(x): PricedRow => ({ ...x, notionalCost: 1, unpriced: false }),
+				);
+			},
+		});
+
+		await runCli([], r.deps);
+
+		expect(priced.map((x) => x.sessionId)).toEqual(["one"]);
+	});
+
+	it("does not merge equal message ids that come from different sources", async () => {
+		let priced: NormalizedUsageRow[] = [];
+		const r = record({
+			discover: async () => [TRANSCRIPT_1, HANDLE_A],
+			read: async (handle) =>
+				handle === TRANSCRIPT_1 ? [claudeRow("m1", "one", 4)] : [row("m1", 10)],
+			price: async (rows) => {
+				priced = rows;
+				return rows.map(
+					(x): PricedRow => ({ ...x, notionalCost: 1, unpriced: false }),
+				);
+			},
+		});
+
+		await runCli([], r.deps);
+
+		expect(priced.map((x) => x.source)).toEqual(["claude", "opencode"]);
 	});
 });

@@ -1,16 +1,18 @@
 // The daily chart card, ported from the forked dashboard's per-person Daily Cost section: the
 // Total | By model and Cost | Tokens toggles, the stacked-by-model bars with their hover
-// tooltip and legend, the rounded single-series bars, and the click-a-day drill-down (plus the
-// keyboard-operable date input that mirrors it).
+// tooltip and legend, the rounded single-series bars, the Bars | Pie toggle (By model only: a
+// pie of each model's share of the window, with a list of values and percents beside it), and
+// the click-a-day drill-down (plus the keyboard-operable date input that mirrors it).
 //
 // Left behind, because this page has nothing for them to show: the billed-vs-subscription split
 // and its hatched bars (every figure here is one notional measure), the previous-period
-// reference line and month-to-date projection (one fixed window, no comparison period), the
-// pie/share view, and the per-bucket token stack (the data route carries token totals only).
+// reference line and month-to-date projection (one fixed window, no comparison period), and the
+// per-bucket token stack (the data route carries token totals only).
 //
 // One deliberate change: bars don't animate in. Recharts' grow-from-zero animation made the
 // drawn chart depend on frame timing, which is also what made it untestable deterministically
-// in jsdom, and a page read once over loopback gains nothing from the motion.
+// in jsdom, and a page read once over loopback gains nothing from the motion. The pie doesn't
+// animate in either.
 import { useState } from "react";
 import {
 	Bar,
@@ -39,11 +41,14 @@ import {
 } from "../lib/chartTheme";
 import {
 	buildModelStacks,
+	MODEL_TOP_N,
 	OTHER_KEY,
 	type SeriesRow,
 	seriesRows,
 	totalRows,
 } from "../lib/modelStacks";
+import { sumByKey, toPercentShares } from "../lib/percentShare";
+import { SharePie } from "../lib/sharePie";
 import {
 	StackedSeriesLegend,
 	StackedTooltip,
@@ -52,10 +57,16 @@ import {
 import { DayDetail } from "./DayDetail";
 
 type StackBy = "none" | "model";
+type ChartShape = "bars" | "pie";
 
 const STACK_OPTIONS: ToggleOption<StackBy>[] = [
 	{ value: "none", label: "Total" },
 	{ value: "model", label: "By model" },
+];
+
+const SHAPE_OPTIONS: ToggleOption<ChartShape>[] = [
+	{ value: "bars", label: "Bars" },
+	{ value: "pie", label: "Pie" },
 ];
 
 /**
@@ -177,6 +188,7 @@ export function DailyCostSection({
 	labelFor: (key: string) => string;
 }) {
 	const [stackBy, setStackBy] = useState<StackBy>("model");
+	const [shape, setShape] = useState<ChartShape>("bars");
 	const [metric, setMetric] = useState<Metric>("cost");
 	const [hoveredKey, setHoveredKey] = useState<string | null>(null);
 	const [selectedDay, setSelectedDay] = useState<string | null>(null);
@@ -194,6 +206,9 @@ export function DailyCostSection({
 
 	const stacks = buildModelStacks(seriesRows(days, metric));
 	const hasAny = stacks.totals.length > 0;
+	// Pie mode only exists under By model; Total always draws bars.
+	const showPie = stackBy === "model" && shape === "pie";
+	const shares = toPercentShares(sumByKey(stacks.rows), MODEL_TOP_N);
 	const legendKeys = stacks.hasOther
 		? [...stacks.keys, OTHER_KEY]
 		: stacks.keys;
@@ -235,6 +250,14 @@ export function DailyCostSection({
 						onChange={setStackBy}
 						options={STACK_OPTIONS}
 					/>
+					{stackBy === "model" && (
+						<MeasureToggle
+							label="Chart"
+							value={shape}
+							onChange={setShape}
+							options={SHAPE_OPTIONS}
+						/>
+					)}
 					<MeasureToggle
 						label="Measure"
 						value={metric}
@@ -264,6 +287,13 @@ export function DailyCostSection({
 				>
 					No usage recorded in this window.
 				</p>
+			) : showPie ? (
+				<SharePie
+					shares={shares}
+					displayKey={labelFor}
+					formatValue={fmt.value}
+					label={`Share of ${metric} by model`}
+				/>
 			) : (
 				<>
 					<DrillDownHint selectedDay={selectedDay} />

@@ -4,6 +4,15 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { makeFixtureDir } from "../__tests__/test-fixture-root.js";
+import { type CliDeps, EXIT_OK, runCli } from "../cli.js";
+import {
+	fakeFetch,
+	LITELLM_FIXTURE,
+	useTempCacheDirs,
+} from "../pricing.fixtures.js";
+import { price } from "../pricing.js";
+import type { StaticFile } from "../server.js";
+import { combineSources } from "./combine.js";
 import {
 	claudeSource,
 	discoverTranscripts,
@@ -27,6 +36,8 @@ const fixtureDir = makeFixtureDir(
 		),
 	),
 );
+
+const newCacheDir = useTempCacheDirs();
 
 afterEach(() => {
 	vi.unstubAllEnvs();
@@ -393,5 +404,140 @@ describe("claudeSource.read", () => {
 				path: join(home, "missing.jsonl"),
 			}),
 		).rejects.toThrow(/ENOENT/);
+	});
+});
+
+describe("claudeSource.read: provider rules for cloud model ids", () => {
+	const M = 1_000_000;
+
+	// Reads one transcript and prices it against the LiteLLM fixture, the real source -> price path.
+	async function pricedFor(model: string) {
+		const rows = await readLines([
+			assistantLine({
+				model,
+				usage: { input_tokens: M, output_tokens: 0 },
+			}),
+		]);
+		return price(rows, {
+			cacheDir: await newCacheDir(),
+			fetch: fakeFetch(LITELLM_FIXTURE),
+			warn: () => {},
+		});
+	}
+
+	it("prices a Bedrock inference-profile id at the Bedrock rate, not as unpriced", async () => {
+		const [row] = await pricedFor(
+			"us.anthropic.claude-sonnet-4-5-20250929-v1:0",
+		);
+
+		expect(row).toMatchObject({
+			provider: "amazon-bedrock",
+			unpriced: false,
+		});
+		// The us. key lists $3.30 per M input tokens; the bare Anthropic id would not match it.
+		expect(row?.notionalCost).toBeCloseTo(3.3, 9);
+	});
+
+	it("prices an un-prefixed Bedrock model id", async () => {
+		const [row] = await pricedFor("anthropic.claude-sonnet-4-5-20250929-v1:0");
+
+		expect(row).toMatchObject({ provider: "amazon-bedrock", unpriced: false });
+		expect(row?.notionalCost).toBeCloseTo(3, 9);
+	});
+
+	it("prices a Vertex AI id (model@date) under the Vertex Anthropic rule", async () => {
+		const [row] = await pricedFor("claude-sonnet-4-5@20250929");
+
+		expect(row).toMatchObject({
+			provider: "google-vertex-anthropic",
+			unpriced: false,
+		});
+		expect(row?.notionalCost).toBeCloseTo(3, 9);
+	});
+
+	it("keeps a plain Anthropic API id on the Anthropic rule", async () => {
+		const [row] = await pricedFor("claude-sonnet-4-5");
+
+		expect(row).toMatchObject({ provider: "anthropic", unpriced: false });
+		expect(row?.notionalCost).toBeCloseTo(3, 9);
+	});
+
+	it("leaves an unknown Bedrock-shaped id unpriced, with its tokens kept", async () => {
+		const [row] = await pricedFor("us.anthropic.claude-sonnet-9-99-v1:0");
+
+		expect(row).toMatchObject({
+			provider: "amazon-bedrock",
+			unpriced: true,
+			notionalCost: 0,
+		});
+		expect(row?.tokens.input).toBe(M);
+	});
+});
+
+describe("claudeSource through runCli: one response in two transcripts", () => {
+	const FILES = new Map<string, StaticFile>([
+		[
+			"/index.html",
+			{ contentType: "text/html; charset=utf-8", body: Buffer.from("<html>") },
+		],
+	]);
+
+	// Drives the real discover/read of the Claude source through runCli, with the rest faked.
+	async function runOver(config: string) {
+		vi.stubEnv("CLAUDE_CONFIG_DIR", config);
+		const combined = combineSources([claudeSource]);
+		let scanned = 0;
+		let data = "";
+		const deps: CliDeps = {
+			nodeVersion: "99.0.0",
+			readPackageJson: async () => "{}",
+			loadAssets: async () => FILES,
+			discover: combined.discover,
+			read: combined.read,
+			price: async (rows) => {
+				scanned = rows.length;
+				return rows.map((row) => ({
+					...row,
+					notionalCost: 1,
+					unpriced: false,
+				}));
+			},
+			serve: async (site) => {
+				data = site.data;
+				return {
+					url: "http://127.0.0.1:1/",
+					port: 1,
+					close: async () => {},
+					closed: new Promise(() => {}),
+				};
+			},
+			openBrowser: async () => {},
+			stdout: () => {},
+			stderr: () => {},
+		};
+		const code = await runCli(["--no-open"], deps);
+		return { code, scanned, data };
+	}
+
+	it("counts a response once when a resumed session copied it into a second transcript", async () => {
+		const home = await isolatedHome();
+		const today = new Date().toISOString();
+		await writeTranscript(home, "-proj", "original", [
+			assistantLine({ id: "msg_a", timestamp: today }),
+			assistantLine({ id: "msg_b", timestamp: today }),
+			assistantLine({ id: "msg_c", timestamp: today }),
+		]);
+		await writeTranscript(home, "-proj", "resumed", [
+			assistantLine({ id: "msg_b", timestamp: today }),
+			assistantLine({ id: "msg_c", timestamp: today }),
+			assistantLine({ id: "msg_d", timestamp: today }),
+		]);
+
+		const { code, scanned, data } = await runOver(home);
+
+		expect(code).toBe(EXIT_OK);
+		expect(scanned).toBe(4);
+		const days = (JSON.parse(data) as { days: { responses: number }[] }).days;
+		expect(days.reduce((n, day) => n + day.responses, 0)).toBe(4);
 	});
 });

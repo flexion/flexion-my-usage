@@ -48,9 +48,10 @@ export const PRE_1_3_16_NOTE =
 	"or correct affected rows after the fact.\n";
 
 export const NO_DATA_HINT =
-	"my-usage: no opencode database found - looked under $XDG_DATA_HOME/opencode (or " +
-	"~/.local/share/opencode when XDG_DATA_HOME is unset). If opencode keeps its data " +
-	"somewhere else, point OPENCODE_DB at the file.\n";
+	"my-usage: no usage data found - looked for opencode under $XDG_DATA_HOME/opencode (or " +
+	"~/.local/share/opencode when XDG_DATA_HOME is unset) and for Claude Code under " +
+	"$CLAUDE_CONFIG_DIR/projects (or ~/.claude/projects when it is unset). If opencode " +
+	"keeps its data somewhere else, point OPENCODE_DB at the file.\n";
 
 /** The one line printed for a failure: an Error's own message, or anything else as text. */
 export function errorMessage(error: unknown): string {

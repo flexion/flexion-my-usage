@@ -12,7 +12,7 @@ This closes that gap - an over-time view of your usage, with a notional cost wor
 
 ## How it works
 
-- Reads your local coding-agent session data, read-only - opencode first, more agents to follow.
+- Reads your local coding-agent session data, read-only - opencode and Claude Code so far, more agents to follow.
 - Computes notional cost as tokens times published per-model rates, with cache reads and writes priced separately.
 - Rolls it into an over-time view and serves it from a local server, opened in your browser.
 - Reading opencode's database may leave an empty `-wal` file and a `-shm` file of about 32 KB next to it, if those sidecars weren't already there - SQLite's own machinery for reading a WAL-mode database, even read-only. opencode's next clean close removes them; the database file itself is never modified.
@@ -63,7 +63,7 @@ node dist/index.js        # or `yarn dev`, which builds and runs in one step
 
 `yarn build` compiles the Node side with `tsc` and bundles the page (React + recharts, under `src/web/`) with vite into `dist/web/`. The server serves that bundle plus one JSON data route; nothing is fetched from anywhere else.
 
-That scans your local opencode data (every `opencode.db` / `opencode-<channel>.db` under `$XDG_DATA_HOME/opencode`, or `~/.local/share/opencode`; set `OPENCODE_DB` to point at a specific file), works out the notional cost, starts a local server on a free port, prints the URL, and opens it in your default browser. The server binds to `127.0.0.1` only and keeps serving until you press Ctrl+C - reload or reopen the page as often as you like in the meantime.
+That scans your local usage data from each supported agent, works out the notional cost, starts a local server on a free port, prints the URL, and opens it in your default browser. The server binds to `127.0.0.1` only and keeps serving until you press Ctrl+C - reload or reopen the page as often as you like in the meantime.
 
 ```
 Usage: my-usage [options]
@@ -82,7 +82,12 @@ Options:
 
 `--port` is for when you want a stable URL to bookmark; if that port is already taken, the command fails and says so rather than quietly picking another. `--no-open` is for headless or SSH sessions. `--refresh-prices` is the way to pick up rates for a newly released model without deleting the cache file by hand (see [Proxies and offline machines](#proxies-and-offline-machines) for where that file lives). `--no-price-refresh` is the opposite: it suppresses the automatic refresh a stale cache would otherwise trigger, for a permanently offline machine that hand-seeds the cache - an explicit `--refresh-prices` still works even with this set, since the two answer different questions. `--version` prints the installed version (the `version` field of the package's own `package.json`) and a newline to stdout, then exits `0` without scanning, fetching prices, starting a server or opening a browser; if `--help` is given too, the help wins.
 
-If no opencode database is found at all, you get a hint on stderr and an empty dashboard rather than an error. If a database is found but fails to read - for example, one written entirely by opencode's V2 (2.0-preview) schema, which isn't supported yet - that database is skipped with a warning on stderr (and a callout on the page) while the dashboard still renders from whatever else was found. Only when every discovered database fails to read does the command report a failure; see [Exit codes](#exit-codes) below for exactly what each of those outcomes means for the exit code.
+If no usage data is found at all, you get a hint on stderr and an empty dashboard rather than an error. If a database is found but fails to read - for example, one written entirely by opencode's V2 (2.0-preview) schema, which isn't supported yet - that database is skipped with a warning on stderr (and a callout on the page) while the dashboard still renders from whatever else was found. Only when every discovered database fails to read does the command report a failure; see [Exit codes](#exit-codes) below for exactly what each of those outcomes means for the exit code.
+
+## Sources
+
+- **opencode** - every `opencode.db` / `opencode-<channel>.db` under `$XDG_DATA_HOME/opencode`, or `~/.local/share/opencode`; set `OPENCODE_DB` to point at a specific file.
+- **Claude Code** - every session transcript, `projects/*/*.jsonl` under `~/.claude`, or under `$CLAUDE_CONFIG_DIR` when that is set (it replaces `~/.claude`). Only the token counts, model and timestamp of each assistant response are read, never the message text. A response that Claude Code wrote on several lines is counted once, by its message id, and rows are priced as Anthropic API usage.
 
 ## Exit codes
 

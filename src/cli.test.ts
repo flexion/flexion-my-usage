@@ -302,7 +302,12 @@ describe("runCli: the happy path", () => {
 		});
 		expect(await runCli([], r.deps)).toBe(EXIT_OK);
 		const previous = (window: UsageWindow) => servedPayload(r, window).previous;
-		expect(previous("7d")).toMatchObject({ tokens: 40 + 80, responses: 2 });
+		// The fake prices every row at 0.5, so two rows are worth 1.
+		expect(previous("7d")).toMatchObject({
+			tokens: 40 + 80,
+			responses: 2,
+			notionalCost: 1,
+		});
 		expect(previous("mtd")).toMatchObject({
 			tokens: 320 + 640,
 			responses: 2,
@@ -319,20 +324,25 @@ describe("runCli: the happy path", () => {
 	it("measures every data request from the clock at that moment, not from when the server started", async () => {
 		const evening = row("evening", 10);
 		evening.timestamp = new Date(2026, 2, 15, 12);
+		// Inside the previous 7 days once it is the 16th (3-9 Mar), outside it on the 15th (2-8 Mar).
+		const earlier = row("earlier", 5);
+		earlier.timestamp = new Date(2026, 2, 9, 12);
 		let clock = new Date(2026, 2, 15, 23, 59);
 		const r = record({
 			now: () => clock,
 			discover: async () => [HANDLE_A],
-			read: async () => [evening],
+			read: async () => [evening, earlier],
 		});
 		expect(await runCli([], r.deps)).toBe(EXIT_OK);
 		expect(servedPayload(r, "7d").days.at(-1)).toMatchObject({
 			day: "2026-03-15",
 			tokens: 10,
 		});
+		expect(servedPayload(r, "7d").previous.tokens).toBe(0);
 
 		clock = new Date(2026, 2, 16, 0, 1);
-		const { days } = servedPayload(r, "7d");
+		const { days, previous } = servedPayload(r, "7d");
+		expect(previous).toMatchObject({ tokens: 5, responses: 1 });
 		expect(days).toHaveLength(7);
 		expect(days.map((d) => d.day)).toEqual([
 			"2026-03-10",
@@ -345,6 +355,41 @@ describe("runCli: the happy path", () => {
 		]);
 		expect(days.at(-1)?.tokens).toBe(0);
 		expect(days.at(-2)?.tokens).toBe(10);
+	});
+
+	it("reads the clock once per data request, so a request at midnight never mixes two days", async () => {
+		const at = (month: number, day: number, input: number) => {
+			const x = row(`m${month}-d${day}`, input);
+			x.timestamp = new Date(2026, month - 1, day, 12);
+			return x;
+		};
+		let clock = new Date(2026, 2, 15, 23, 59, 59);
+		let advancing = false;
+		const r = record({
+			// Once switched on, every read of the clock moves it a day on: a request that reads it
+			// twice would measure its window from one day and the previous window from the next.
+			now: () => {
+				const reading = clock;
+				if (advancing) clock = new Date(2026, 2, clock.getDate() + 1, 0, 0, 1);
+				return reading;
+			},
+			discover: async () => [HANDLE_A],
+			read: async () => [at(3, 15, 10), at(3, 8, 40), at(3, 2, 80)],
+		});
+		expect(await runCli([], r.deps)).toBe(EXIT_OK);
+		advancing = true;
+		const { days, previous } = servedPayload(r, "7d");
+		expect(days.map((d) => d.day)).toEqual([
+			"2026-03-09",
+			"2026-03-10",
+			"2026-03-11",
+			"2026-03-12",
+			"2026-03-13",
+			"2026-03-14",
+			"2026-03-15",
+		]);
+		// 2-8 Mar, adjacent to 9-15 Mar: both of its rows, none of today's.
+		expect(previous).toMatchObject({ tokens: 40 + 80, responses: 2 });
 	});
 
 	it("prints the URL before trying to open the browser, so it's visible even if opening hangs", async () => {

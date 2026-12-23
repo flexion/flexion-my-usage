@@ -223,20 +223,18 @@ export async function runCli(
 		// request (myusage-gow.2), and each answer is the already-priced rows rolled into that
 		// window's days. The window is measured from the moment of the request (`deps.now()` is
 		// asked every time), so a server left running past midnight doesn't keep showing
-		// yesterday's "today".
-		const daysFor = (window: UsageWindow) => {
-			const now = deps.now();
-			return aggregateDaily(priced, windowDayCount(window, now), now);
-		};
+		// yesterday's "today". A request reads the clock once and hands that moment to both its
+		// window and the previous one, so a request at midnight can't straddle two days.
+		const daysFor = (window: UsageWindow, now: Date) =>
+			aggregateDaily(priced, windowDayCount(window, now), now);
 		// The window just before it, of the same length, for the tiles' change badges (myusage-gow.3).
-		const previousFor = (window: UsageWindow) => {
-			const now = deps.now();
+		const previousFor = (window: UsageWindow, now: Date) => {
 			const dayCount = windowDayCount(window, now);
 			return periodTotals(
 				aggregateDaily(priced, dayCount, previousWindowEnd(now, dayCount)),
 			);
 		};
-		const days = daysFor(DEFAULT_WINDOW);
+		const days = daysFor(DEFAULT_WINDOW, deps.now());
 		// Names the skip count on the rendered page itself (myusage-4xu.98): the per-database
 		// warnings above already went to stderr, but once the browser opens, stderr is out of
 		// sight - without this, a partial dashboard renders with zero on-page sign anything was
@@ -245,12 +243,14 @@ export async function runCli(
 		// and its failures - was built from.
 		const skippedCount = reads.filter((result) => !result.ok).length;
 		const skipped = { skipped: skippedCount, total: handles.length };
-		const data = (window: UsageWindow) =>
-			usagePayloadJson({
-				days: daysFor(window),
-				previous: previousFor(window),
+		const data = (window: UsageWindow) => {
+			const now = deps.now();
+			return usagePayloadJson({
+				days: daysFor(window, now),
+				previous: previousFor(window, now),
 				skipped,
 			});
+		};
 
 		const server = await deps.serve({ files, data }, options.port);
 		// Report what the page shows (the window's responses), and separately how many rows were

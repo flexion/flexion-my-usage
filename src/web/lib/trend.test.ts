@@ -17,13 +17,6 @@ describe("percentChange", () => {
 	it("has no answer when the previous period had nothing to compare to", () => {
 		expect(percentChange(5, 0)).toBeNull();
 		expect(percentChange(0, 0)).toBeNull();
-		expect(percentChange(5, -1)).toBeNull();
-	});
-
-	it("has no answer for a value that isn't a finite number", () => {
-		expect(percentChange(Number.NaN, 10)).toBeNull();
-		expect(percentChange(10, Number.NaN)).toBeNull();
-		expect(percentChange(Number.POSITIVE_INFINITY, 10)).toBeNull();
 	});
 });
 
@@ -68,11 +61,6 @@ describe("trendOf", () => {
 
 	it("calls usage that stopped down, 100% off", () => {
 		expect(trendOf(0, 40)).toMatchObject({ direction: "down", percent: -100 });
-	});
-
-	it("treats values that aren't finite numbers as zero", () => {
-		expect(trendOf(Number.NaN, Number.NaN).direction).toBe("none");
-		expect(trendOf(Number.NaN, 10).direction).toBe("down");
 	});
 
 	it("reads a swing smaller than minDelta as flat however large it is in percent", () => {
@@ -128,8 +116,18 @@ describe("describeTrend", () => {
 		expect(describeTrend(trendOf(107.3, 100))?.text).toBe("▲ 7.3%");
 	});
 
+	it("prints 10% the same way either side of the decimal rule", () => {
+		expect(describeTrend(trendOf(110, 100))?.text).toBe("▲ 10%");
+		// 9.96% rounds to 10, so it reads "10%", not "10.0%".
+		expect(describeTrend(trendOf(109.96, 100))?.text).toBe("▲ 10%");
+		expect(describeTrend(trendOf(109.9, 100))?.text).toBe("▲ 9.9%");
+	});
+
 	it("caps a very large rise instead of printing digits nobody reads", () => {
 		expect(describeTrend(trendOf(1_000_000, 1))?.text).toBe("▲ 999%+");
+		// 999% is still a figure; past it, only the cap.
+		expect(describeTrend(trendOf(1099, 100))?.text).toBe("▲ 999%");
+		expect(describeTrend(trendOf(1100, 100))?.text).toBe("▲ 999%+");
 	});
 
 	it("writes flat, new and empty periods in words", () => {

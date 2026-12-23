@@ -9,7 +9,10 @@ import { TrendBadge } from "../components/TrendBadge";
 import { formatCurrency, formatInt, formatTokens } from "../lib/formatters";
 import { previousLabel, trendOf } from "../lib/trend";
 
-/** Under a cent of cost change is rounding, not a trend: the page shows no finer figure. */
+/**
+ * Under a cent of cost change is rounding, not a trend. (The figure itself prints fractions of a
+ * cent when the whole total is under one, but a one-cent move is the smallest worth a badge.)
+ */
 const COST_MIN_DELTA = 0.01;
 
 export function UsageKpis({

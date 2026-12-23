@@ -34,22 +34,16 @@ export interface TrendOptions {
 	minDelta?: number;
 }
 
-/** A figure as a finite number: NaN and the like read as zero, as the formatters do. */
-function finite(n: number): number {
-	return Number.isFinite(n) ? n : 0;
-}
-
 /**
- * `current` against `previous`, as a percentage of `previous`. Null when `previous` isn't a
- * positive finite number: there is no base to take a percentage of, and calling it Infinity or
- * 100% would claim more than the data says.
+ * `current` against `previous`, as a percentage of `previous`. Null when `previous` is zero:
+ * there is no base to take a percentage of, and calling it Infinity or 100% would claim more
+ * than the data says.
  */
 export function percentChange(
 	current: number,
 	previous: number,
 ): number | null {
-	if (!Number.isFinite(current) || !Number.isFinite(previous)) return null;
-	if (previous <= 0) return null;
+	if (previous === 0) return null;
 	return ((current - previous) / previous) * 100;
 }
 
@@ -66,17 +60,15 @@ export function trendOf(
 	previous: number,
 	{ risingIsBad = false, minDelta = 0 }: TrendOptions = {},
 ): Trend {
-	const now = finite(current);
-	const before = finite(previous);
-	const percent = percentChange(now, before);
+	const percent = percentChange(current, previous);
 	const result = (direction: TrendDirection): Trend => ({
 		direction,
 		percent,
 		tone: toneOf(direction, risingIsBad),
 	});
 
-	if (now === 0 && before === 0) return result("none");
-	if (Math.abs(now - before) < minDelta) return result("flat");
+	if (current === 0 && previous === 0) return result("none");
+	if (Math.abs(current - previous) < minDelta) return result("flat");
 	if (percent === null) return result("new");
 	if (Math.abs(percent) < NOISE_FLOOR_PCT) return result("flat");
 	return result(percent > 0 ? "up" : "down");
@@ -85,7 +77,9 @@ export function trendOf(
 function formatPercent(percent: number): string {
 	const abs = Math.abs(percent);
 	if (abs > PERCENT_CAP) return `${PERCENT_CAP}%+`;
-	return abs < 10 ? `${abs.toFixed(1)}%` : `${Math.round(abs)}%`;
+	// Round to the tenth first, so 9.96 reads as "10%", not "10.0%" beside a plain "10%".
+	const tenth = Math.round(abs * 10) / 10;
+	return tenth < 10 ? `${tenth.toFixed(1)}%` : `${Math.round(abs)}%`;
 }
 
 /**

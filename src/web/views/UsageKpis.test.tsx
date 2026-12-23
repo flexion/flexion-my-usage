@@ -60,26 +60,39 @@ describe("change against the previous window", () => {
 		);
 	});
 
+	const colorOf = (name: string) =>
+		(within(tile(name)).getByRole("img") as HTMLElement).style.color;
+
 	it("marks a rise in cost as the thing to notice, and a rise in anything else as nothing special", () => {
 		renderKpis(
 			{ notionalCost: 20, tokens: 2_000, responses: 200 },
 			{ notionalCost: 10, tokens: 1_000, responses: 100 },
 		);
-		const toneOf = (name: string) =>
-			within(tile(name)).getByRole("img").getAttribute("data-tone");
-		expect(toneOf("Notional Cost")).toBe("alert");
-		expect(toneOf("Responses")).toBe("neutral");
-		expect(toneOf("Total Tokens")).toBe("neutral");
+		expect(colorOf("Notional Cost")).toBe("var(--color-warning)");
+		expect(
+			(within(tile("Notional Cost")).getByRole("img") as HTMLElement).style
+				.fontWeight,
+		).toBe("700");
+		expect(colorOf("Responses")).toBe("var(--color-text-muted)");
+		expect(colorOf("Total Tokens")).toBe("var(--color-text-muted)");
 	});
 
-	it("marks a fall in cost as good", () => {
+	it("marks a fall in cost as good, in the success colour rather than the alert one", () => {
 		renderKpis(
 			{ notionalCost: 5, tokens: 1, responses: 1 },
 			{ notionalCost: 10, tokens: 1, responses: 1 },
 		);
-		expect(
-			within(tile("Notional Cost")).getByRole("img").getAttribute("data-tone"),
-		).toBe("good");
+		expect(colorOf("Notional Cost")).toBe("var(--color-success)");
+		expect(colorOf("Notional Cost")).not.toBe("var(--color-warning)");
+	});
+
+	it("does not call a fall in responses or tokens good", () => {
+		renderKpis(
+			{ notionalCost: 10, tokens: 1, responses: 1 },
+			{ notionalCost: 10, tokens: 100, responses: 100 },
+		);
+		expect(colorOf("Responses")).toBe("var(--color-text-muted)");
+		expect(colorOf("Total Tokens")).toBe("var(--color-text-muted)");
 	});
 
 	it("says new, not a percentage, when the previous window was empty", () => {
@@ -104,6 +117,16 @@ describe("change against the previous window", () => {
 		);
 		expect(within(tile("Notional Cost")).getByRole("img").textContent).toBe(
 			"● flat vs previous 30 days",
+		);
+	});
+
+	it("still badges a one-cent change in cost", () => {
+		renderKpis(
+			{ notionalCost: 0.02, tokens: 0, responses: 0 },
+			{ notionalCost: 0.01, tokens: 0, responses: 0 },
+		);
+		expect(within(tile("Notional Cost")).getByRole("img").textContent).toBe(
+			"▲ 100% vs previous 30 days",
 		);
 	});
 });

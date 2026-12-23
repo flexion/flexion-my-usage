@@ -23,8 +23,6 @@ export function TrendBadge({
 		<span
 			role="img"
 			aria-label={`${described.words} versus the ${comparedTo}`}
-			data-tone={trend.tone}
-			data-direction={trend.direction}
 			style={{
 				display: "block",
 				marginTop: "0.375rem",

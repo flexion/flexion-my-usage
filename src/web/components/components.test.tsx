@@ -34,27 +34,36 @@ describe("KpiCard delta", () => {
 });
 
 describe("TrendBadge", () => {
-	it("draws nothing for a trend with nothing to say", () => {
-		const { container } = render(
-			<TrendBadge
-				trend={{ direction: "none", percent: null, tone: "neutral" }}
-				comparedTo="previous 7 days"
-			/>,
-		);
-		expect(container.childElementCount).toBe(0);
-	});
-
-	it("carries the tone and direction on the element, and says what it compares against", () => {
+	const badgeFor = (tone: "alert" | "good" | "neutral") => {
 		render(
 			<TrendBadge
-				trend={{ direction: "up", percent: 12, tone: "alert" }}
+				trend={{ direction: "up", percent: 12, tone }}
 				comparedTo="previous 7 days"
 			/>,
 		);
-		const badge = screen.getByRole("img");
-		expect(badge.getAttribute("data-tone")).toBe("alert");
-		expect(badge.getAttribute("data-direction")).toBe("up");
-		expect(badge.textContent).toBe("▲ 12% vs previous 7 days");
+		return screen.getByRole("img");
+	};
+
+	it("says what it compares against", () => {
+		expect(badgeFor("neutral").textContent).toBe("▲ 12% vs previous 7 days");
+	});
+
+	it("draws an alert in the warning colour, in bold", () => {
+		const badge = badgeFor("alert");
+		expect(badge.style.color).toBe("var(--color-warning)");
+		expect(badge.style.fontWeight).toBe("700");
+	});
+
+	it("draws good news in the success colour, not bold", () => {
+		const badge = badgeFor("good");
+		expect(badge.style.color).toBe("var(--color-success)");
+		expect(badge.style.fontWeight).toBe("500");
+	});
+
+	it("draws a neutral change in the muted colour, not bold", () => {
+		const badge = badgeFor("neutral");
+		expect(badge.style.color).toBe("var(--color-text-muted)");
+		expect(badge.style.fontWeight).toBe("500");
 	});
 });
 

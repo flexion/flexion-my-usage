@@ -132,6 +132,7 @@ function record(overrides: Partial<CliDeps> = {}): Recorded {
 				r.calls.push(`open ${url}`);
 				r.opened = url;
 			},
+			now: () => new Date(),
 			stdout: (text) => {
 				r.stdout += text;
 			},
@@ -213,15 +214,17 @@ describe("runCli: the happy path", () => {
 		);
 	});
 
-	it("serves the same scan under each window the data route can ask for, defaulting to 30 days", async () => {
+	it("serves the same scan under each window the data route can ask for", async () => {
 		const tenDaysAgo = row("ten", 7);
 		tenDaysAgo.timestamp = new Date(Date.now() - 10 * 24 * 60 * 60 * 1000);
 		const sixtyDaysAgo = row("sixty", 9);
 		sixtyDaysAgo.timestamp = new Date(Date.now() - 60 * 24 * 60 * 60 * 1000);
 		let reads = 0;
 		const r = record({
-			discover: async () => [HANDLE_A],
-			read: async () => {
+			// One of the two databases can't be read: the page's skipped note must reach every window.
+			discover: async () => [HANDLE_A, HANDLE_B],
+			read: async (handle) => {
+				if (handle === HANDLE_B) throw new Error("bad");
 				reads += 1;
 				return [row("now", 10), tenDaysAgo, sixtyDaysAgo];
 			},
@@ -236,41 +239,73 @@ describe("runCli: the happy path", () => {
 		expect(total("30d")).toBe(17);
 		expect(servedPayload(r, "90d").days).toHaveLength(90);
 		expect(total("90d")).toBe(26);
+		for (const window of ["7d", "30d", "90d", "mtd"] as const) {
+			expect(servedPayload(r, window).skipped, window).toEqual({
+				skipped: 1,
+				total: 2,
+			});
+		}
 		// One scan and one pricing pass, however many windows are asked for.
 		expect(r.calls.filter((c) => c.startsWith("price"))).toHaveLength(1);
 		expect(reads).toBe(1);
 	});
 
 	it("month to date runs from the 1st of the local month through today", async () => {
-		const longAgo = row("long-ago", 9);
-		longAgo.timestamp = new Date(Date.now() - 40 * 24 * 60 * 60 * 1000);
+		// Local wall-clock times (never epoch ms), so the days are the same in any zone.
+		const lastOfPrevious = row("feb-28", 7);
+		lastOfPrevious.timestamp = new Date(2026, 1, 28, 12);
+		const firstOfMonth = row("mar-01", 3);
+		firstOfMonth.timestamp = new Date(2026, 2, 1, 12);
+		const today = row("mar-15", 10);
+		today.timestamp = new Date(2026, 2, 15, 12);
 		const r = record({
+			now: () => new Date(2026, 2, 15, 13),
 			discover: async () => [HANDLE_A],
-			read: async () => [row("now", 10), longAgo],
+			read: async () => [lastOfPrevious, firstOfMonth, today],
 		});
 		expect(await runCli([], r.deps)).toBe(EXIT_OK);
+		const total = (window: UsageWindow) =>
+			servedPayload(r, window).days.reduce((n, day) => n + day.tokens, 0);
 		const { days } = servedPayload(r, "mtd");
-		const today = new Date();
-		expect(days).toHaveLength(today.getDate());
-		expect(days[0]?.day.endsWith("-01")).toBe(true);
-		expect(days.reduce((n, day) => n + day.tokens, 0)).toBe(10);
+		expect(days).toHaveLength(15);
+		expect(days[0]?.day).toBe("2026-03-01");
+		expect(days.at(-1)?.day).toBe("2026-03-15");
+		// 1 March through today: the last day of February is left out...
+		expect(total("mtd")).toBe(13);
+		// ...though the 30-day window, reaching back to 14 February, still has it.
+		expect(total("30d")).toBe(20);
+		expect(total("7d")).toBe(10);
 	});
 
-	it("carries the skipped-database count into every window", async () => {
+	it("measures every data request from the clock at that moment, not from when the server started", async () => {
+		const evening = row("evening", 10);
+		evening.timestamp = new Date(2026, 2, 15, 12);
+		let clock = new Date(2026, 2, 15, 23, 59);
 		const r = record({
-			discover: async () => [HANDLE_A, HANDLE_B],
-			read: async (handle) => {
-				if (handle === HANDLE_B) throw new Error("bad");
-				return [row("a1", 10)];
-			},
+			now: () => clock,
+			discover: async () => [HANDLE_A],
+			read: async () => [evening],
 		});
 		expect(await runCli([], r.deps)).toBe(EXIT_OK);
-		for (const window of ["7d", "30d", "90d", "mtd"] as const) {
-			expect(servedPayload(r, window).skipped).toEqual({
-				skipped: 1,
-				total: 2,
-			});
-		}
+		expect(servedPayload(r, "7d").days.at(-1)).toMatchObject({
+			day: "2026-03-15",
+			tokens: 10,
+		});
+
+		clock = new Date(2026, 2, 16, 0, 1);
+		const { days } = servedPayload(r, "7d");
+		expect(days).toHaveLength(7);
+		expect(days.map((d) => d.day)).toEqual([
+			"2026-03-10",
+			"2026-03-11",
+			"2026-03-12",
+			"2026-03-13",
+			"2026-03-14",
+			"2026-03-15",
+			"2026-03-16",
+		]);
+		expect(days.at(-1)?.tokens).toBe(0);
+		expect(days.at(-2)?.tokens).toBe(10);
 	});
 
 	it("prints the URL before trying to open the browser, so it's visible even if opening hangs", async () => {

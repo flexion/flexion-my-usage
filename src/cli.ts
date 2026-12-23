@@ -38,6 +38,8 @@ export interface CliDeps {
 	/** Starts serving `site` on `port` (0 = any free port) and resolves once it's listening. */
 	serve(site: Site, port: number): Promise<RunningServer>;
 	openBrowser(url: string): Promise<void>;
+	/** The current time; asked per data request, so a long-running server rolls past midnight. */
+	now(): Date;
 	stdout(text: string): void;
 	stderr(text: string): void;
 }
@@ -183,10 +185,11 @@ export async function runCli(
 		});
 		// One scan and one pricing pass serve every window: the data route asks for a window per
 		// request (myusage-gow.2), and each answer is the already-priced rows rolled into that
-		// window's days. The window is measured from the moment of the request, so a server left
-		// running past midnight doesn't keep showing yesterday's "today".
+		// window's days. The window is measured from the moment of the request (`deps.now()` is
+		// asked every time), so a server left running past midnight doesn't keep showing
+		// yesterday's "today".
 		const daysFor = (window: UsageWindow) => {
-			const now = new Date();
+			const now = deps.now();
 			return aggregateDaily(priced, windowDayCount(window, now), now);
 		};
 		const days = daysFor(DEFAULT_WINDOW);

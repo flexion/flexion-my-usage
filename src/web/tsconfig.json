@@ -5,9 +5,9 @@
 	// tsconfig.build.json both exclude this directory for the same reason, so the Node build never
 	// emits a .tsx file into dist/. `yarn typecheck` runs this config alongside the other two.
 	//
-	// The one file outside this directory the page imports is src/usage-payload.ts, the data
-	// route's wire contract - deliberately import-free so pulling it in drags nothing Node-only
-	// into this program.
+	// The files outside this directory the page imports are src/usage-payload.ts (the data
+	// route's wire contract) and src/usage-window.ts (the time-window choice) - both deliberately
+	// import-free so pulling them in drags nothing Node-only into this program.
 	"extends": "../../tsconfig.json",
 	"compilerOptions": {
 		"lib": ["ES2023", "DOM", "DOM.Iterable"],
@@ -16,7 +16,7 @@
 		"moduleResolution": "Bundler",
 		"types": ["vite/client"],
 		"noEmit": true,
-		// src/, not this directory: the page imports ../usage-payload.ts, and tsc rejects any
+		// src/, not this directory: the page imports ../usage-payload.ts and ../usage-window.ts, and tsc rejects any
 		// program file outside rootDir even under noEmit.
 		"rootDir": ".."
 	},

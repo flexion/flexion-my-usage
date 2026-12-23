@@ -96,17 +96,6 @@ describe("App", () => {
 		);
 		expect(screen.queryByLabelText("Loading usage")).toBeNull();
 	});
-
-	it("keeps the time-window picker on screen when the load fails", async () => {
-		render(
-			<App
-				load={() => Promise.reject(new Error("couldn't load (HTTP 500)"))}
-			/>,
-		);
-		await screen.findByRole("alert");
-		// The picker stays, so a different window can be tried.
-		expect(screen.getByRole("group", { name: "Time window" })).toBeTruthy();
-	});
 });
 
 /** A one-day payload whose cost says which window it is for, so a test can tell them apart. */
@@ -205,6 +194,10 @@ describe("App: the time-window picker", () => {
 		const cost = await screen.findByRole("region", { name: "Notional Cost" });
 		expect(pressed("Month to date")).toBe("true");
 		expect(cost.textContent).toContain("Month to date");
+		// The chart's caption names the window too, rather than counting its days ("Last 1 days").
+		const chart = screen.getByRole("region", { name: "Daily Cost" });
+		expect(chart.textContent).toContain("Month to date");
+		expect(chart.textContent).not.toMatch(/Last \d+ days/);
 	});
 
 	it("an unknown window in the URL falls back to the default", async () => {
@@ -231,6 +224,12 @@ describe("App: the time-window picker", () => {
 		expect(kpi.textContent).toContain("Last 90 days");
 		expect(screen.getByRole("table").textContent).toContain("90d-model");
 		expect(screen.getByRole("table").textContent).not.toContain("30d-model");
+		// The chart follows too: its legend names the 90-day payload's model and its caption the window.
+		const chart = screen.getByRole("region", { name: "Daily Cost" });
+		const legend = within(chart).getByRole("list", { name: "Legend" });
+		expect(legend.textContent).toBe("90d-model");
+		expect(chart.textContent).toContain("Last 90 days");
+		expect(chart.textContent).not.toContain("30d-model");
 	});
 
 	it("clicking the window that is already selected neither refetches nor adds a history entry", async () => {

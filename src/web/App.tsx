@@ -63,7 +63,11 @@ function Dashboard({
 				totals={windowTotals(days)}
 				windowLabel={windowLabel(window)}
 			/>
-			<DailyCostSection days={days} labelFor={labelFor} />
+			<DailyCostSection
+				days={days}
+				labelFor={labelFor}
+				windowLabel={windowLabel(window)}
+			/>
 			<ModelTableSection models={rankModels(days)} labelFor={labelFor} />
 		</>
 	);

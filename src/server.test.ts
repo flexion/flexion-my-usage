@@ -161,9 +161,13 @@ describe("reply", () => {
 	});
 
 	it("HEAD on the data route carries the content-length of the chosen window's body", () => {
-		const head = reply("HEAD", `${DATA_PATH}?window=mtd`, OK_HOST, SITE);
+		// "7d" is one byte shorter than the default "30d", so a HEAD answered with the default
+		// window's body would carry the wrong length.
+		const body = dataFor("7d");
+		expect(Buffer.byteLength(body)).not.toBe(Buffer.byteLength(DATA));
+		const head = reply("HEAD", `${DATA_PATH}?window=7d`, OK_HOST, SITE);
 		expect(head.headers["content-length"]).toBe(
-			String(Buffer.byteLength(dataFor("mtd"))),
+			String(Buffer.byteLength(body)),
 		);
 		expect(head.body.length).toBe(0);
 	});

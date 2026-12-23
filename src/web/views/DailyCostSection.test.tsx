@@ -42,8 +42,14 @@ const DAYS = [
 	day("2026-09-03", []),
 ];
 
-function renderSection(days: DayBucket[] = DAYS) {
-	return render(<DailyCostSection days={days} labelFor={modelLabeler(days)} />);
+function renderSection(days: DayBucket[] = DAYS, windowLabel = "Last 3 days") {
+	return render(
+		<DailyCostSection
+			days={days}
+			labelFor={modelLabeler(days)}
+			windowLabel={windowLabel}
+		/>,
+	);
 }
 
 /** Every drawn bar segment, in recharts' own order (series by series, day by day). */
@@ -335,6 +341,14 @@ describe("DailyCostSection pie view", () => {
 		fireEvent.click(screen.getByRole("button", { name: "Pie" }));
 		expect(screen.getByText("No usage recorded in this window.")).toBeTruthy();
 		expect(container.querySelector(".recharts-pie")).toBeNull();
+	});
+});
+
+describe("DailyCostSection caption", () => {
+	it("names the window it was given, not a count of its days", () => {
+		renderSection(DAYS, "Month to date");
+		expect(screen.getByText("Month to date")).toBeTruthy();
+		expect(screen.queryByText(/^Last \d+ days$/)).toBeNull();
 	});
 });
 

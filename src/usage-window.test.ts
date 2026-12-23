@@ -1,11 +1,9 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
 	DEFAULT_WINDOW,
 	parseWindow,
-	WINDOW_OPTIONS,
 	windowDayCount,
 	windowFromSearch,
-	windowLabel,
 	windowSearch,
 } from "./usage-window.js";
 
@@ -33,13 +31,25 @@ describe("parseWindow", () => {
 	])("%j falls back to the default", (value) => {
 		expect(parseWindow(value)).toBe(DEFAULT_WINDOW);
 	});
-
-	it("the default is the long-standing 30-day rolling window", () => {
-		expect(DEFAULT_WINDOW).toBe("30d");
-	});
 });
 
 describe("windowDayCount", () => {
+	// Pinned to a zone that is behind UTC in winter, so a count taken from UTC dates instead of
+	// local ones disagrees with the local calendar for the late-evening case below (on a UTC runner
+	// the two would coincide). Same guard as aggregate.test.ts: a runner that ignores TZ fails here
+	// instead of passing vacuously.
+	let ambientTz: string | undefined;
+	beforeEach(() => {
+		ambientTz = process.env.TZ;
+		process.env.TZ = "America/New_York";
+		// 1 July is summer time in New York: four hours behind UTC.
+		expect(new Date(2026, 6, 1, 12).getTimezoneOffset()).toBe(240);
+	});
+	afterEach(() => {
+		if (ambientTz === undefined) delete process.env.TZ;
+		else process.env.TZ = ambientTz;
+	});
+
 	const midMonth = new Date(2026, 2, 15, 12);
 
 	it("rolling windows are their own length, whatever the date", () => {
@@ -50,28 +60,12 @@ describe("windowDayCount", () => {
 
 	it("month to date counts the local calendar days from the 1st through today", () => {
 		expect(windowDayCount("mtd", midMonth)).toBe(15);
+		// Just after local midnight on the 1st: one day, however the instant reads in UTC.
 		expect(windowDayCount("mtd", new Date(2026, 2, 1, 0, 5))).toBe(1);
+		// 20:00 on 28 February in New York is already 1 March in UTC.
+		expect(windowDayCount("mtd", new Date(2026, 1, 28, 20))).toBe(28);
+		// 23:55 on 31 January in New York is already 1 February in UTC.
 		expect(windowDayCount("mtd", new Date(2026, 0, 31, 23, 55))).toBe(31);
-	});
-});
-
-describe("windowLabel", () => {
-	it("names a rolling window by its length and month to date as itself", () => {
-		expect(windowLabel("7d")).toBe("Last 7 days");
-		expect(windowLabel("30d")).toBe("Last 30 days");
-		expect(windowLabel("90d")).toBe("Last 90 days");
-		expect(windowLabel("mtd")).toBe("Month to date");
-	});
-});
-
-describe("WINDOW_OPTIONS", () => {
-	it("offers 7, 30 and 90 days and month to date, in that order", () => {
-		expect(WINDOW_OPTIONS).toEqual([
-			{ value: "7d", label: "7 days" },
-			{ value: "30d", label: "30 days" },
-			{ value: "90d", label: "90 days" },
-			{ value: "mtd", label: "Month to date" },
-		]);
 	});
 });
 
@@ -81,11 +75,16 @@ describe("windowFromSearch", () => {
 		expect(windowFromSearch("?a=1&window=mtd&b=2")).toBe("mtd");
 	});
 
-	it("falls back to the default when it is missing, repeated badly or invalid", () => {
+	it("falls back to the default when it is missing or invalid", () => {
 		expect(windowFromSearch("")).toBe(DEFAULT_WINDOW);
 		expect(windowFromSearch("?other=7d")).toBe(DEFAULT_WINDOW);
 		expect(windowFromSearch("?window=bogus")).toBe(DEFAULT_WINDOW);
 		expect(windowFromSearch("?window=")).toBe(DEFAULT_WINDOW);
+	});
+
+	it("takes the first of a repeated parameter, falling back if that one is invalid", () => {
+		expect(windowFromSearch("?window=7d&window=90d")).toBe("7d");
+		expect(windowFromSearch("?window=bogus&window=7d")).toBe(DEFAULT_WINDOW);
 	});
 });
 

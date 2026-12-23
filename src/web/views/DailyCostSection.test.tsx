@@ -186,6 +186,158 @@ describe("DailyCostSection", () => {
 	});
 });
 
+describe("DailyCostSection pie view", () => {
+	/** The share list's rows as "label value percent", in list order. */
+	function shareRows(name: string): string[] {
+		return within(screen.getByRole("list", { name }))
+			.getAllByRole("listitem")
+			.map((li) => li.textContent ?? "");
+	}
+
+	function sectorFills(container: HTMLElement): (string | null)[] {
+		return [...container.querySelectorAll(".recharts-pie-sector path")].map(
+			(p) => p.getAttribute("fill"),
+		);
+	}
+
+	it("opens on Bars: the toggle is there, no pie is drawn", () => {
+		const { container } = renderSection();
+		expect(pressed("Bars")).toBe("true");
+		expect(pressed("Pie")).toBe("false");
+		expect(container.querySelector(".recharts-pie")).toBeNull();
+		expect(screen.queryByRole("list", { name: /^Share of/ })).toBeNull();
+	});
+
+	it("Pie swaps the bars and legend for a pie and a list, and Bars swaps back", () => {
+		const { container } = renderSection();
+		fireEvent.click(screen.getByRole("button", { name: "Pie" }));
+		expect(pressed("Pie")).toBe("true");
+		expect(container.querySelector(".recharts-pie")).not.toBeNull();
+		expect(container.querySelector(".recharts-bar")).toBeNull();
+		expect(screen.queryByRole("list", { name: "Legend" })).toBeNull();
+		expect(screen.queryByText(/Click a bar/)).toBeNull();
+		fireEvent.click(screen.getByRole("button", { name: "Bars" }));
+		expect(container.querySelector(".recharts-pie")).toBeNull();
+		expect(screen.getByRole("list", { name: "Legend" })).toBeTruthy();
+		expect(screen.getByText(/Click a bar/)).toBeTruthy();
+	});
+
+	it("lists each model's cost and share of the window, in the bars' colors", () => {
+		const { container } = renderSection();
+		// Each model's color as the Bars legend shows it, read before switching.
+		const legendSwatch = (model: string) =>
+			within(screen.getByRole("list", { name: "Legend" }))
+				.getAllByRole("listitem")
+				.find((li) => li.textContent === model)
+				?.querySelector("[data-swatch]")
+				?.getAttribute("data-swatch");
+		const alpha = legendSwatch("alpha");
+		const beta = legendSwatch("beta");
+		expect(alpha).toBeTruthy();
+		expect(beta).toBeTruthy();
+		expect(alpha).not.toBe(beta);
+
+		fireEvent.click(screen.getByRole("button", { name: "Pie" }));
+		// alpha: 2 + 3 = $5.00 of $6.00; beta: $1.00.
+		expect(shareRows("Share of cost by model")).toEqual([
+			"alpha$5.0083.3%",
+			"beta$1.0016.7%",
+		]);
+		const listSwatches = [
+			...screen
+				.getByRole("list", { name: "Share of cost by model" })
+				.querySelectorAll("[data-swatch]"),
+		].map((el) => el.getAttribute("data-swatch"));
+		expect(listSwatches).toEqual([alpha, beta]);
+		expect(sectorFills(container)).toEqual([alpha, beta]);
+	});
+
+	it("a model with tokens but no price is left out of the cost pie and kept in the tokens pie", () => {
+		const days = [
+			day("2026-09-01", [totals("alpha", 2, 100), totals("free", 0, 500)]),
+		];
+		const { container } = renderSection(days);
+		fireEvent.click(screen.getByRole("button", { name: "Pie" }));
+		expect(shareRows("Share of cost by model")).toEqual(["alpha$2.00100.0%"]);
+		expect(sectorFills(container)).toHaveLength(1);
+		fireEvent.click(screen.getByRole("button", { name: "Tokens" }));
+		expect(shareRows("Share of tokens by model")).toEqual([
+			"free50083.3%",
+			"alpha10016.7%",
+		]);
+		expect(sectorFills(container)).toHaveLength(2);
+	});
+
+	it("an open day's detail stays open under Pie, and Jump to day opens one there", () => {
+		renderSection();
+		fireEvent.change(screen.getByLabelText("Jump to day"), {
+			target: { value: "2026-09-01" },
+		});
+		fireEvent.click(screen.getByRole("button", { name: "Pie" }));
+		expect(
+			screen.getByRole("region", { name: "Usage on 2026-09-01" }),
+		).toBeTruthy();
+		fireEvent.change(screen.getByLabelText("Jump to day"), {
+			target: { value: "2026-09-02" },
+		});
+		expect(
+			screen.getByRole("region", { name: "Usage on 2026-09-02" }),
+		).toBeTruthy();
+		expect(
+			screen.queryByRole("region", { name: "Usage on 2026-09-01" }),
+		).toBeNull();
+	});
+
+	it("Tokens mode uses token totals, which re-rank the models", () => {
+		const { container } = renderSection();
+		fireEvent.click(screen.getByRole("button", { name: "Pie" }));
+		fireEvent.click(screen.getByRole("button", { name: "Tokens" }));
+		// beta: 900 tokens; alpha: 100 + 50 = 150 of 1,050.
+		expect(shareRows("Share of tokens by model")).toEqual([
+			"beta90085.7%",
+			"alpha15014.3%",
+		]);
+		expect(sectorFills(container)).toHaveLength(2);
+	});
+
+	it("past 8 models, the rest are one gray Other slice, last in the list even when biggest", () => {
+		// m1..m16 cost 1..16: the 8 folded (m1..m8) sum to $36, more than any named model.
+		const sixteen = [
+			day(
+				"2026-09-01",
+				Array.from({ length: 16 }, (_, i) => totals(`m${i + 1}`, i + 1, 1)),
+			),
+		];
+		const { container } = renderSection(sixteen);
+		fireEvent.click(screen.getByRole("button", { name: "Pie" }));
+		const rows = shareRows("Share of cost by model");
+		expect(rows).toHaveLength(9);
+		expect(rows[0]).toMatch(/^m16\$16\.00/);
+		expect(rows.at(-1)).toMatch(/^Other\$36\.00/);
+		expect(sectorFills(container).at(-1)).toBe(OTHER_COLOR);
+	});
+
+	it("Total has no Bars | Pie toggle and draws bars, even after choosing Pie", () => {
+		const { container } = renderSection();
+		fireEvent.click(screen.getByRole("button", { name: "Pie" }));
+		fireEvent.click(screen.getByRole("button", { name: "Total" }));
+		expect(screen.queryByRole("group", { name: "Chart" })).toBeNull();
+		expect(container.querySelector(".recharts-pie")).toBeNull();
+		expect(roundedPaths(container)).toHaveLength(2);
+		// By model again: the choice was kept.
+		fireEvent.click(screen.getByRole("button", { name: "By model" }));
+		expect(pressed("Pie")).toBe("true");
+		expect(container.querySelector(".recharts-pie")).not.toBeNull();
+	});
+
+	it("an empty window shows the empty message, not an empty pie", () => {
+		const { container } = renderSection([day("2026-09-01", [])]);
+		fireEvent.click(screen.getByRole("button", { name: "Pie" }));
+		expect(screen.getByText("No usage recorded in this window.")).toBeTruthy();
+		expect(container.querySelector(".recharts-pie")).toBeNull();
+	});
+});
+
 describe("RoundedBar", () => {
 	it("draws a path with rounded top corners, radius capped at 3", () => {
 		const { container } = render(

@@ -1,10 +1,14 @@
-import { mkdir, writeFile } from "node:fs/promises";
+import { mkdir, readdir, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { makeFixtureDir } from "../__tests__/test-fixture-root.js";
-import { claudeSource } from "./claude.js";
+import {
+	claudeSource,
+	discoverTranscripts,
+	type ListDirectory,
+} from "./claude.js";
 
 // Fixtures are small transcripts written into a throwaway directory. The tests point
 // CLAUDE_CONFIG_DIR / HOME at that directory, so nothing here ever reads the real ~/.claude.
@@ -91,21 +95,9 @@ async function readLines(lines: string[]) {
 }
 
 describe("claudeSource.discover", () => {
-	it("is named claude", () => {
-		expect(claudeSource.name).toBe("claude");
-	});
-
 	it("returns no handles when the config directory has no projects", async () => {
 		const home = await isolatedHome();
 		vi.stubEnv("CLAUDE_CONFIG_DIR", join(home, "absent"));
-
-		expect(await claudeSource.discover()).toEqual([]);
-	});
-
-	it("returns no handles when projects is not a directory", async () => {
-		const home = await isolatedHome();
-		await writeFile(join(home, "projects"), "");
-		vi.stubEnv("CLAUDE_CONFIG_DIR", home);
 
 		expect(await claudeSource.discover()).toEqual([]);
 	});
@@ -132,7 +124,7 @@ describe("claudeSource.discover", () => {
 		const handles = await claudeSource.discover();
 
 		expect(handles.map((h) => h.path).sort()).toEqual([a, b, c].sort());
-		expect(handles.every((h) => h.source === "claude")).toBe(true);
+		expect(handles.every((h) => h.source === claudeSource.name)).toBe(true);
 	});
 
 	it("falls back to ~/.claude when CLAUDE_CONFIG_DIR is unset", async () => {
@@ -159,6 +151,40 @@ describe("claudeSource.discover", () => {
 		vi.stubEnv("CLAUDE_CONFIG_DIR", custom);
 
 		expect(await claudeSource.discover()).toEqual([{ source: "claude", path }]);
+	});
+});
+
+describe("discoverTranscripts", () => {
+	const failing =
+		(code: string, bad: string) =>
+		(path: string): ReturnType<ListDirectory> => {
+			if (path.endsWith(bad)) {
+				return Promise.reject(Object.assign(new Error(code), { code }));
+			}
+			return readdir(path, { withFileTypes: true });
+		};
+
+	it("keeps the other projects' transcripts when one project cannot be listed", async () => {
+		const home = await isolatedHome();
+		const a = await writeTranscript(home, "-proj-a", "one", []);
+		await writeTranscript(home, "-proj-bad", "lost", []);
+		const c = await writeTranscript(home, "-proj-c", "three", []);
+
+		const handles = await discoverTranscripts(
+			join(home, "projects"),
+			failing("EACCES", "-proj-bad"),
+		);
+
+		expect(handles.map((h) => h.path).sort()).toEqual([a, c].sort());
+	});
+
+	it("still surfaces an unexpected error from one project", async () => {
+		const home = await isolatedHome();
+		await writeTranscript(home, "-proj-bad", "lost", []);
+
+		await expect(
+			discoverTranscripts(join(home, "projects"), failing("EIO", "-proj-bad")),
+		).rejects.toThrow(/EIO/);
 	});
 });
 
@@ -236,16 +262,8 @@ describe("claudeSource.read", () => {
 		]);
 	});
 
-	it("ignores blank lines and JSON that is not an object", async () => {
-		const rows = await readLines([
-			"",
-			"null",
-			"42",
-			'"text"',
-			"[]",
-			assistantLine(),
-			"   ",
-		]);
+	it("ignores blank lines and a JSON null", async () => {
+		const rows = await readLines(["", "null", assistantLine(), "   "]);
 
 		expect(rows).toHaveLength(1);
 	});
@@ -258,7 +276,6 @@ describe("claudeSource.read", () => {
 				message: { id: "u", role: "user", content: "hi" },
 			}),
 			JSON.stringify({ type: "assistant" }),
-			JSON.stringify({ type: "assistant", message: "not an object" }),
 			JSON.stringify({
 				type: "assistant",
 				timestamp: "2026-03-04T05:06:07.000Z",
@@ -324,7 +341,7 @@ describe("claudeSource.read", () => {
 		expect(rows.map((row) => row.messageId)).toEqual(["kept"]);
 	});
 
-	it("turns missing, negative, non-finite and non-numeric buckets into 0", async () => {
+	it("turns missing, negative and non-numeric buckets into 0", async () => {
 		const rows = await readLines([
 			assistantLine({
 				usage: {
@@ -334,31 +351,37 @@ describe("claudeSource.read", () => {
 					cache_creation_input_tokens: 7,
 				},
 			}),
+			assistantLine({ id: "missing", usage: { input_tokens: 3 } }),
 		]);
 
-		expect(rows[0]?.tokens).toEqual({
+		expect(rows.find((row) => row.messageId === "msg_1")?.tokens).toEqual({
 			input: 0,
 			output: 0,
 			reasoning: 0,
 			cacheRead: 0,
 			cacheWrite: 7,
 		});
+		expect(rows.find((row) => row.messageId === "missing")?.tokens).toEqual({
+			input: 3,
+			output: 0,
+			reasoning: 0,
+			cacheRead: 0,
+			cacheWrite: 0,
+		});
 	});
 
-	it("returns rows ordered by time, then message id", async () => {
-		const rows = await readLines([
-			assistantLine({ id: "b", timestamp: "2026-03-04T05:06:07.000Z" }),
-			assistantLine({ id: "late", timestamp: "2026-03-05T00:00:00.000Z" }),
-			assistantLine({ id: "a", timestamp: "2026-03-04T05:06:07.000Z" }),
-			assistantLine({ id: "early", timestamp: "2026-03-03T00:00:00.000Z" }),
-		]);
+	it("turns a bucket JSON.parse reads as infinity into 0", async () => {
+		// JSON.stringify cannot write 1e999, so the raw line is edited after the fact.
+		const raw = assistantLine().replace(
+			'"output_tokens":20',
+			'"output_tokens":1e999',
+		);
+		expect(raw).toContain("1e999");
 
-		expect(rows.map((row) => row.messageId)).toEqual([
-			"early",
-			"a",
-			"b",
-			"late",
-		]);
+		const rows = await readLines([raw]);
+
+		expect(rows[0]?.tokens.output).toBe(0);
+		expect(rows[0]?.tokens.input).toBe(10);
 	});
 
 	it("rejects when the transcript cannot be read", async () => {

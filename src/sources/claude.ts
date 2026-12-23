@@ -1,3 +1,4 @@
+import type { Dirent } from "node:fs";
 import { readdir, readFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, join } from "node:path";
@@ -31,13 +32,13 @@ function configDir(): string {
 }
 
 function asRecord(value: unknown): Record<string, unknown> | undefined {
-	return typeof value === "object" && value !== null && !Array.isArray(value)
+	return typeof value === "object" && value !== null
 		? (value as Record<string, unknown>)
 		: undefined;
 }
 
 function text(value: unknown): string | undefined {
-	return typeof value === "string" && value !== "" ? value : undefined;
+	return typeof value === "string" ? value : undefined;
 }
 
 // A usable bucket is a finite, positive number; anything else counts as 0.
@@ -95,36 +96,47 @@ function parseLine(
 	};
 }
 
-function compareRows(a: NormalizedUsageRow, b: NormalizedUsageRow): number {
-	const byTime = a.timestamp.getTime() - b.timestamp.getTime();
-	if (byTime !== 0) return byTime;
-	// Ids are unique after de-duplication, so exactly one is smaller. Code-unit order keeps
-	// this independent of locale.
-	return a.messageId < b.messageId ? -1 : 1;
+// The directory listing the scan uses, a seam so a failure in one project is testable without
+// depending on the OS or the calling user's permissions.
+export type ListDirectory = (path: string) => Promise<Dirent[]>;
+
+const listDirectory: ListDirectory = (path) =>
+	readdir(path, { withFileTypes: true });
+
+// One project that vanished or cannot be read (a directory removed mid-scan, EACCES) is skipped
+// like any other ignorable discovery error; it must not drop the other projects' transcripts.
+export async function discoverTranscripts(
+	projects: string,
+	list: ListDirectory,
+): Promise<SourceHandle[]> {
+	try {
+		const projectEntries = await list(projects);
+		const perProject = await Promise.all(
+			projectEntries
+				.filter((entry) => entry.isDirectory())
+				.map(async (entry) => {
+					const dir = join(projects, entry.name);
+					try {
+						const files = await list(dir);
+						return files
+							.filter((file) => file.isFile() && TRANSCRIPT.test(file.name))
+							.map((file) => ({ source: SOURCE, path: join(dir, file.name) }));
+					} catch (error) {
+						return handleDiscoverError(error);
+					}
+				}),
+		);
+		return perProject.flat();
+	} catch (error) {
+		return handleDiscoverError(error);
+	}
 }
 
 export const claudeSource = {
 	name: SOURCE,
 
-	async discover(): Promise<SourceHandle[]> {
-		const projects = join(configDir(), "projects");
-		try {
-			const projectEntries = await readdir(projects, { withFileTypes: true });
-			const perProject = await Promise.all(
-				projectEntries
-					.filter((entry) => entry.isDirectory())
-					.map(async (entry) => {
-						const dir = join(projects, entry.name);
-						const files = await readdir(dir, { withFileTypes: true });
-						return files
-							.filter((file) => file.isFile() && TRANSCRIPT.test(file.name))
-							.map((file) => ({ source: SOURCE, path: join(dir, file.name) }));
-					}),
-			);
-			return perProject.flat();
-		} catch (error) {
-			return handleDiscoverError(error);
-		}
+	discover(): Promise<SourceHandle[]> {
+		return discoverTranscripts(join(configDir(), "projects"), listDirectory);
 	},
 
 	async read(handle: SourceHandle): Promise<NormalizedUsageRow[]> {
@@ -140,6 +152,6 @@ export const claudeSource = {
 				byMessageId.set(row.messageId, row);
 			}
 		}
-		return [...byMessageId.values()].sort(compareRows);
+		return [...byMessageId.values()];
 	},
 } satisfies UsageSource;

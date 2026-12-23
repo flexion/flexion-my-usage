@@ -1,8 +1,9 @@
-// The Node-version preflight (myusage-4xu.7): the reader needs node:sqlite, which Node only
-// ships from 22.13.0 (the engines.node floor in package.json). Below that, the raw failure is
-// Node's own "No such built-in module: node:sqlite", thrown from deep inside the first read -
-// accurate, but it doesn't say what to do about it. This module makes the decision ("is the
-// running Node new enough?") a pure function of a version string and the floor, so the CLI can
+// The Node-version preflight (myusage-4xu.7): the reader needs node:sqlite, and the supported
+// Node line starts at 26.13.0 (the engines.node floor in package.json, the first Node 26 LTS
+// release). On a much older Node the raw failure is Node's own "No such built-in module:
+// node:sqlite", thrown from deep inside the first read - accurate, but it doesn't say what to
+// do about it. This module makes the decision
+// ("is the running Node new enough?") a pure function of a version string and the floor, so the CLI can
 // print a friendly upgrade message before it ever touches the reader, and so the decision is
 // testable on every Node version without depending on which one the tests happen to run under.
 
@@ -15,12 +16,12 @@ export type Version = [major: number, minor: number, patch: number];
  * to package.json's own `engines.node`, so the two cannot silently drift apart; no file I/O is
  * needed before the preflight can run.
  */
-export const NODE_FLOOR: Version = [22, 13, 0];
+export const NODE_FLOOR: Version = [26, 13, 0];
 
 /**
  * The leading "major.minor.patch" of a version string, or undefined when it has no such prefix.
  * `process.versions.node` is a bare "X.Y.Z" on every release build; a nightly or custom build can
- * carry a suffix ("22.13.0-nightly..."), which this ignores - the numeric prefix is what the
+ * carry a suffix ("26.13.0-nightly..."), which this ignores - the numeric prefix is what the
  * comparison needs.
  */
 export function parseVersion(version: string): Version | undefined {
@@ -86,7 +87,7 @@ export function nodeUpgradeMessage(
 	if (!isOlder(have, floor)) return undefined;
 	return (
 		`my-usage needs Node ${floor.join(".")} or newer (it reads opencode's database through ` +
-		`node:sqlite, which older releases don't ship). This is Node ${running} - ` +
+		`node:sqlite and is only supported on that release or newer). This is Node ${running} - ` +
 		"upgrade Node and run it again."
 	);
 }

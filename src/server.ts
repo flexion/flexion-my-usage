@@ -185,10 +185,10 @@ export interface RunningServer {
 	/**
 	 * Stops accepting connections and drops the open ones, then resolves once the listener is
 	 * closed. An idle keep-alive connection - one that already finished a request - closes on
-	 * its own on every Node version this supports (>=22.13.0). What this actually forces shut is
+	 * its own on every Node version this supports (>=26.13.0). What this actually forces shut is
 	 * a connection the client is still holding open without a finished response: a request
-	 * received but not yet finished on any version, or - on Node versions before 26, measured
-	 * directly on the 22.13.0 floor - even one that was accepted but never sent anything at all
+	 * received but not yet finished, or - on some Node versions (observed on 22.x, before this
+	 * repo's floor moved to 26.13.0) - even one that was accepted but never sent anything at all
 	 * (a browser's speculative preconnect, say). Without this call, close() would wait on that
 	 * connection instead of ending it. Idempotent: a second call just returns the same `closed`
 	 * promise.

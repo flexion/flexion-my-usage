@@ -1563,7 +1563,7 @@ describe("opencodeSource.read", () => {
 		// raw, unhelpful "attempt to write a readonly database" unless read() names the cause.
 		//
 		// An immutable=1 URI open was tried here first and reverted: node:sqlite's DatabaseSync
-		// did not accept file: URI locations at all on this repo's Node floor (22.13.0, added:
+		// did not accept file: URI locations at all on this repo's former Node floor (22.13.0, added:
 		// v22.5.0 per Node's own docs at that tag - even a bare file: URI with no query string
 		// fails there with "unable to open database file"). A fix the floor CI job cannot pass
 		// is not a fix, so read() surfaces a clear, actionable error instead.

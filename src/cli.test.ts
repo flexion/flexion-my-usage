@@ -218,9 +218,13 @@ describe("runCli: the happy path", () => {
 		tenDaysAgo.timestamp = new Date(Date.now() - 10 * 24 * 60 * 60 * 1000);
 		const sixtyDaysAgo = row("sixty", 9);
 		sixtyDaysAgo.timestamp = new Date(Date.now() - 60 * 24 * 60 * 60 * 1000);
+		let reads = 0;
 		const r = record({
 			discover: async () => [HANDLE_A],
-			read: async () => [row("now", 10), tenDaysAgo, sixtyDaysAgo],
+			read: async () => {
+				reads += 1;
+				return [row("now", 10), tenDaysAgo, sixtyDaysAgo];
+			},
 		});
 		expect(await runCli([], r.deps)).toBe(EXIT_OK);
 
@@ -234,7 +238,7 @@ describe("runCli: the happy path", () => {
 		expect(total("90d")).toBe(26);
 		// One scan and one pricing pass, however many windows are asked for.
 		expect(r.calls.filter((c) => c.startsWith("price"))).toHaveLength(1);
-		expect(r.calls.filter((c) => c.startsWith("read"))).toHaveLength(1);
+		expect(reads).toBe(1);
 	});
 
 	it("month to date runs from the 1st of the local month through today", async () => {

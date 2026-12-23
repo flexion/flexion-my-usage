@@ -7,7 +7,7 @@ import {
 	windowFromSearch,
 	windowLabel,
 	windowSearch,
-} from "./usage-window";
+} from "./usage-window.js";
 
 describe("parseWindow", () => {
 	it.each([

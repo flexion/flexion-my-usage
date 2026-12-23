@@ -129,9 +129,9 @@ describe("reply", () => {
 
 	it("the data route takes the window from the query string", () => {
 		for (const window of ["7d", "30d", "90d", "mtd"] as const) {
-			expect(text(reply("GET", `${DATA_PATH}?window=${window}`, OK_HOST, SITE))).toBe(
-				dataFor(window),
-			);
+			expect(
+				text(reply("GET", `${DATA_PATH}?window=${window}`, OK_HOST, SITE)),
+			).toBe(dataFor(window));
 		}
 		expect(
 			text(reply("GET", `${DATA_PATH}?x=1&window=7d&y=2`, OK_HOST, SITE)),

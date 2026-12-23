@@ -184,19 +184,31 @@ describe("DailyCostSection", () => {
 
 	it("a bar click has no focusable opener, so closing puts focus on the date input", () => {
 		const { container } = renderSection();
+		// Recharts makes the chart's root svg a tab stop, so in a browser a bar click leaves
+		// focus on an SVGElement - which must not count as an opener to return to.
+		const svg = container.querySelector("svg.recharts-surface") as SVGElement;
+		svg.focus();
+		expect(document.activeElement).toBe(svg);
 		fireEvent.click(barShapes(container)[0] as Element);
 		fireEvent.click(screen.getByRole("button", { name: "Close" }));
 		expect(screen.queryByRole("dialog")).toBeNull();
 		expect(document.activeElement).toBe(screen.getByLabelText("Jump to day"));
 	});
 
-	it("the detail's Close button closes it", () => {
+	it("stepping the date input to another day keeps the drawer open and focus on the input", () => {
 		renderSection();
-		fireEvent.change(screen.getByLabelText("Jump to day"), {
-			target: { value: "2026-09-01" },
-		});
-		fireEvent.click(screen.getByRole("button", { name: "Close" }));
-		expect(screen.queryByRole("dialog", { name: /Usage on/ })).toBeNull();
+		const input = screen.getByLabelText("Jump to day") as HTMLInputElement;
+		input.focus();
+		fireEvent.change(input, { target: { value: "2026-09-01" } });
+		expect(document.activeElement).toBe(
+			screen.getByRole("button", { name: "Close" }),
+		);
+		input.focus();
+		fireEvent.change(input, { target: { value: "2026-09-02" } });
+		expect(
+			screen.getByRole("dialog", { name: "Usage on 2026-09-02" }),
+		).toBeTruthy();
+		expect(document.activeElement).toBe(input);
 	});
 
 	it("hovering a segment and leaving the chart both update without error", () => {

@@ -21,8 +21,9 @@ export function DayDetail({
 	labelFor: (key: string) => string;
 	onClose: () => void;
 	/**
-	 * Where focus lands on close when nothing focusable opened the drawer - a click on an SVG bar
-	 * leaves focus on the body, which isn't somewhere to return to.
+	 * Where focus lands on close when nothing focusable opened the drawer. Clicking an SVG bar
+	 * leaves focus on the body or, in a browser, on the chart's root svg (Recharts gives it
+	 * tabindex 0); neither is somewhere to return to, so only an HTMLElement counts as an opener.
 	 */
 	fallbackFocus?: RefObject<HTMLElement | null>;
 }) {
@@ -51,7 +52,7 @@ export function DayDetail({
 	}, [onClose]);
 
 	return (
-		<aside
+		<div
 			role="dialog"
 			aria-label={`Usage on ${day.day}`}
 			style={{
@@ -153,6 +154,6 @@ export function DayDetail({
 					))}
 				</ul>
 			)}
-		</aside>
+		</div>
 	);
 }

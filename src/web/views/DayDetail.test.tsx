@@ -159,19 +159,46 @@ describe("DayDetail", () => {
 		target.remove();
 	});
 
-	it("leaves focus alone when neither the opener nor a fallback is there to take it", () => {
-		const { unmount } = render(<Harness />);
+	it("returns focus to the opener, not the fallback, when both are there", () => {
+		const fallback = document.createElement("input");
+		document.body.append(fallback);
+		const opener = document.createElement("button");
+		document.body.append(opener);
+		opener.focus();
+		const { unmount } = render(
+			<DayDetail
+				day={DAY}
+				labelFor={modelLabeler([DAY])}
+				onClose={() => {}}
+				fallbackFocus={{ current: fallback }}
+			/>,
+		);
+		expect(document.activeElement).toBe(
+			screen.getByRole("button", { name: "Close" }),
+		);
 		unmount();
-		expect(document.activeElement).toBe(document.body);
+		expect(document.activeElement).toBe(opener);
+		opener.remove();
+		fallback.remove();
 	});
 
-	it("does not refocus an opener that has left the document", () => {
+	it("sends focus to the fallback when the opener has left the document", () => {
+		const fallback = document.createElement("input");
+		document.body.append(fallback);
 		const gone = document.createElement("button");
 		document.body.append(gone);
 		gone.focus();
-		const { unmount } = render(<Harness />);
+		const { unmount } = render(
+			<DayDetail
+				day={DAY}
+				labelFor={modelLabeler([DAY])}
+				onClose={() => {}}
+				fallbackFocus={{ current: fallback }}
+			/>,
+		);
 		gone.remove();
 		unmount();
-		expect(document.activeElement).toBe(document.body);
+		expect(document.activeElement).toBe(fallback);
+		fallback.remove();
 	});
 });

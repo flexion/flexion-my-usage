@@ -494,6 +494,7 @@ describe("claudeSource through runCli: one response in two transcripts", () => {
 			loadAssets: async () => FILES,
 			discover: combined.discover,
 			read: combined.read,
+			now: () => new Date(),
 			price: async (rows) => {
 				scanned = rows.length;
 				return rows.map((row) => ({
@@ -503,7 +504,7 @@ describe("claudeSource through runCli: one response in two transcripts", () => {
 				}));
 			},
 			serve: async (site) => {
-				data = site.data;
+				data = site.data("30d");
 				return {
 					url: "http://127.0.0.1:1/",
 					port: 1,

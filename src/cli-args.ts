@@ -37,8 +37,7 @@ export interface CliOptions {
 }
 
 export type ParsedArgs =
-	| { ok: true; options: CliOptions }
-	| { ok: false; message: string };
+	{ ok: true; options: CliOptions } | { ok: false; message: string };
 
 export const USAGE = `Usage: my-usage [options]
 

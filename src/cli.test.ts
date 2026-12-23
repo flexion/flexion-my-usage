@@ -355,7 +355,7 @@ describe("runCli: Node preflight", () => {
 	it("an older Node prints the upgrade message, exits 1, and never touches the reader", async () => {
 		const r = record({ nodeVersion: "20.11.1" });
 		expect(await runCli([], r.deps)).toBe(EXIT_FAILURE);
-		expect(r.stderr).toContain("my-usage needs Node 22.13.0 or newer");
+		expect(r.stderr).toContain("my-usage needs Node 26.13.0 or newer");
 		expect(r.stderr).toContain("This is Node 20.11.1");
 		expect(r.calls).toEqual([]);
 	});

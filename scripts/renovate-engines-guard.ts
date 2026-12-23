@@ -3,7 +3,9 @@
 // to package.json's `engines.node` floor.
 //
 // Background: PR #81 added a renovate.json rule (`allowedVersions: "<22.14.0"`) pinning
-// @types/node to the 22.13.x line, matching engines.node's `>=22.13.0` floor. The reviewer
+// @types/node to the 22.13.x line, matching engines.node's `>=22.13.0` floor at the time (the
+// floor has since moved to `>=26.13.0` with the ceiling `<26.14.0`; the examples below keep the
+// original 22.x values, which still illustrate the formula). The reviewer
 // flagged that the ceiling is a hardcoded literal with nothing tying it to engines.node's real
 // value - if the floor is ever raised (say, to `>=22.15.0`) without also updating renovate.json,
 // this rule would silently keep rejecting every valid @types/node update forever, with no CI
@@ -55,7 +57,7 @@ export interface TypesNodePackageRule {
 }
 
 export interface RenovateEnginesGuardInput {
-	/** package.json's `engines.node` value, e.g. ">=22.13.0" - undefined when package.json has
+	/** package.json's `engines.node` value, e.g. ">=26.13.0" - undefined when package.json has
 	 * no `engines.node` key at all (the driver passes through `pkg.engines?.node` unchanged, so
 	 * this guard can report that absence as its own violation instead of the driver crashing on
 	 * a missing property). */

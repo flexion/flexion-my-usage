@@ -36,7 +36,7 @@ or, on any OS, to `$XDG_CACHE_HOME/my-usage/litellm-model-prices.json` if `XDG_C
 
 ## Usage
 
-Needs Node 22.13.0 or newer (the opencode reader uses `node:sqlite`); an older Node gets a one-line upgrade message instead of a stack trace.
+Needs Node 26.13.0 or newer (the opencode reader uses `node:sqlite`); an older Node gets a one-line upgrade message instead of a stack trace.
 
 Run it straight from npm, no install needed:
 

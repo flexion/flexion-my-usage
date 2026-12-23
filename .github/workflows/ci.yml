@@ -21,7 +21,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: "22"
+          node-version: "26"
       - run: corepack enable
       - run: yarn install --immutable
       - run: yarn typecheck
@@ -30,11 +30,11 @@ jobs:
       # Builds, then fails if dist/ or the npm package would ship test or fixture files.
       - run: yarn check:package
 
-  # Runs the engines.node floor from package.json, which the Node 22 above never reaches.
+  # Runs the engines.node floor from package.json, which the Node 26 above never reaches.
   # Keep node-version equal to engines.node: the first step after setup-node fails the job when
   # they differ.
   # A separate job on purpose, NOT a matrix on verify: main requires checks named exactly
-  # "verify" and "leak-scan", and a matrix would rename verify to "verify (22)" and block every PR.
+  # "verify" and "leak-scan", and a matrix would rename verify to "verify (26)" and block every PR.
   # Install, test, then build and smoke-run the entrypoint. tsc and biome (behind yarn typecheck
   # and yarn lint) are native binaries behind a Node launcher, so they give the same result on
   # any Node and verify already covers them - not repeated here. The tests and the built, running
@@ -45,7 +45,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: "22.13.0"
+          node-version: "26.13.0"
       # Fails fast, before install, when engines.node and the pin above drift apart. It compares the
       # engines.node floor with the Node this job actually runs, so the pin is not written down a
       # third time. It fails closed on anything other than a plain ">=X.Y.Z" range.
@@ -68,12 +68,12 @@ jobs:
           EOF
       - run: corepack enable
       - run: yarn install --immutable
-      # The coverage gate, on the floor. node:sqlite needs no flag from 22.13.0.
+      # The coverage gate, on the floor. node:sqlite needs no flag on any supported Node.
       - run: yarn test
       - run: yarn build
       # Runs the actual built entrypoint on the floor. Nothing above imports src/index.ts (a
       # humble composition root - see vitest.config.ts's coverage.exclude), so the coverage gate
-      # never catches an import or syntax issue that only bites on Node 22.13.0. HOME,
+      # never catches an import or syntax issue that only bites on Node 26.13.0. HOME,
       # XDG_DATA_HOME and XDG_CACHE_HOME point at empty temp dirs so this can never see real
       # opencode data or a real price-table cache; with no opencode database found, discover()
       # returns no handles, so price() returns immediately and this step never touches the
@@ -137,9 +137,10 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          # Not 22 like verify: npm Trusted Publishing (OIDC) needs npm >= 11.5.1, and Node 22
-          # bundles npm 10. Node 24 bundles npm 11; the step below fails the release if its npm
-          # is too old or lacks `npm stage`.
+          # Pinned to 24, not following verify's 26: npm Trusted Publishing (OIDC) needs
+          # npm >= 11.5.1, and Node 24 bundles npm 11 (Node 22 bundled npm 10, which is why this
+          # was never 22). The step below fails the release if its npm is too old or lacks
+          # `npm stage`.
           node-version: "24"
           registry-url: "https://registry.npmjs.org"
       # npm's docs don't say which version added `npm stage`, so check for the command itself

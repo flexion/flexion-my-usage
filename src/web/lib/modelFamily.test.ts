@@ -37,9 +37,23 @@ describe("familyOf", () => {
 		expect(familyOf("Claude-Sonnet-4-5")).toBe("Claude Sonnet");
 	});
 
-	it("puts a model it doesn't recognise in Other", () => {
+	it("reads the spellings real gateways use: github-copilot dots, Bedrock region and version suffix", () => {
+		expect(familyOf("claude-opus-4.7")).toBe("Claude Opus");
+		expect(familyOf("us.anthropic.claude-sonnet-4-5-20250929-v1:0")).toBe(
+			"Claude Sonnet",
+		);
+	});
+
+	it("takes whatever tier word follows claude, not a fixed list", () => {
+		expect(familyOf("claude-fable-5-1")).toBe("Claude Fable");
+		expect(familyOf("claude-3-5-fable")).toBe("Claude Fable");
+	});
+
+	it("puts anything that isn't a Claude id in Other, by design", () => {
 		expect(familyOf("mystery-model")).toBe("Other");
-		expect(familyOf("")).toBe("Other");
+		expect(familyOf("gpt-5")).toBe("Other");
+		expect(familyOf("gemini-flash-latest")).toBe("Other");
+		expect(familyOf("grok-4")).toBe("Other");
 	});
 });
 
@@ -64,6 +78,18 @@ describe("groupModelFamilies", () => {
 		]);
 	});
 
+	it("a lone model is a family of one, with its own totals", () => {
+		const [family, ...rest] = groupModelFamilies([
+			row("p", "claude-opus-4-1", 2, 30, 3),
+		]);
+		expect(rest).toEqual([]);
+		expect(family?.name).toBe("Claude Opus");
+		expect(family?.models).toHaveLength(1);
+		expect(family?.tokens).toBe(30);
+		expect(family?.notionalCost).toBe(2);
+		expect(family?.unpricedTokens).toBe(3);
+	});
+
 	it("merges the same family across providers, keeping each provider's row", () => {
 		const [family] = groupModelFamilies([
 			row("anthropic", "claude-sonnet-4-5", 2, 100),
@@ -74,17 +100,17 @@ describe("groupModelFamilies", () => {
 		expect(family?.notionalCost).toBe(3);
 	});
 
-	it("orders families by total cost, largest first, regardless of input order", () => {
+	it("orders families by total cost, even when a single model outranks each version of a bigger family", () => {
 		const families = groupModelFamilies([
-			row("anthropic", "claude-haiku-4-5", 1, 9_000),
-			row("anthropic", "claude-opus-4-1", 5, 10),
+			row("anthropic", "claude-opus-4-1", 3, 10),
 			row("anthropic", "claude-sonnet-4-5", 2, 20),
 			row("anthropic", "claude-sonnet-4", 2, 20),
+			row("anthropic", "claude-haiku-4-5", 1, 9_000),
 		]);
-		expect(families.map((f) => f.name)).toEqual([
-			"Claude Sonnet",
-			"Claude Opus",
-			"Claude Haiku",
+		expect(families.map((f) => [f.name, f.notionalCost])).toEqual([
+			["Claude Sonnet", 4],
+			["Claude Opus", 3],
+			["Claude Haiku", 1],
 		]);
 	});
 
@@ -104,11 +130,11 @@ describe("groupModelFamilies", () => {
 		expect(byName.map((f) => f.name)).toEqual(["Claude Opus", "Claude Sonnet"]);
 	});
 
-	it("keeps the input order of versions inside a family", () => {
+	it("keeps the input order of versions inside a family, even when it isn't cost order", () => {
 		const [family] = groupModelFamilies([
-			row("p", "claude-sonnet-4-5", 5, 1),
-			row("p", "claude-sonnet-4", 3, 1),
-			row("p", "claude-3-5-sonnet-20241022", 1, 1),
+			row("p", "claude-sonnet-4-5", 1, 1),
+			row("p", "claude-sonnet-4", 5, 1),
+			row("p", "claude-3-5-sonnet-20241022", 3, 1),
 		]);
 		expect(family?.models.map((m) => m.model)).toEqual([
 			"claude-sonnet-4-5",
@@ -133,11 +159,16 @@ describe("groupModelFamilies", () => {
 		expect(other?.unpricedTokens).toBe(7);
 	});
 
-	it("a lone model is a family of one", () => {
-		const [family] = groupModelFamilies([row("p", "claude-opus-4-1", 2, 30)]);
-		expect(family?.name).toBe("Claude Opus");
-		expect(family?.models).toHaveLength(1);
-		expect(family?.tokens).toBe(30);
+	it("ranks Other by cost like any family, so it can lead", () => {
+		const families = groupModelFamilies([
+			row("p", "claude-sonnet-4-5", 2, 1),
+			row("p", "gpt-5", 3, 1),
+			row("p", "grok-4", 2, 1),
+		]);
+		expect(families.map((f) => [f.name, f.notionalCost])).toEqual([
+			["Other", 5],
+			["Claude Sonnet", 2],
+		]);
 	});
 
 	it("preserves the grand totals across all families", () => {

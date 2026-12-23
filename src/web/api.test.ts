@@ -3,7 +3,11 @@ import { describe, expect, it } from "vitest";
 import { DATA_PATH, type UsagePayload } from "../usage-payload";
 import { loadUsage } from "./api";
 
-const PAYLOAD: UsagePayload = { days: [], skipped: { skipped: 0, total: 1 } };
+const PAYLOAD: UsagePayload = {
+	days: [],
+	previous: { notionalCost: 0, tokens: 0, responses: 0 },
+	skipped: { skipped: 0, total: 1 },
+};
 
 describe("loadUsage", () => {
 	it("fetches the data route and returns the parsed payload", async () => {

@@ -10,7 +10,6 @@ import {
 	type SeriesRow,
 	seriesRows,
 	totalRows,
-	windowTotals,
 } from "./modelStacks";
 
 function totals(
@@ -150,22 +149,6 @@ describe("totalRows", () => {
 		expect(totalRows(days, "tokens", "Total")).toEqual([
 			{ date: "2026-09-01", Total: 4_000 },
 		]);
-	});
-});
-
-describe("windowTotals", () => {
-	it("sums cost, tokens and responses over every day", () => {
-		expect(windowTotals([day("d1", [SONNET], 3), day("d2", [GPT], 4)])).toEqual(
-			{ notionalCost: 3, tokens: 4_000, responses: 7 },
-		);
-	});
-
-	it("is all zeros for an empty window", () => {
-		expect(windowTotals([])).toEqual({
-			notionalCost: 0,
-			tokens: 0,
-			responses: 0,
-		});
 	});
 });
 

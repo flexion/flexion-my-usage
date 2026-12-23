@@ -43,6 +43,7 @@ const PAYLOAD: UsagePayload = {
 			responses: 0,
 		},
 	],
+	previous: { notionalCost: 1, tokens: 400, responses: 2 },
 	skipped: { skipped: 0, total: 1 },
 };
 
@@ -67,6 +68,8 @@ describe("App", () => {
 		const cost = await screen.findByRole("region", { name: "Notional Cost" });
 		expect(cost.textContent).toContain("$1.25");
 		expect(cost.textContent).toContain("Last 30 days");
+		// $1.25 against $1.00 in the window before it, which is as long: this payload has two days.
+		expect(cost.textContent).toContain("▲ 25% vs previous 2 days");
 		expect(screen.queryByLabelText("Loading usage")).toBeNull();
 		expect(screen.getByRole("heading", { name: "Daily Cost" })).toBeTruthy();
 		expect(screen.getByRole("table").textContent).toContain("alpha");
@@ -118,6 +121,7 @@ function payloadFor(window: UsageWindow, cost: number): UsagePayload {
 				responses: 1,
 			},
 		],
+		previous: { notionalCost: cost / 2, tokens: 10, responses: 1 },
 		skipped: { skipped: 0, total: 1 },
 	};
 }

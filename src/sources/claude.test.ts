@@ -490,6 +490,7 @@ describe("claudeSource through runCli: one response in two transcripts", () => {
 		let data = "";
 		const deps: CliDeps = {
 			nodeVersion: "99.0.0",
+			now: () => new Date(),
 			readPackageJson: async () => "{}",
 			loadAssets: async () => FILES,
 			discover: combined.discover,
@@ -503,7 +504,7 @@ describe("claudeSource through runCli: one response in two transcripts", () => {
 				}));
 			},
 			serve: async (site) => {
-				data = site.data;
+				data = site.data("30d");
 				return {
 					url: "http://127.0.0.1:1/",
 					port: 1,

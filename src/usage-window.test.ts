@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
 	DEFAULT_WINDOW,
 	parseWindow,
+	previousWindowEnd,
 	windowDayCount,
 	windowFromSearch,
 	windowSearch,
@@ -99,5 +100,56 @@ describe("windowSearch", () => {
 	it("drops the parameter for the default window, so the URL stays clean", () => {
 		expect(windowSearch("?window=7d", DEFAULT_WINDOW)).toBe("");
 		expect(windowSearch("?window=7d&a=1", DEFAULT_WINDOW)).toBe("?a=1");
+	});
+});
+
+describe("previousWindowEnd", () => {
+	// Same zone pin as windowDayCount's: a window end worked out in UTC would slip a day for the
+	// evening cases, and a runner that ignores TZ fails here instead of passing vacuously.
+	let ambientTz: string | undefined;
+	beforeEach(() => {
+		ambientTz = process.env.TZ;
+		process.env.TZ = "America/New_York";
+		expect(new Date(2026, 6, 1, 12).getTimezoneOffset()).toBe(240);
+	});
+	afterEach(() => {
+		if (ambientTz === undefined) delete process.env.TZ;
+		else process.env.TZ = ambientTz;
+	});
+
+	const dayOf = (date: Date) => [
+		date.getFullYear(),
+		date.getMonth() + 1,
+		date.getDate(),
+	];
+
+	it("is the day just before a window of that length begins", () => {
+		// A 7-day window ending 15 March began on the 9th, so the one before it ends on the 8th.
+		expect(dayOf(previousWindowEnd(new Date(2026, 2, 15, 12), 7))).toEqual([
+			2026, 3, 8,
+		]);
+		expect(dayOf(previousWindowEnd(new Date(2026, 2, 15, 12), 30))).toEqual([
+			2026, 2, 13,
+		]);
+	});
+
+	it("reaches across a month and a year", () => {
+		// Month to date on 15 March: 15 days, so the previous 15 days end on the last day of February.
+		expect(dayOf(previousWindowEnd(new Date(2026, 2, 15, 12), 15))).toEqual([
+			2026, 2, 28,
+		]);
+		expect(dayOf(previousWindowEnd(new Date(2026, 0, 5, 12), 5))).toEqual([
+			2025, 12, 31,
+		]);
+	});
+
+	it("goes by calendar days across a daylight-saving change, whatever the hour", () => {
+		// New York springs forward on 8 March 2026: that day is 23 hours long.
+		expect(dayOf(previousWindowEnd(new Date(2026, 2, 10, 0, 5), 3))).toEqual([
+			2026, 3, 7,
+		]);
+		expect(dayOf(previousWindowEnd(new Date(2026, 2, 10, 23, 55), 3))).toEqual([
+			2026, 3, 7,
+		]);
 	});
 });

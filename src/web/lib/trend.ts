@@ -1,0 +1,118 @@
+// Change against the previous period (myusage-gow.3), for the KPI tiles. The idea is the forked
+// dashboard's web/src/lib/trend.js, reimplemented here: a percent change, a noise floor under
+// which a move is not a trend, and rising cost as the thing to notice. Plain data in, plain data
+// out: no React, so the badge component only draws what these return.
+
+/**
+ * A move smaller than this many percent, either way, is flat. Usage jitters from week to week;
+ * a badge that flips between up and down on 2% would be noise the reader learns to ignore.
+ */
+export const NOISE_FLOOR_PCT = 5;
+
+/** Above this many percent a rise prints as a cap: past it the exact figure isn't information. */
+const PERCENT_CAP = 999;
+
+export type TrendDirection = "up" | "down" | "flat" | "new" | "none";
+
+/** How the badge should feel: `alert` is the thing to notice, `good` its opposite. */
+export type TrendTone = "alert" | "good" | "neutral";
+
+export interface Trend {
+	direction: TrendDirection;
+	/** Signed percent change; null when there is no previous figure to divide by. */
+	percent: number | null;
+	tone: TrendTone;
+}
+
+export interface TrendOptions {
+	/** True for cost: a rise is the thing to notice, a fall is good news. */
+	risingIsBad?: boolean;
+	/**
+	 * The smallest absolute change that counts, in the figure's own unit. Below it the move is
+	 * flat however large it looks in percent ($0.004 against nothing is "new" in name only).
+	 */
+	minDelta?: number;
+}
+
+/** A figure as a finite number: NaN and the like read as zero, as the formatters do. */
+function finite(n: number): number {
+	return Number.isFinite(n) ? n : 0;
+}
+
+/**
+ * `current` against `previous`, as a percentage of `previous`. Null when `previous` isn't a
+ * positive finite number: there is no base to take a percentage of, and calling it Infinity or
+ * 100% would claim more than the data says.
+ */
+export function percentChange(
+	current: number,
+	previous: number,
+): number | null {
+	if (!Number.isFinite(current) || !Number.isFinite(previous)) return null;
+	if (previous <= 0) return null;
+	return ((current - previous) / previous) * 100;
+}
+
+function toneOf(direction: TrendDirection, risingIsBad: boolean): TrendTone {
+	if (!risingIsBad) return "neutral";
+	if (direction === "up" || direction === "new") return "alert";
+	if (direction === "down") return "good";
+	return "neutral";
+}
+
+/** Classifies the move from `previous` to `current`. */
+export function trendOf(
+	current: number,
+	previous: number,
+	{ risingIsBad = false, minDelta = 0 }: TrendOptions = {},
+): Trend {
+	const now = finite(current);
+	const before = finite(previous);
+	const percent = percentChange(now, before);
+	const result = (direction: TrendDirection): Trend => ({
+		direction,
+		percent,
+		tone: toneOf(direction, risingIsBad),
+	});
+
+	if (now === 0 && before === 0) return result("none");
+	if (Math.abs(now - before) < minDelta) return result("flat");
+	if (percent === null) return result("new");
+	if (Math.abs(percent) < NOISE_FLOOR_PCT) return result("flat");
+	return result(percent > 0 ? "up" : "down");
+}
+
+function formatPercent(percent: number): string {
+	const abs = Math.abs(percent);
+	if (abs > PERCENT_CAP) return `${PERCENT_CAP}%+`;
+	return abs < 10 ? `${abs.toFixed(1)}%` : `${Math.round(abs)}%`;
+}
+
+/**
+ * The badge's text and a spoken form of it, or null when there is nothing to show. The arrow
+ * and the words carry the direction, so the badge's colour is never the only signal.
+ */
+export function describeTrend(
+	trend: Trend,
+): { text: string; words: string } | null {
+	switch (trend.direction) {
+		case "none":
+			return null;
+		case "new":
+			return { text: "● new", words: "new, nothing before" };
+		case "flat":
+			return { text: "● flat", words: "flat" };
+		case "up":
+		case "down": {
+			const size = formatPercent(trend.percent as number);
+			return trend.direction === "up"
+				? { text: `▲ ${size}`, words: `up ${size}` }
+				: { text: `▼ ${size}`, words: `down ${size}` };
+		}
+	}
+}
+
+/** The comparison period's name, by its length: "previous 30 days". */
+export function previousLabel(days: number): string {
+	return days === 1 ? "previous day" : `previous ${days} days`;
+}

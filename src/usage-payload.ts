@@ -26,6 +26,25 @@ export interface DayBucket {
 	responses: number;
 }
 
+/** A stretch of days' headline figures: what the KPI tiles show, summed over the days. */
+export interface PeriodTotals {
+	notionalCost: number;
+	tokens: number;
+	responses: number;
+}
+
+/** Each day's cost, tokens and responses summed over `days`. */
+export function periodTotals(days: DayBucket[]): PeriodTotals {
+	return days.reduce(
+		(sum, day) => ({
+			notionalCost: sum.notionalCost + day.notionalCost,
+			tokens: sum.tokens + day.tokens,
+			responses: sum.responses + day.responses,
+		}),
+		{ notionalCost: 0, tokens: 0, responses: 0 },
+	);
+}
+
 /**
  * How many of the discovered databases failed to read, and how many were discovered in total
  * (myusage-4xu.98). A per-database read failure is non-fatal - the run continues on what's left,
@@ -41,6 +60,11 @@ export interface SkippedDatabases {
 export interface UsagePayload {
 	/** One bucket per day in the window, oldest first, zero-filled (see aggregateDaily). */
 	days: DayBucket[];
+	/**
+	 * The totals of the window of the same length just before this one (myusage-gow.3): what the
+	 * KPI tiles' change badges compare against. Totals only - the page draws no chart for it.
+	 */
+	previous: PeriodTotals;
 	skipped: SkippedDatabases;
 }
 

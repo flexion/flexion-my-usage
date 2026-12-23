@@ -278,6 +278,44 @@ describe("runCli: the happy path", () => {
 		expect(total("7d")).toBe(10);
 	});
 
+	it("serves the totals of the previous window of the same length beside each window", async () => {
+		// Local wall-clock times, so the days are the same in any zone. Today is 15 March.
+		const at = (month: number, day: number, input: number) => {
+			const r = row(`m${month}-d${day}`, input);
+			r.timestamp = new Date(2026, month - 1, day, 12);
+			return r;
+		};
+		const rows = [
+			at(3, 15, 10), // today: in every window
+			at(3, 9, 20), // 7d window starts 9 Mar
+			at(3, 8, 40), // previous 7d: 2-8 Mar
+			at(3, 2, 80), // previous 7d, first day
+			at(3, 1, 160), // before it, but inside mtd
+			at(2, 28, 320), // previous mtd: 14-28 Feb
+			at(2, 14, 640), // previous mtd, first day
+			at(2, 13, 1280), // previous 30d: 15 Jan - 13 Feb
+		];
+		const r = record({
+			now: () => new Date(2026, 2, 15, 13),
+			discover: async () => [HANDLE_A],
+			read: async () => rows,
+		});
+		expect(await runCli([], r.deps)).toBe(EXIT_OK);
+		const previous = (window: UsageWindow) => servedPayload(r, window).previous;
+		expect(previous("7d")).toMatchObject({ tokens: 40 + 80, responses: 2 });
+		expect(previous("mtd")).toMatchObject({
+			tokens: 320 + 640,
+			responses: 2,
+		});
+		expect(previous("30d")).toMatchObject({ tokens: 1280, responses: 1 });
+		// Nothing 90 days back of the 90 days: an empty previous window, not a missing one.
+		expect(previous("90d")).toEqual({
+			notionalCost: 0,
+			tokens: 0,
+			responses: 0,
+		});
+	});
+
 	it("measures every data request from the clock at that moment, not from when the server started", async () => {
 		const evening = row("evening", 10);
 		evening.timestamp = new Date(2026, 2, 15, 12);

@@ -45,6 +45,21 @@ export function windowDayCount(window: UsageWindow, now: Date): number {
 	}
 }
 
+/**
+ * The last day of the window just before one of `dayCount` days ending `now`: the same number of
+ * days, ending the day before this window starts. Counted in local calendar days (the fields,
+ * not milliseconds), so a daylight-saving change never moves it; noon, so it is never a time
+ * that doesn't exist on the day.
+ */
+export function previousWindowEnd(now: Date, dayCount: number): Date {
+	return new Date(
+		now.getFullYear(),
+		now.getMonth(),
+		now.getDate() - dayCount,
+		12,
+	);
+}
+
 const LABELS: Record<UsageWindow, string> = {
 	"7d": "Last 7 days",
 	"30d": "Last 30 days",

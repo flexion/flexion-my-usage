@@ -2,11 +2,15 @@
 // useWindowParam), then lay out the ported sections - KPI row, daily chart, per-model table - in
 // the forked dashboard's per-person page order.
 import { useEffect, useState } from "react";
-import type { SkippedDatabases, UsagePayload } from "../usage-payload";
+import {
+	periodTotals,
+	type SkippedDatabases,
+	type UsagePayload,
+} from "../usage-payload";
 import { type UsageWindow, WINDOW_OPTIONS, windowLabel } from "../usage-window";
 import { MeasureToggle } from "./components/MeasureToggle";
 import { SkeletonChart, SkeletonKpiRow } from "./components/Skeleton";
-import { modelLabeler, rankModels, windowTotals } from "./lib/modelStacks";
+import { modelLabeler, rankModels } from "./lib/modelStacks";
 import { useWindowParam } from "./lib/useWindowParam";
 import { DailyCostSection } from "./views/DailyCostSection";
 import { ModelTableSection } from "./views/ModelTableSection";
@@ -54,13 +58,15 @@ function Dashboard({
 	payload: UsagePayload;
 	window: UsageWindow;
 }) {
-	const { days, skipped } = payload;
+	const { days, previous, skipped } = payload;
 	const labelFor = modelLabeler(days);
 	return (
 		<>
 			<SkipNote skipped={skipped} />
 			<UsageKpis
-				totals={windowTotals(days)}
+				totals={periodTotals(days)}
+				previous={previous}
+				previousDays={days.length}
 				windowLabel={windowLabel(window)}
 			/>
 			<DailyCostSection

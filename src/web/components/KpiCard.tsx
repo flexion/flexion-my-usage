@@ -4,11 +4,14 @@ import type { ReactNode } from "react";
 export function KpiCard({
 	label,
 	value,
+	delta,
 	sub,
 	accent = false,
 }: {
 	label: string;
 	value: string;
+	/** The change against the previous period, shown under the value (see TrendBadge, which supplies its own spacing). */
+	delta?: ReactNode;
 	sub?: ReactNode;
 	/** Highlights the card with the accent color: the page's headline figure. */
 	accent?: boolean;
@@ -68,6 +71,7 @@ export function KpiCard({
 			>
 				{value}
 			</div>
+			{delta}
 			{sub && (
 				<div
 					style={{

@@ -16,9 +16,10 @@ import type { PricedRow } from "./pricing.js";
 import type { RunningServer, Site, StaticFile } from "./server.js";
 import { dedupeRows } from "./sources/dedupe.js";
 import type { NormalizedUsageRow, SourceHandle } from "./sources/types.js";
-import { usagePayloadJson } from "./usage-payload.js";
+import { periodTotals, usagePayloadJson } from "./usage-payload.js";
 import {
 	DEFAULT_WINDOW,
+	previousWindowEnd,
 	type UsageWindow,
 	windowDayCount,
 } from "./usage-window.js";
@@ -227,6 +228,14 @@ export async function runCli(
 			const now = deps.now();
 			return aggregateDaily(priced, windowDayCount(window, now), now);
 		};
+		// The window just before it, of the same length, for the tiles' change badges (myusage-gow.3).
+		const previousFor = (window: UsageWindow) => {
+			const now = deps.now();
+			const dayCount = windowDayCount(window, now);
+			return periodTotals(
+				aggregateDaily(priced, dayCount, previousWindowEnd(now, dayCount)),
+			);
+		};
 		const days = daysFor(DEFAULT_WINDOW);
 		// Names the skip count on the rendered page itself (myusage-4xu.98): the per-database
 		// warnings above already went to stderr, but once the browser opens, stderr is out of
@@ -237,7 +246,11 @@ export async function runCli(
 		const skippedCount = reads.filter((result) => !result.ok).length;
 		const skipped = { skipped: skippedCount, total: handles.length };
 		const data = (window: UsageWindow) =>
-			usagePayloadJson({ days: daysFor(window), skipped });
+			usagePayloadJson({
+				days: daysFor(window),
+				previous: previousFor(window),
+				skipped,
+			});
 
 		const server = await deps.serve({ files, data }, options.port);
 		// Report what the page shows (the window's responses), and separately how many rows were

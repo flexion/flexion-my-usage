@@ -16,6 +16,11 @@ import type { PricedRow } from "./pricing.js";
 import type { RunningServer, Site, StaticFile } from "./server.js";
 import type { NormalizedUsageRow, SourceHandle } from "./sources/types.js";
 import { usagePayloadJson } from "./usage-payload.js";
+import {
+	DEFAULT_WINDOW,
+	type UsageWindow,
+	windowDayCount,
+} from "./usage-window.js";
 
 export interface CliDeps {
 	/** `process.versions.node` for real; any "X.Y.Z" string in tests. */
@@ -33,6 +38,8 @@ export interface CliDeps {
 	/** Starts serving `site` on `port` (0 = any free port) and resolves once it's listening. */
 	serve(site: Site, port: number): Promise<RunningServer>;
 	openBrowser(url: string): Promise<void>;
+	/** The current time; asked per data request, so a long-running server rolls past midnight. */
+	now(): Date;
 	stdout(text: string): void;
 	stderr(text: string): void;
 }
@@ -176,7 +183,16 @@ export async function runCli(
 			refresh: options.refreshPrices,
 			noPriceRefresh: options.noPriceRefresh,
 		});
-		const days = aggregateDaily(priced);
+		// One scan and one pricing pass serve every window: the data route asks for a window per
+		// request (myusage-gow.2), and each answer is the already-priced rows rolled into that
+		// window's days. The window is measured from the moment of the request (`deps.now()` is
+		// asked every time), so a server left running past midnight doesn't keep showing
+		// yesterday's "today".
+		const daysFor = (window: UsageWindow) => {
+			const now = deps.now();
+			return aggregateDaily(priced, windowDayCount(window, now), now);
+		};
+		const days = daysFor(DEFAULT_WINDOW);
 		// Names the skip count on the rendered page itself (myusage-4xu.98): the per-database
 		// warnings above already went to stderr, but once the browser opens, stderr is out of
 		// sight - without this, a partial dashboard renders with zero on-page sign anything was
@@ -184,10 +200,9 @@ export async function runCli(
 		// denominator: it's every database this run discovered, the same population `reads` -
 		// and its failures - was built from.
 		const skippedCount = reads.filter((result) => !result.ok).length;
-		const data = usagePayloadJson({
-			days,
-			skipped: { skipped: skippedCount, total: handles.length },
-		});
+		const skipped = { skipped: skippedCount, total: handles.length };
+		const data = (window: UsageWindow) =>
+			usagePayloadJson({ days: daysFor(window), skipped });
 
 		const server = await deps.serve({ files, data }, options.port);
 		// Report what the page shows (the window's responses), and separately how many rows were

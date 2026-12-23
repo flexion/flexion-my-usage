@@ -1,9 +1,21 @@
 // @vitest-environment jsdom
-import { cleanup, render, screen } from "@testing-library/react";
-import { afterEach, describe, expect, it } from "vitest";
+import {
+	act,
+	cleanup,
+	fireEvent,
+	render,
+	screen,
+	waitFor,
+	within,
+} from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { UsagePayload } from "../usage-payload";
+import type { UsageWindow } from "../usage-window";
 import { App, errorText } from "./App";
 
+beforeEach(() => {
+	window.history.replaceState(null, "", "/");
+});
 afterEach(cleanup);
 
 const PAYLOAD: UsagePayload = {
@@ -54,7 +66,7 @@ describe("App", () => {
 		resolve(PAYLOAD);
 		const cost = await screen.findByRole("region", { name: "Notional Cost" });
 		expect(cost.textContent).toContain("$1.25");
-		expect(cost.textContent).toContain("Last 2 days");
+		expect(cost.textContent).toContain("Last 30 days");
 		expect(screen.queryByLabelText("Loading usage")).toBeNull();
 		expect(screen.getByRole("heading", { name: "Daily Cost" })).toBeTruthy();
 		expect(screen.getByRole("table").textContent).toContain("alpha");
@@ -83,5 +95,235 @@ describe("App", () => {
 			"couldn't load (HTTP 500) - is the my-usage process still running?",
 		);
 		expect(screen.queryByLabelText("Loading usage")).toBeNull();
+	});
+});
+
+/** A one-day payload whose cost says which window it is for, so a test can tell them apart. */
+function payloadFor(window: UsageWindow, cost: number): UsagePayload {
+	return {
+		days: [
+			{
+				day: "2026-09-01",
+				byModel: {
+					[`p/${window}-model`]: {
+						provider: "p",
+						model: `${window}-model`,
+						notionalCost: cost,
+						tokens: 10,
+						unpricedTokens: 0,
+					},
+				},
+				notionalCost: cost,
+				tokens: 10,
+				responses: 1,
+			},
+		],
+		skipped: { skipped: 0, total: 1 },
+	};
+}
+
+const COSTS: Record<UsageWindow, number> = {
+	"7d": 7,
+	"30d": 30,
+	"90d": 90,
+	mtd: 15,
+};
+
+/** A load that records the window of every request and answers with that window's payload. */
+function recordingLoad() {
+	const requested: UsageWindow[] = [];
+	const load = async (window: UsageWindow) => {
+		requested.push(window);
+		return payloadFor(window, COSTS[window]);
+	};
+	return { requested, load };
+}
+
+interface Stale {
+	resolve: (payload: UsagePayload) => void;
+	reject: (error: Error) => void;
+}
+
+/** Waits for the headline cost tile to show `amount`. */
+async function kpiCost(amount: string) {
+	await waitFor(() =>
+		expect(
+			within(screen.getByRole("region", { name: "Notional Cost" })).getByText(
+				amount,
+			),
+		).toBeTruthy(),
+	);
+}
+
+function pressed(name: string): string | null {
+	return screen.getByRole("button", { name }).getAttribute("aria-pressed");
+}
+
+describe("App: the time-window picker", () => {
+	it("offers 7, 30 and 90 days and month to date, with the default (30 days) selected", async () => {
+		const { requested, load } = recordingLoad();
+		render(<App load={load} />);
+		const group = screen.getByRole("group", { name: "Time window" });
+		expect(
+			within(group)
+				.getAllByRole("button")
+				.map((b) => b.textContent),
+		).toEqual(["7 days", "30 days", "90 days", "Month to date"]);
+		expect(pressed("30 days")).toBe("true");
+		expect(pressed("7 days")).toBe("false");
+		await screen.findByRole("region", { name: "Notional Cost" });
+		expect(requested).toEqual(["30d"]);
+	});
+
+	it("starts on the window named in the URL, so a reload keeps it", async () => {
+		window.history.replaceState(null, "", "/?window=7d");
+		const { requested, load } = recordingLoad();
+		render(<App load={load} />);
+		const cost = await screen.findByRole("region", { name: "Notional Cost" });
+		expect(requested).toEqual(["7d"]);
+		expect(pressed("7 days")).toBe("true");
+		expect(pressed("30 days")).toBe("false");
+		expect(cost.textContent).toContain("$7.00");
+		expect(cost.textContent).toContain("Last 7 days");
+	});
+
+	it("starts on month to date when the URL says so, and labels it as such", async () => {
+		window.history.replaceState(null, "", "/?window=mtd");
+		const { load } = recordingLoad();
+		render(<App load={load} />);
+		const cost = await screen.findByRole("region", { name: "Notional Cost" });
+		expect(pressed("Month to date")).toBe("true");
+		expect(cost.textContent).toContain("Month to date");
+		// The chart's caption names the window too, rather than counting its days ("Last 1 days").
+		const chart = screen.getByRole("region", { name: "Daily Cost" });
+		expect(chart.textContent).toContain("Month to date");
+		expect(chart.textContent).not.toMatch(/Last \d+ days/);
+	});
+
+	it("an unknown window in the URL falls back to the default", async () => {
+		window.history.replaceState(null, "", "/?window=forever");
+		const { requested, load } = recordingLoad();
+		render(<App load={load} />);
+		await screen.findByRole("region", { name: "Notional Cost" });
+		expect(requested).toEqual(["30d"]);
+		expect(pressed("30 days")).toBe("true");
+	});
+
+	it("choosing a window refetches, updates the URL, and the KPIs, chart and table follow", async () => {
+		const { requested, load } = recordingLoad();
+		render(<App load={load} />);
+		await screen.findByRole("region", { name: "Notional Cost" });
+
+		fireEvent.click(screen.getByRole("button", { name: "90 days" }));
+		await kpiCost("$90.00");
+		expect(requested).toEqual(["30d", "90d"]);
+		expect(window.location.search).toBe("?window=90d");
+		expect(pressed("90 days")).toBe("true");
+		expect(pressed("30 days")).toBe("false");
+		const kpi = screen.getByRole("region", { name: "Notional Cost" });
+		expect(kpi.textContent).toContain("Last 90 days");
+		expect(screen.getByRole("table").textContent).toContain("90d-model");
+		expect(screen.getByRole("table").textContent).not.toContain("30d-model");
+		// The chart follows too: its legend names the 90-day payload's model and its caption the window.
+		const chart = screen.getByRole("region", { name: "Daily Cost" });
+		const legend = within(chart).getByRole("list", { name: "Legend" });
+		expect(legend.textContent).toBe("90d-model");
+		expect(chart.textContent).toContain("Last 90 days");
+		expect(chart.textContent).not.toContain("30d-model");
+	});
+
+	it("clicking the window that is already selected neither refetches nor adds a history entry", async () => {
+		const { requested, load } = recordingLoad();
+		render(<App load={load} />);
+		await screen.findByRole("region", { name: "Notional Cost" });
+		const entries = window.history.length;
+		fireEvent.click(screen.getByRole("button", { name: "30 days" }));
+		expect(window.history.length).toBe(entries);
+		expect(requested).toEqual(["30d"]);
+	});
+
+	it("picking the default window again leaves the URL clean", async () => {
+		window.history.replaceState(null, "", "/?window=7d&keep=1");
+		const { requested, load } = recordingLoad();
+		render(<App load={load} />);
+		await screen.findByRole("region", { name: "Notional Cost" });
+		fireEvent.click(screen.getByRole("button", { name: "30 days" }));
+		await kpiCost("$30.00");
+		expect(requested).toEqual(["7d", "30d"]);
+		expect(window.location.search).toBe("?keep=1");
+	});
+
+	it("shows the loading skeleton while the new window loads, keeping the picker", async () => {
+		let release: (p: UsagePayload) => void = () => {};
+		const load = (window: UsageWindow) =>
+			window === "7d"
+				? new Promise<UsagePayload>((r) => {
+						release = r;
+					})
+				: Promise.resolve(payloadFor(window, COSTS[window]));
+		render(<App load={load} />);
+		await screen.findByRole("region", { name: "Notional Cost" });
+		fireEvent.click(screen.getByRole("button", { name: "7 days" }));
+		expect(await screen.findByLabelText("Loading usage")).toBeTruthy();
+		expect(pressed("7 days")).toBe("true");
+		await act(async () => release(payloadFor("7d", 7)));
+		await kpiCost("$7.00");
+	});
+
+	it.each([
+		["answer", (stale: Stale) => stale.resolve(payloadFor("7d", 7))],
+		["failure", (stale: Stale) => stale.reject(new Error("too late"))],
+	])(
+		"a slow %s for a window you've already left never replaces the current one",
+		async (_name, settle) => {
+			const stale: Stale = { resolve: () => {}, reject: () => {} };
+			const load = (window: UsageWindow) =>
+				window === "7d"
+					? new Promise<UsagePayload>((resolve, reject) => {
+							stale.resolve = resolve;
+							stale.reject = reject;
+						})
+					: Promise.resolve(payloadFor(window, COSTS[window]));
+			window.history.replaceState(null, "", "/?window=7d");
+			render(<App load={load} />);
+			fireEvent.click(screen.getByRole("button", { name: "90 days" }));
+			await kpiCost("$90.00");
+			await act(async () => settle(stale));
+			const kpi = screen.getByRole("region", { name: "Notional Cost" });
+			expect(kpi.textContent).toContain("$90.00");
+			expect(kpi.textContent).not.toContain("$7.00");
+			expect(screen.queryByRole("alert")).toBeNull();
+		},
+	);
+
+	it("a failed load for the chosen window shows the error, and another window can be picked", async () => {
+		const load = (window: UsageWindow) =>
+			window === "90d"
+				? Promise.reject(new Error("couldn't load (HTTP 500)"))
+				: Promise.resolve(payloadFor(window, COSTS[window]));
+		render(<App load={load} />);
+		await screen.findByRole("region", { name: "Notional Cost" });
+		fireEvent.click(screen.getByRole("button", { name: "90 days" }));
+		expect((await screen.findByRole("alert")).textContent).toContain(
+			"couldn't load (HTTP 500)",
+		);
+		fireEvent.click(screen.getByRole("button", { name: "7 days" }));
+		await kpiCost("$7.00");
+		expect(screen.queryByRole("alert")).toBeNull();
+	});
+
+	it("follows the browser's back button between windows", async () => {
+		const { requested, load } = recordingLoad();
+		render(<App load={load} />);
+		await screen.findByRole("region", { name: "Notional Cost" });
+		fireEvent.click(screen.getByRole("button", { name: "7 days" }));
+		await kpiCost("$7.00");
+
+		await act(async () => {
+			window.history.back();
+		});
+		await waitFor(() => expect(pressed("30 days")).toBe("true"));
+		await kpiCost("$30.00");
+		expect(requested).toEqual(["30d", "7d", "30d"]);
 	});
 });

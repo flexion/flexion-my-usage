@@ -181,10 +181,13 @@ function DrillDownHint({ selectedDay }: { selectedDay: string | null }) {
 export function DailyCostSection({
 	days,
 	labelFor,
+	windowLabel,
 }: {
 	/** The window, oldest first - never empty (aggregateDaily always returns the full window). */
 	days: DayBucket[];
 	labelFor: (key: string) => string;
+	/** The window's name as the caption says it ("Last 7 days", "Month to date"). */
+	windowLabel: string;
 }) {
 	const [stackBy, setStackBy] = useState<StackBy>("model");
 	const [shape, setShape] = useState<ChartShape>("bars");
@@ -272,7 +275,7 @@ export function DailyCostSection({
 					<span
 						style={{ fontSize: "0.75rem", color: "var(--color-text-subtle)" }}
 					>
-						Last {days.length} days
+						{windowLabel}
 					</span>
 				</div>
 			</CardHeader>

@@ -38,6 +38,7 @@ process.exitCode = await runCli(process.argv.slice(2), {
 	serve: (site, port) =>
 		startServer(site, { host: LOOPBACK_HOST, port, signals: process }),
 	openBrowser: (url) => openBrowser(url, process.platform, spawnDetached),
+	now: () => new Date(),
 	stdout: (text) => {
 		process.stdout.write(text);
 	},

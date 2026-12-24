@@ -40,3 +40,17 @@ export function formatInt(n: number): string {
 export function formatPercent(ratio: number | null): string {
 	return ratio === null ? "-" : `${(ratio * 100).toFixed(1)}%`;
 }
+
+/**
+ * A response time given in milliseconds: "850 ms", "2.5 s", "1 min 30 s". Each unit is chosen
+ * after rounding, so 999.6 ms reads "1.0 s" and 59.96 s reads "1 min 0 s", never "1000 ms" or
+ * "60.0 s". "-" for anything that is not a positive, finite duration: not reported, like
+ * formatPercent(null), never a made-up "0 ms".
+ */
+export function formatDuration(ms: number): string {
+	if (!Number.isFinite(ms) || ms <= 0) return "-";
+	if (ms < 999.5) return `${Math.max(1, Math.round(ms))} ms`;
+	if (ms < 59_950) return `${(ms / 1000).toFixed(1)} s`;
+	const seconds = Math.round(ms / 1000);
+	return `${Math.floor(seconds / 60)} min ${seconds % 60} s`;
+}

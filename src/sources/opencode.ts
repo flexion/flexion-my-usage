@@ -9,8 +9,8 @@ import type { NormalizedUsageRow, SourceHandle, UsageSource } from "./types.js";
 // Schema (github.com/anomalyco/opencode, tag v1.18.31): one row per chat message in the
 // `message` table. `id` and `session_id` are columns; everything else lives in the JSON
 // `data` column. An assistant response has role "assistant", providerID, modelID,
-// time.completed (epoch ms, set when the response finishes) and tokens { input, output,
-// reasoning, cache: { read, write } }. Only those fields are selected: message text,
+// time { created, completed } (epoch ms; completed is set when the response finishes) and
+// tokens { input, output, reasoning, cache: { read, write } }. Only those fields are selected: message text,
 // prompts, and tool output (the `part` table) are never read.
 //
 // V2 (2.0-preview) schema (myusage-f87, myusage-4xu.12's finding): released opencode can also
@@ -59,6 +59,7 @@ const QUERY = `
 		m.session_id AS session_id,
 		json_extract(m.data, '$.providerID') AS provider,
 		json_extract(m.data, '$.modelID') AS model,
+		json_extract(m.data, '$.time.created') AS created,
 		json_extract(m.data, '$.time.completed') AS completed,
 		json_extract(m.data, '$.tokens.input') AS input,
 		json_extract(m.data, '$.tokens.output') AS output,
@@ -150,6 +151,14 @@ function toRow(raw: Record<string, unknown>): NormalizedUsageRow | undefined {
 	// A response that reported no usage at all carries nothing to aggregate.
 	if (hasZeroUsage(raw)) return undefined;
 
+	// Creation to completion. A missing, non-positive or later-than-completion creation time is
+	// no measurement, so the row carries no duration rather than 0 or a figure from the epoch.
+	const created = toNumber(raw.created);
+	const durationMs =
+		created !== undefined && created > 0 && completed > created
+			? completed - created
+			: undefined;
+
 	return {
 		source: SOURCE,
 		provider,
@@ -157,6 +166,7 @@ function toRow(raw: Record<string, unknown>): NormalizedUsageRow | undefined {
 		timestamp,
 		sessionId,
 		messageId,
+		...(durationMs === undefined ? {} : { durationMs }),
 		tokens: {
 			input: bucket(raw.input),
 			output: bucket(raw.output),

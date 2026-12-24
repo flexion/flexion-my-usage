@@ -1,12 +1,14 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
 	aggregateDaily,
+	aggregateLatency,
+	aggregateSkills,
 	aggregateTokenMix,
 	type DayBucket,
 	type ModelTotals,
-	unpricedModels,
 } from "./aggregate.js";
 import type { PricedRow } from "./pricing.js";
+import { unpricedModels } from "./usage-payload.js";
 
 // Every test runs in one fixed zone that observes daylight saving, never the machine's own. On a
 // UTC runner local days and UTC days coincide, so a bucketing that wrongly used UTC days would
@@ -717,5 +719,239 @@ describe("aggregateTokenMix", () => {
 				pricedRow({ timestamp: recent, tokens: { input: 1 } }),
 			]),
 		).toMatchObject({ responses: 1, input: 1 });
+	});
+});
+
+describe("aggregateSkills", () => {
+	const skills = (rows: PricedRow[], windowDays = 3) =>
+		aggregateSkills(rows, windowDays, now());
+	const claude = (over: Partial<PricedRow> = {}) =>
+		pricedRow({ source: "claude", skillsReported: true, ...over });
+
+	it("has nothing to report for a window with no responses", () => {
+		expect(skills([])).toEqual({ reportingResponses: 0, bySkill: [] });
+	});
+
+	it("counts only the responses of sources that record skills as the basis for coverage", () => {
+		expect(
+			skills([pricedRow(), pricedRow(), claude(), claude({ skill: "pdf" })]),
+		).toEqual({
+			reportingResponses: 2,
+			bySkill: [
+				{ skill: "pdf", invocations: 0, responses: 1, notionalCost: 0 },
+			],
+		});
+	});
+
+	it("sums each skill's invocations, following responses and cost", () => {
+		expect(
+			skills([
+				claude({ skillInvocations: ["pdf"] }),
+				claude({ skill: "pdf", notionalCost: 0.5 }),
+				claude({ skill: "pdf", notionalCost: 0.25 }),
+				claude({
+					skillInvocations: ["pdf", "docx"],
+					skill: "pdf",
+					notionalCost: 1,
+				}),
+				claude({ skill: "docx", notionalCost: 0.125 }),
+				claude({ notionalCost: 9 }),
+			]),
+		).toEqual({
+			reportingResponses: 6,
+			bySkill: [
+				{ skill: "pdf", invocations: 2, responses: 3, notionalCost: 1.75 },
+				{ skill: "docx", invocations: 1, responses: 1, notionalCost: 0.125 },
+			],
+		});
+	});
+
+	it("lists a skill that was invoked but had no response after it, at no cost", () => {
+		expect(skills([claude({ skillInvocations: ["lonely"] })])).toEqual({
+			reportingResponses: 1,
+			bySkill: [
+				{ skill: "lonely", invocations: 1, responses: 0, notionalCost: 0 },
+			],
+		});
+	});
+
+	it("orders by cost, then invocations, then name", () => {
+		const row = (skill: string, invocations: number, notionalCost: number) =>
+			claude({
+				skill,
+				notionalCost,
+				skillInvocations: Array.from({ length: invocations }, () => skill),
+			});
+		const order = skills([
+			row("a-few", 1, 1),
+			row("b-many", 2, 1),
+			row("d-name", 1, 1),
+			row("c-name", 1, 1),
+			row("z-cheap", 5, 0.5),
+		]).bySkill.map((entry) => entry.skill);
+		expect(order).toEqual(["b-many", "a-few", "c-name", "d-name", "z-cheap"]);
+	});
+
+	it("covers the same window as the daily buckets: rows outside its days are left out", () => {
+		expect(
+			skills(
+				[
+					claude({ timestamp: at(2026, 9, 16, 23), skill: "old" }),
+					claude({ timestamp: at(2026, 9, 17, 0), skill: "first-day" }),
+					claude({ timestamp: at(2026, 9, 19, 23), skill: "last-day" }),
+					claude({ timestamp: at(2026, 9, 20, 0), skill: "future" }),
+				],
+				3,
+			).bySkill.map((entry) => entry.skill),
+		).toEqual(["first-day", "last-day"]);
+	});
+});
+
+describe("aggregateLatency", () => {
+	const latency = (rows: PricedRow[], windowDays = 3) =>
+		aggregateLatency(rows, windowDays, now());
+	const timed = (durationMs: number, over: Partial<PricedRow> = {}) =>
+		pricedRow({ durationMs, ...over });
+
+	it("has nothing to report for a window with no responses", () => {
+		expect(latency([])).toEqual({ sources: [], byModel: [] });
+	});
+
+	it("takes p50, p95 and p99 of a model's durations by linear interpolation between ranks", () => {
+		// Sorted 1s 2s 3s 4s: ranks 0.5 * 3, 0.95 * 3 and 0.99 * 3 are 1.5, 2.85 and 2.97.
+		const { byModel } = latency(
+			[3_000, 1_000, 4_000, 2_000].map((ms) => timed(ms)),
+		);
+		expect(byModel).toHaveLength(1);
+		const [model] = byModel;
+		expect(model).toMatchObject({
+			provider: "anthropic",
+			model: "claude-sonnet-4-5",
+			responses: 4,
+		});
+		expect(model?.p50).toBeCloseTo(2_500, 6);
+		expect(model?.p95).toBeCloseTo(3_850, 6);
+		expect(model?.p99).toBeCloseTo(3_970, 6);
+	});
+
+	it("gives one response as every percentile", () => {
+		const [model] = latency([timed(1_234)]).byModel;
+		expect([model?.p50, model?.p95, model?.p99]).toEqual([1_234, 1_234, 1_234]);
+		expect(model?.responses).toBe(1);
+	});
+
+	it("reads an exact rank as that value, not a neighbour", () => {
+		// Five durations: p50 is rank 2, exactly the third.
+		const [model] = latency(
+			[10, 20, 30, 40, 1_000].map((ms) => timed(ms)),
+		).byModel;
+		expect(model?.p50).toBe(30);
+	});
+
+	it("keeps each model apart, and the same model id under two providers apart", () => {
+		const { byModel } = latency([
+			timed(100, { model: "alpha" }),
+			timed(300, { model: "alpha" }),
+			timed(9_000, { model: "beta" }),
+			timed(500, { provider: "gateway", model: "alpha" }),
+		]);
+		expect(
+			byModel.map((m) => [m.provider, m.model, m.responses, m.p50]),
+		).toEqual([
+			["anthropic", "alpha", 2, 200],
+			["anthropic", "beta", 1, 9_000],
+			["gateway", "alpha", 1, 500],
+		]);
+	});
+
+	it("pools a provider's model reported by two sources into one row", () => {
+		const { byModel } = latency([
+			timed(1_000, { source: "opencode" }),
+			timed(3_000, { source: "claude" }),
+		]);
+		expect(
+			byModel.map((m) => [m.provider, m.model, m.responses, m.p50]),
+		).toEqual([["anthropic", "claude-sonnet-4-5", 2, 2_000]]);
+	});
+
+	it("lists the model with the most timed responses first, then by provider and model", () => {
+		const order = latency([
+			timed(1, { model: "z-busy" }),
+			timed(1, { model: "z-busy" }),
+			timed(1, { model: "b" }),
+			timed(1, { model: "a" }),
+		]).byModel.map((m) => m.model);
+		expect(order).toEqual(["z-busy", "a", "b"]);
+	});
+
+	it("leaves a response with no duration out of the percentiles, never counting it as 0", () => {
+		const { byModel } = latency([
+			timed(2_000),
+			pricedRow(),
+			pricedRow(),
+			timed(4_000),
+		]);
+		expect(byModel).toHaveLength(1);
+		expect(byModel[0]?.responses).toBe(2);
+		expect(byModel[0]?.p50).toBe(3_000);
+	});
+
+	it("leaves a model out entirely when none of its responses has a duration", () => {
+		expect(
+			latency([
+				pricedRow({ model: "untimed" }),
+				timed(5, { model: "timed" }),
+			]).byModel.map((m) => m.model),
+		).toEqual(["timed"]);
+	});
+
+	it("says, per source, how many of its responses in the window had a duration", () => {
+		expect(
+			latency([
+				timed(100, { source: "opencode" }),
+				timed(200, { source: "opencode" }),
+				pricedRow({ source: "opencode" }),
+				timed(300, { source: "claude" }),
+			]).sources,
+		).toEqual([
+			{ source: "claude", responses: 1, timed: 1 },
+			{ source: "opencode", responses: 3, timed: 2 },
+		]);
+	});
+
+	it("lists a source with responses but no durations, with none timed", () => {
+		const out = latency([
+			pricedRow({ source: "other" }),
+			pricedRow({ source: "other" }),
+			timed(100, { source: "opencode" }),
+		]);
+		expect(out.sources).toEqual([
+			{ source: "opencode", responses: 1, timed: 1 },
+			{ source: "other", responses: 2, timed: 0 },
+		]);
+		expect(out.byModel.map((m) => m.responses)).toEqual([1]);
+	});
+
+	it("lists sources and models when no response in the window has a duration", () => {
+		expect(latency([pricedRow({ source: "other" })])).toEqual({
+			sources: [{ source: "other", responses: 1, timed: 0 }],
+			byModel: [],
+		});
+	});
+
+	it("covers the same window as the daily buckets: rows outside its days are left out of everything", () => {
+		const out = latency(
+			[
+				timed(1_000, { timestamp: at(2026, 9, 16, 23), source: "old" }),
+				timed(2_000, { timestamp: at(2026, 9, 17, 0) }),
+				timed(4_000, { timestamp: at(2026, 9, 19, 23) }),
+				timed(9_000, { timestamp: at(2026, 9, 20, 0), source: "future" }),
+			],
+			3,
+		);
+		expect(out.sources).toEqual([
+			{ source: "opencode", responses: 2, timed: 2 },
+		]);
+		expect(out.byModel.map((m) => [m.responses, m.p50])).toEqual([[2, 3_000]]);
 	});
 });

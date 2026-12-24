@@ -2,8 +2,8 @@
 // frontend under src/web/ reads. Kept free of imports on purpose - src/web/ type-checks against
 // this file under its own DOM-only tsconfig, so anything this file pulled in (node:* modules,
 // the pricing pipeline) would drag Node's types into the browser build's program too.
-// aggregate.ts re-exports DayBucket/ModelTotals from here, so the aggregation code and the page
-// share one definition instead of two that could drift.
+// aggregate.ts re-exports the bucket types (DayBucket, ModelTotals, TokenMix) from here, so the
+// aggregation code and the page share one definition instead of two that could drift.
 
 /** Where the server serves the payload and the page fetches it from. */
 export const DATA_PATH = "/api/usage.json";
@@ -24,6 +24,44 @@ export interface DayBucket {
 	notionalCost: number;
 	tokens: number;
 	responses: number;
+}
+
+/** A model with usage no published rate covered, its unpriced tokens summed over the window. */
+export interface UnpricedModel {
+	provider: string;
+	model: string;
+	tokens: number;
+}
+
+/**
+ * Every model with unpriced usage anywhere in `days`, tokens summed across days, largest first
+ * (ties broken by model id, then provider). Moved here from aggregate.ts (myusage-gow.8) so the
+ * page can list them: the figures are the same, only the file changed.
+ */
+export function unpricedModels(days: DayBucket[]): UnpricedModel[] {
+	const totals = new Map<string, UnpricedModel>();
+	for (const day of days) {
+		for (const series of Object.values(day.byModel)) {
+			if (series.unpricedTokens === 0) continue;
+			const key = `${series.provider}\u0000${series.model}`;
+			const existing = totals.get(key);
+			if (existing) {
+				existing.tokens += series.unpricedTokens;
+			} else {
+				totals.set(key, {
+					provider: series.provider,
+					model: series.model,
+					tokens: series.unpricedTokens,
+				});
+			}
+		}
+	}
+	return [...totals.values()].sort(
+		(a, b) =>
+			b.tokens - a.tokens ||
+			a.model.localeCompare(b.model) ||
+			a.provider.localeCompare(b.provider),
+	);
 }
 
 /** A stretch of days' headline figures: what the KPI tiles show, summed over the days. */
@@ -118,6 +156,70 @@ export function efficiencyOf(mix: TokenMix): Efficiency | null {
 	};
 }
 
+/** One named skill's use in the window (myusage-gow.14). */
+export interface SkillTotals {
+	skill: string;
+	/** How many times the skill was called. */
+	invocations: number;
+	/** Responses that ran inside it: those after a call, in the same turn. */
+	responses: number;
+	/** Notional cost of those responses. */
+	notionalCost: number;
+}
+
+/** The Skills section's data for a window. */
+export interface SkillsUsage {
+	/**
+	 * Responses in the window from sources that record skills: the denominator of coverage. Zero
+	 * means no source in the window has skill data, which is not the same as no skill having run.
+	 */
+	reportingResponses: number;
+	/** Largest notional cost first (see aggregateSkills). */
+	bySkill: SkillTotals[];
+}
+
+/**
+ * The share of the recording sources' responses that ran inside a skill, or null when no source
+ * recorded skills (nothing to divide by).
+ */
+export function skillCoverage(skills: SkillsUsage): number | null {
+	if (skills.reportingResponses === 0) return null;
+	const inside = skills.bySkill.reduce((n, entry) => n + entry.responses, 0);
+	return inside / skills.reportingResponses;
+}
+
+/**
+ * How much of a source's window had a response time (myusage-gow.15): `timed` of its `responses`.
+ * A source with `timed` of 0 does not report one, which is not the same as responding in no time.
+ */
+export interface LatencySource {
+	source: string;
+	/** Responses from the source in the window. */
+	responses: number;
+	/** Of those, the ones with a known duration. */
+	timed: number;
+}
+
+/** One model's response times over the window, pooled across every source that reported them. */
+export interface ModelLatency {
+	provider: string;
+	model: string;
+	/** Responses with a known duration; the ones the percentiles are over. */
+	responses: number;
+	/** Milliseconds. */
+	p50: number;
+	p95: number;
+	p99: number;
+}
+
+/** The Response latency section's data for a window. */
+export interface LatencyUsage {
+	/** Every source with a response in the window, by name. */
+	sources: LatencySource[];
+	/** Models with at least one timed response, the most timed responses first. */
+	byModel: ModelLatency[];
+}
+
 /**
  * How many of the discovered databases failed to read, and how many were discovered in total
  * (myusage-4xu.98). A per-database read failure is non-fatal - the run continues on what's left,
@@ -140,6 +242,10 @@ export interface UsagePayload {
 	previous: PeriodTotals;
 	/** The window's token mix, for the Efficiency section (myusage-gow.4). */
 	efficiency: TokenMix;
+	/** Which named skills ran in the window and what they cost (myusage-gow.14). */
+	skills: SkillsUsage;
+	/** How long responses took, per model, for the Response latency section (myusage-gow.15). */
+	latency: LatencyUsage;
 	skipped: SkippedDatabases;
 }
 

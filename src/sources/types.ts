@@ -15,12 +15,32 @@ export interface NormalizedUsageRow {
 	/** Stable per-response id, used as the idempotency key. */
 	messageId: string;
 	/**
+	 * How long the response took to arrive, in milliseconds; absent when the source cannot say.
+	 * Sources measure it differently (opencode: creation to completion; Claude Code: from the
+	 * prompt or tool result before it to the response's last line), so it is absent rather than
+	 * 0 when unknown, and never zero or negative.
+	 */
+	durationMs?: number;
+	/**
 	 * Set by a source whose usage has no separate reasoning count (Claude Code counts thinking
 	 * tokens inside `output`), so `tokens.reasoning` is 0 because the split is unknown, not
 	 * because the model did not reason. Absent for sources that report reasoning separately.
 	 * The Efficiency section leaves such rows' output out of the reasoning share.
 	 */
 	reasoningUnreported?: true;
+	/**
+	 * Set by a source whose transcripts record which skills ran (Claude Code), so a row with no
+	 * `skill` means "ran outside any skill", not "unknown". Absent for sources with no skill data
+	 * (opencode); the Skills section leaves those rows out of its coverage figure.
+	 */
+	skillsReported?: true;
+	/**
+	 * The skill this response ran inside: the last one invoked earlier in the same turn, by name
+	 * only. A response that merely invokes a skill is not inside it (it is the one deciding to).
+	 */
+	skill?: string;
+	/** Names of the skills this response invoked, one entry per call (a repeat is two calls). */
+	skillInvocations?: string[];
 	/**
 	 * Every bucket must be finite and non-negative before `UsageSource.read()` returns the row.
 	 * Nothing downstream re-clamps the bucket values themselves (`pricing.ts`'s `count()` guards

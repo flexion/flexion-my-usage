@@ -6,6 +6,7 @@ import {
 	periodTotals,
 	type SkippedDatabases,
 	type UsagePayload,
+	unpricedModels,
 } from "../usage-payload";
 import { type UsageWindow, WINDOW_OPTIONS, windowLabel } from "../usage-window";
 import { MeasureToggle } from "./components/MeasureToggle";
@@ -16,8 +17,12 @@ import { useScrollToHash } from "./lib/useScrollToHash";
 import { useWindowParam } from "./lib/useWindowParam";
 import { SECTION_IDS, SECTION_SCROLL_MARGIN } from "./sections";
 import { DailyCostSection } from "./views/DailyCostSection";
+import { DistributionSection } from "./views/DistributionSection";
 import { EfficiencySection } from "./views/EfficiencySection";
+import { LatencySection } from "./views/LatencySection";
 import { ModelTableSection } from "./views/ModelTableSection";
+import { SkillsSection } from "./views/SkillsSection";
+import { UnpricedSection } from "./views/UnpricedSection";
 import { UsageKpis } from "./views/UsageKpis";
 
 type State =
@@ -62,7 +67,7 @@ function Dashboard({
 	payload: UsagePayload;
 	window: UsageWindow;
 }) {
-	const { days, previous, efficiency, skipped } = payload;
+	const { days, previous, efficiency, skills, latency, skipped } = payload;
 	const labelFor = modelLabeler(days);
 	return (
 		<>
@@ -84,8 +89,20 @@ function Dashboard({
 				labelFor={labelFor}
 				windowLabel={windowLabel(window)}
 			/>
+			<DistributionSection days={days} windowLabel={windowLabel(window)} />
 			<ModelTableSection models={rankModels(days)} labelFor={labelFor} />
+			<UnpricedSection models={unpricedModels(days)} labelFor={labelFor} />
 			<EfficiencySection mix={efficiency} windowLabel={windowLabel(window)} />
+			<SkillsSection
+				skills={skills}
+				totalResponses={efficiency.responses}
+				windowLabel={windowLabel(window)}
+			/>
+			<LatencySection
+				latency={latency}
+				labelFor={labelFor}
+				windowLabel={windowLabel(window)}
+			/>
 		</>
 	);
 }

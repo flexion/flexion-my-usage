@@ -17,8 +17,12 @@ describe("SectionNav", () => {
 		).toEqual([
 			["Overview", "#overview"],
 			["Daily cost", "#daily-cost"],
+			["Distribution", "#distribution"],
 			["By model", "#by-model"],
+			["Needs pricing", "#needs-pricing"],
 			["Efficiency", "#efficiency"],
+			["Skills", "#skills"],
+			["Response latency", "#latency"],
 		]);
 	});
 

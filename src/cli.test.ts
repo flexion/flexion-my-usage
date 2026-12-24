@@ -356,6 +356,117 @@ describe("runCli: the happy path", () => {
 		});
 	});
 
+	it("serves each window's skills: invocations, responses and cost per skill, over the responses of sources that record them", async () => {
+		const at = (
+			name: string,
+			day: number,
+			extra: Partial<NormalizedUsageRow>,
+		): NormalizedUsageRow => ({
+			...row(name, 1),
+			timestamp: new Date(2026, 2, day, 12),
+			skillsReported: true,
+			...extra,
+		});
+		const r = record({
+			now: () => new Date(2026, 2, 15, 13),
+			discover: async () => [HANDLE_A],
+			read: async () => [
+				at("inv", 15, { skillInvocations: ["pdf"] }),
+				at("in-1", 15, { skill: "pdf" }),
+				at("in-2", 14, { skill: "pdf" }),
+				at("none", 15, {}),
+				// A source that records no skills: in the window, but not in the coverage basis.
+				{ ...row("opencode-one", 1), timestamp: new Date(2026, 2, 15, 12) },
+				at("old", 1, { skill: "docx" }), // mtd and 30d, not 7d
+			],
+		});
+		expect(await runCli([], r.deps)).toBe(EXIT_OK);
+		// Every row is priced at 0.5 by the fake.
+		expect(servedPayload(r, "7d").skills).toEqual({
+			reportingResponses: 4,
+			bySkill: [
+				{ skill: "pdf", invocations: 1, responses: 2, notionalCost: 1 },
+			],
+		});
+		expect(servedPayload(r, "30d").skills.bySkill.map((s) => s.skill)).toEqual([
+			"pdf",
+			"docx",
+		]);
+		expect(servedPayload(r, "30d").skills.reportingResponses).toBe(5);
+	});
+
+	it("serves empty skills, not missing ones, when nothing was read", async () => {
+		const r = record({
+			discover: async () => [HANDLE_A],
+			read: async () => [],
+		});
+		expect(await runCli([], r.deps)).toBe(EXIT_OK);
+		expect(servedPayload(r).skills).toEqual({
+			reportingResponses: 0,
+			bySkill: [],
+		});
+	});
+
+	it("serves each window's response latency: percentiles per model and what each source contributed", async () => {
+		const at = (
+			name: string,
+			day: number,
+			extra: Partial<NormalizedUsageRow>,
+		): NormalizedUsageRow => ({
+			...row(name, 1),
+			timestamp: new Date(2026, 2, day, 12),
+			...extra,
+		});
+		const r = record({
+			now: () => new Date(2026, 2, 15, 13),
+			discover: async () => [HANDLE_A],
+			read: async () => [
+				at("t1", 15, { durationMs: 1_000 }),
+				at("t2", 14, { durationMs: 3_000 }),
+				at("untimed", 15, {}),
+				// A source with no durations at all: present in the window, "not reported".
+				at("other", 15, { source: "other" }),
+				at("old", 1, { durationMs: 20_000 }), // mtd and 30d, not 7d
+			],
+		});
+		expect(await runCli([], r.deps)).toBe(EXIT_OK);
+		const week = servedPayload(r, "7d").latency;
+		expect(week.sources).toEqual([
+			{ source: "opencode", responses: 3, timed: 2 },
+			{ source: "other", responses: 1, timed: 0 },
+		]);
+		expect(week.byModel).toHaveLength(1);
+		const [model] = week.byModel;
+		expect(model).toMatchObject({
+			provider: "anthropic",
+			model: "claude-sonnet-4-5",
+			responses: 2,
+			p50: 2_000,
+		});
+		// Interpolated between the 1s and the 3s response.
+		expect(model?.p95).toBeCloseTo(2_900, 6);
+		expect(model?.p99).toBeCloseTo(2_980, 6);
+		const thirty = servedPayload(r, "30d").latency;
+		expect(thirty.byModel.map((m) => [m.responses, m.p50])).toEqual([
+			[3, 3_000],
+		]);
+		expect(thirty.sources.map((s) => [s.source, s.responses, s.timed])).toEqual(
+			[
+				["opencode", 4, 3],
+				["other", 1, 0],
+			],
+		);
+	});
+
+	it("serves empty latency, not missing latency, when nothing was read", async () => {
+		const r = record({
+			discover: async () => [HANDLE_A],
+			read: async () => [],
+		});
+		expect(await runCli([], r.deps)).toBe(EXIT_OK);
+		expect(servedPayload(r).latency).toEqual({ sources: [], byModel: [] });
+	});
+
 	it("serves the totals of the previous window of the same length beside each window", async () => {
 		// Local wall-clock times, so the days are the same in any zone. Today is 15 March.
 		const at = (month: number, day: number, input: number) => {
@@ -911,12 +1022,14 @@ describe("runCli: a response copied across transcripts (myusage-gow.9)", () => {
 		messageId: string,
 		sessionId: string,
 		output: number,
+		durationMs?: number,
 	): NormalizedUsageRow {
 		return {
 			...row(messageId, 10),
 			source: "claude",
 			sessionId,
 			tokens: { ...row(messageId, 10).tokens, output },
+			...(durationMs === undefined ? {} : { durationMs }),
 		};
 	}
 
@@ -985,6 +1098,53 @@ describe("runCli: a response copied across transcripts (myusage-gow.9)", () => {
 		await runCli([], r.deps);
 
 		expect(priced.map((x) => x.sessionId)).toEqual(["one"]);
+	});
+
+	it("keeps the first copy when tied copies both have a duration", async () => {
+		let priced: NormalizedUsageRow[] = [];
+		const r = record({
+			discover: async () => [TRANSCRIPT_1, TRANSCRIPT_2],
+			read: async (handle) =>
+				handle === TRANSCRIPT_1
+					? [claudeRow("m1", "one", 4, 100)]
+					: [claudeRow("m1", "two", 4, 900)],
+			price: async (rows) => {
+				priced = rows;
+				return rows.map(
+					(x): PricedRow => ({ ...x, notionalCost: 1, unpriced: false }),
+				);
+			},
+		});
+
+		await runCli([], r.deps);
+
+		expect(priced.map((x) => [x.sessionId, x.durationMs])).toEqual([
+			["one", 100],
+		]);
+	});
+
+	it("prefers the fuller output to a duration when only the shorter copy has one", async () => {
+		let priced: NormalizedUsageRow[] = [];
+		const r = record({
+			discover: async () => [TRANSCRIPT_1, TRANSCRIPT_2],
+			read: async (handle) =>
+				handle === TRANSCRIPT_1
+					? [claudeRow("m1", "one", 9)]
+					: [claudeRow("m1", "two", 3, 500)],
+			price: async (rows) => {
+				priced = rows;
+				return rows.map(
+					(x): PricedRow => ({ ...x, notionalCost: 1, unpriced: false }),
+				);
+			},
+		});
+
+		await runCli([], r.deps);
+
+		expect(priced).toHaveLength(1);
+		expect(priced[0]).toMatchObject({ sessionId: "one" });
+		expect(priced[0]?.tokens.output).toBe(9);
+		expect(priced[0]).not.toHaveProperty("durationMs");
 	});
 
 	it("does not merge equal message ids that come from different sources", async () => {

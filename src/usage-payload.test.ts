@@ -3,6 +3,7 @@ import {
 	type DayBucket,
 	efficiencyOf,
 	periodTotals,
+	skillCoverage,
 	type TokenMix,
 	type UsagePayload,
 	usagePayloadJson,
@@ -38,6 +39,28 @@ describe("usagePayloadJson", () => {
 				reasoningReportedResponses: 2,
 				cacheRead: 0,
 				cacheWrite: 0,
+			},
+			skills: {
+				reportingResponses: 2,
+				bySkill: [
+					{ skill: "pdf", invocations: 1, responses: 1, notionalCost: 0.5 },
+				],
+			},
+			latency: {
+				sources: [
+					{ source: "claude", responses: 2, timed: 2 },
+					{ source: "other", responses: 1, timed: 0 },
+				],
+				byModel: [
+					{
+						provider: "anthropic",
+						model: "m",
+						responses: 2,
+						p50: 1_500,
+						p95: 1_950,
+						p99: 1_990,
+					},
+				],
 			},
 			skipped: { skipped: 1, total: 3 },
 		};
@@ -197,5 +220,28 @@ describe("efficiencyOf", () => {
 		expect(figures?.reasoningReported).toBe(true);
 		expect(figures?.reasoningPartial).toBe(true);
 		expect(figures?.avgOutputPerResponse).toBe(5_500);
+	});
+});
+
+describe("skillCoverage", () => {
+	const skill = (responses: number) => ({
+		skill: "s",
+		invocations: 1,
+		responses,
+		notionalCost: 0,
+	});
+
+	it("is the share of the recording sources' responses that ran inside a skill", () => {
+		expect(
+			skillCoverage({ reportingResponses: 10, bySkill: [skill(2), skill(3)] }),
+		).toBe(0.5);
+	});
+
+	it("is 0 when responses were recorded but none ran inside a skill", () => {
+		expect(skillCoverage({ reportingResponses: 4, bySkill: [] })).toBe(0);
+	});
+
+	it("is null when no source recorded skills, so there is nothing to divide by", () => {
+		expect(skillCoverage({ reportingResponses: 0, bySkill: [] })).toBeNull();
 	});
 });

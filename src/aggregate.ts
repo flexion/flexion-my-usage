@@ -1,15 +1,22 @@
+import { percentile } from "./percentile.js";
 import type { PricedRow } from "./pricing.js";
-import type { DayBucket, TokenMix } from "./usage-payload.js";
+import type {
+	DayBucket,
+	LatencySource,
+	LatencyUsage,
+	ModelLatency,
+	SkillsUsage,
+	SkillTotals,
+	TokenMix,
+} from "./usage-payload.js";
 
 // The bucket shapes live in usage-payload.ts, the data route's wire contract, so the page and
 // this aggregation share one definition. Re-exported so existing importers keep one entry point.
-export type { DayBucket, ModelTotals, TokenMix } from "./usage-payload.js";
-
-export interface UnpricedModel {
-	provider: string;
-	model: string;
-	tokens: number;
-}
+export type {
+	DayBucket,
+	ModelTotals,
+	TokenMix,
+} from "./usage-payload.js";
 
 /**
  * All five token buckets, disjoint per pricing.ts, summed into one response total.
@@ -145,31 +152,108 @@ export function aggregateTokenMix(
 }
 
 /**
- * Every model with unpriced usage anywhere in `days`, tokens summed across days, largest first
- * (ties broken by model id, then provider).
+ * Per-skill invocations, following responses and notional cost over the same rolling window
+ * `aggregateDaily` covers, for the Skills section (myusage-gow.14). Only rows from sources that
+ * record skills (`skillsReported`) can show one or form the coverage basis. Ordered by cost, then
+ * invocations, then name, so equal skills keep a stable order.
  */
-export function unpricedModels(days: DayBucket[]): UnpricedModel[] {
-	const totals = new Map<string, UnpricedModel>();
-	for (const day of days) {
-		for (const series of Object.values(day.byModel)) {
-			if (series.unpricedTokens === 0) continue;
-			const key = seriesKey(series.provider, series.model);
-			const existing = totals.get(key);
-			if (existing) {
-				existing.tokens += series.unpricedTokens;
-			} else {
-				totals.set(key, {
-					provider: series.provider,
-					model: series.model,
-					tokens: series.unpricedTokens,
-				});
-			}
+export function aggregateSkills(
+	rows: PricedRow[],
+	windowDays: number,
+	now: Date,
+): SkillsUsage {
+	const lastDay = dayNumber(now);
+	const firstDay = lastDay - (windowDays - 1);
+	const bySkill = new Map<string, SkillTotals>();
+	const entry = (skill: string): SkillTotals => {
+		let totals = bySkill.get(skill);
+		if (!totals) {
+			totals = { skill, invocations: 0, responses: 0, notionalCost: 0 };
+			bySkill.set(skill, totals);
+		}
+		return totals;
+	};
+	let reportingResponses = 0;
+	for (const row of rows) {
+		const day = dayNumber(row.timestamp);
+		if (day < firstDay || day > lastDay || !row.skillsReported) continue;
+		reportingResponses += 1;
+		for (const skill of row.skillInvocations ?? [])
+			entry(skill).invocations += 1;
+		if (row.skill !== undefined) {
+			const totals = entry(row.skill);
+			totals.responses += 1;
+			totals.notionalCost += row.notionalCost;
 		}
 	}
-	return [...totals.values()].sort(
-		(a, b) =>
-			b.tokens - a.tokens ||
-			a.model.localeCompare(b.model) ||
-			a.provider.localeCompare(b.provider),
-	);
+	return {
+		reportingResponses,
+		bySkill: [...bySkill.values()].sort(
+			(a, b) =>
+				b.notionalCost - a.notionalCost ||
+				b.invocations - a.invocations ||
+				a.skill.localeCompare(b.skill),
+		),
+	};
+}
+
+/**
+ * Response times over the same rolling window `aggregateDaily` covers, for the Response latency
+ * section (myusage-gow.15): p50, p95 and p99 of each model's durations, and per source how many
+ * of its responses had one. A response with no duration is left out of the percentiles, never
+ * counted as 0; a model is pooled across sources, since the figures are about the model.
+ */
+export function aggregateLatency(
+	rows: PricedRow[],
+	windowDays: number,
+	now: Date,
+): LatencyUsage {
+	const lastDay = dayNumber(now);
+	const firstDay = lastDay - (windowDays - 1);
+	const sources = new Map<string, LatencySource>();
+	const durations = new Map<
+		string,
+		{ provider: string; model: string; sorted: number[] }
+	>();
+	for (const row of rows) {
+		const day = dayNumber(row.timestamp);
+		if (day < firstDay || day > lastDay) continue;
+		let source = sources.get(row.source);
+		if (!source) {
+			source = { source: row.source, responses: 0, timed: 0 };
+			sources.set(row.source, source);
+		}
+		source.responses += 1;
+		if (row.durationMs === undefined) continue;
+		source.timed += 1;
+		const key = seriesKey(row.provider, row.model);
+		let model = durations.get(key);
+		if (!model) {
+			model = { provider: row.provider, model: row.model, sorted: [] };
+			durations.set(key, model);
+		}
+		model.sorted.push(row.durationMs);
+	}
+	const byModel: ModelLatency[] = [...durations.values()].map((entry) => {
+		const sorted = entry.sorted.sort((a, b) => a - b);
+		return {
+			provider: entry.provider,
+			model: entry.model,
+			responses: sorted.length,
+			p50: percentile(sorted, 0.5),
+			p95: percentile(sorted, 0.95),
+			p99: percentile(sorted, 0.99),
+		};
+	});
+	return {
+		sources: [...sources.values()].sort((a, b) =>
+			a.source.localeCompare(b.source),
+		),
+		byModel: byModel.sort(
+			(a, b) =>
+				b.responses - a.responses ||
+				a.provider.localeCompare(b.provider) ||
+				a.model.localeCompare(b.model),
+		),
+	};
 }

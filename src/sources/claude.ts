@@ -15,10 +15,26 @@ import type { NormalizedUsageRow, SourceHandle, UsageSource } from "./types.js";
 // cache_read_input_tokens, cache_creation_input_tokens }. A response with several content
 // blocks is written as several lines sharing one `message.id`, so rows are de-duplicated by that
 // id. Only those fields are read: `message.content` (the text) and everything else on a line
-// is parsed past, never inspected or kept.
+// is parsed past, never inspected or kept. The additions are skills and duration (see below).
+// Skills read only the shape of user lines and the name of a Skill tool call; duration reads
+// only the timestamp of user lines.
 //
 // The provider is read off the model id (see providerFor): Bedrock and Vertex ids are priced under
 // their own cloud's rule, anything else as Anthropic API usage.
+//
+// Skills: when the model calls the Skill tool, the response holds a tool_use block named "Skill"
+// whose input.skill is the skill's name. Only that name is read - never the block's other input
+// (`args`), a prompt, or any text. A response is "inside" a skill when it comes after a call in
+// the same turn: the skill stays active until a person types the next prompt (a user line that is
+// not a tool result and not Claude Code's own injected text, `isMeta` or tied to a tool call) or another skill is called.
+// Lines marked `isSidechain` (a sub-agent's own conversation) neither end a turn nor start a
+// skill, but their responses are inside whatever skill the turn is in.
+//
+// Duration: a response's duration is the time from the latest user line before it (a prompt or a
+// tool result) to the response's last line. Lines of any other type (system, progress,
+// queue-operation, file-history-snapshot, ...) are ignored, with or without a timestamp, so they
+// neither start nor shorten it. It is left off when there is no such user line, when either
+// timestamp is unusable, or when the response is not later than it.
 //
 // Anthropic's usage buckets are already disjoint (input_tokens excludes both cache buckets), and
 // thinking tokens are counted inside output_tokens, so `reasoning` stays 0 and the row is
@@ -39,6 +55,9 @@ const TRANSCRIPT = /\.jsonl$/;
 
 // Claude Code gives its own placeholder responses (no API call) this model name.
 const SYNTHETIC_MODEL = "<synthetic>";
+
+const SKILL_TOOL = "Skill";
+const TOOL_RESULT = "tool_result";
 
 function configDir(): string {
 	return process.env.CLAUDE_CONFIG_DIR || join(homedir(), ".claude");
@@ -72,25 +91,33 @@ export function providerFor(model: string): string {
 	return PROVIDER_ANTHROPIC;
 }
 
-function parseLine(
-	line: string,
-	sessionId: string,
-): NormalizedUsageRow | undefined {
-	let parsed: unknown;
+// The epoch milliseconds of a line's `timestamp`, or undefined when it has none or cannot be read.
+function timeOf(record: Record<string, unknown>): number | undefined {
+	const raw = text(record.timestamp);
+	if (!raw) return undefined;
+	const ms = new Date(raw).getTime();
+	return Number.isNaN(ms) ? undefined : ms;
+}
+
+function parseRecord(line: string): Record<string, unknown> | undefined {
 	try {
-		parsed = JSON.parse(line);
+		return asRecord(JSON.parse(line));
 	} catch {
 		return undefined;
 	}
-	const record = asRecord(parsed);
-	if (record?.type !== "assistant") return undefined;
-	const message = asRecord(record.message);
-	if (!message) return undefined;
+}
+
+// A row from an assistant line already known to hold a message with an id.
+function parseRow(
+	record: Record<string, unknown>,
+	message: Record<string, unknown>,
+	messageId: string,
+	sessionId: string,
+): NormalizedUsageRow | undefined {
 	const usage = asRecord(message.usage);
-	const messageId = text(message.id);
 	const model = text(message.model);
 	const rawTimestamp = text(record.timestamp);
-	if (!usage || !messageId || !model || !rawTimestamp) return undefined;
+	if (!usage || !model || !rawTimestamp) return undefined;
 	if (model === SYNTHETIC_MODEL) return undefined;
 	const timestamp = new Date(rawTimestamp);
 	if (Number.isNaN(timestamp.getTime())) return undefined;
@@ -119,6 +146,55 @@ function parseLine(
 		reasoningUnreported: true,
 		tokens,
 	};
+}
+
+/** The Skill tool calls in a response's content: the call's id and the skill it named. */
+function skillCalls(
+	message: Record<string, unknown>,
+): { id: string; skill: string }[] {
+	if (!Array.isArray(message.content)) return [];
+	const calls: { id: string; skill: string }[] = [];
+	for (const block of message.content) {
+		const call = asRecord(block);
+		if (call?.type !== "tool_use" || call.name !== SKILL_TOOL) continue;
+		const id = text(call.id);
+		const skill = text(asRecord(call.input)?.skill);
+		if (id && skill) calls.push({ id, skill });
+	}
+	return calls;
+}
+
+/**
+ * Whether a user line starts a new turn: something a person typed, as a string or as blocks
+ * other than tool results. Claude Code's own injected text (`isMeta`, e.g. a skill's body), a
+ * line linked to a tool call (a non-empty `sourceToolUseID`, which Claude Code sets on text it
+ * writes on a tool's behalf) and a sub-agent's prompt do not. The content is looked at for its
+ * shape only, never read.
+ */
+function startsTurn(record: Record<string, unknown>): boolean {
+	if (record.isSidechain === true || record.isMeta === true) return false;
+	if (text(record.sourceToolUseID)) return false;
+	const content = asRecord(record.message)?.content;
+	if (typeof content === "string") return true;
+	return (
+		Array.isArray(content) &&
+		content.some((block) => {
+			const kind = asRecord(block);
+			return kind !== undefined && kind.type !== TOOL_RESULT;
+		})
+	);
+}
+
+/** What the read keeps per response id while its lines stream past. */
+interface Response {
+	row: NormalizedUsageRow | undefined;
+	/** The skill active when the response's first line was written. */
+	skill: string | undefined;
+	invocations: string[];
+	/** When the user line just before the response's first line was written, if it says. */
+	startedAt: number | undefined;
+	/** When the response's latest usable line was written; meaningful once `row` is set. */
+	endedAt: number;
 }
 
 // The directory listing the scan uses, a seam so a failure in one project is testable without
@@ -166,17 +242,70 @@ export const claudeSource = {
 
 	async read(handle: SourceHandle): Promise<NormalizedUsageRow[]> {
 		const sessionId = basename(handle.path).replace(TRANSCRIPT, "");
-		const byMessageId = new Map<string, NormalizedUsageRow>();
+		const byMessageId = new Map<string, Response>();
+		const seenCalls = new Set<string>();
+		let activeSkill: string | undefined;
+		let lastUserAt: number | undefined;
 		for (const line of (await readFile(handle.path, "utf8")).split("\n")) {
-			const row = parseLine(line, sessionId);
-			if (!row) continue;
+			const record = parseRecord(line);
+			if (!record) continue;
+			if (record.type === "user") {
+				lastUserAt = timeOf(record);
+				if (startsTurn(record)) activeSkill = undefined;
+				continue;
+			}
+			if (record.type !== "assistant") continue;
+			const message = asRecord(record.message);
+			const messageId = text(message?.id);
+			if (!message || !messageId) continue;
+			let response = byMessageId.get(messageId);
+			if (!response) {
+				response = {
+					row: undefined,
+					skill: activeSkill,
+					invocations: [],
+					startedAt: lastUserAt,
+					endedAt: 0,
+				};
+				byMessageId.set(messageId, response);
+			}
+			if (record.isSidechain !== true) {
+				for (const call of skillCalls(message)) {
+					if (seenCalls.has(call.id)) continue;
+					seenCalls.add(call.id);
+					response.invocations.push(call.skill);
+					activeSkill = call.skill;
+				}
+			}
+			const row = parseRow(record, message, messageId, sessionId);
+			if (row) response.endedAt = row.timestamp.getTime();
 			// Lines of one response share its id; usage only grows as the response streams, so the
 			// line with the most output tokens is the finished one.
-			const seen = byMessageId.get(row.messageId);
-			if (!seen || row.tokens.output > seen.tokens.output) {
-				byMessageId.set(row.messageId, row);
+			if (
+				row &&
+				(!response.row || row.tokens.output > response.row.tokens.output)
+			) {
+				response.row = row;
 			}
 		}
-		return [...byMessageId.values()];
+		const rows: NormalizedUsageRow[] = [];
+		for (const {
+			row,
+			skill,
+			invocations,
+			startedAt,
+			endedAt,
+		} of byMessageId.values()) {
+			if (!row) continue;
+			const durationMs = startedAt === undefined ? 0 : endedAt - startedAt;
+			rows.push({
+				...row,
+				...(durationMs > 0 ? { durationMs } : {}),
+				skillsReported: true,
+				...(skill === undefined ? {} : { skill }),
+				...(invocations.length === 0 ? {} : { skillInvocations: invocations }),
+			});
+		}
+		return rows;
 	},
 } satisfies UsageSource;

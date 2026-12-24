@@ -9,7 +9,7 @@ import {
 	within,
 } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import type { UsagePayload } from "../usage-payload";
+import type { DayBucket, UsagePayload } from "../usage-payload";
 import type { UsageWindow } from "../usage-window";
 import { App, errorText } from "./App";
 
@@ -54,6 +54,28 @@ const PAYLOAD: UsagePayload = {
 		cacheRead: 300,
 		cacheWrite: 0,
 	},
+	skills: {
+		reportingResponses: 2,
+		bySkill: [
+			{ skill: "pdf", invocations: 1, responses: 1, notionalCost: 0.5 },
+		],
+	},
+	latency: {
+		sources: [
+			{ source: "claude", responses: 2, timed: 2 },
+			{ source: "other", responses: 1, timed: 0 },
+		],
+		byModel: [
+			{
+				provider: "p",
+				model: "alpha",
+				responses: 2,
+				p50: 2_500,
+				p95: 3_800,
+				p99: 3_970,
+			},
+		],
+	},
 	skipped: { skipped: 0, total: 1 },
 };
 
@@ -82,7 +104,24 @@ describe("App", () => {
 		expect(cost.textContent).toContain("▲ 25% vs previous 2 days");
 		expect(screen.queryByLabelText("Loading usage")).toBeNull();
 		expect(screen.getByRole("heading", { name: "Daily Cost" })).toBeTruthy();
-		expect(screen.getByRole("table").textContent).toContain("alpha");
+		expect(
+			within(screen.getByRole("region", { name: "By model" })).getByRole(
+				"table",
+			).textContent,
+		).toContain("alpha");
+		// The distribution is fed this window's days: one day with a cost, $1.25.
+		const distribution = screen.getByRole("region", {
+			name: "Cost distribution by day",
+		});
+		expect(
+			within(distribution).getByRole("list", { name: "Day figures" })
+				.textContent,
+		).toContain("Median day $1.25");
+		expect(
+			within(distribution).getByText(
+				"1 day with a cost; days with none are left out.",
+			),
+		).toBeTruthy();
 		// Nothing skipped, so no callout.
 		expect(screen.queryByRole("status")).toBeNull();
 	});
@@ -91,8 +130,15 @@ describe("App", () => {
 	const SECTION_CONTENT: Record<string, (target: HTMLElement) => unknown> = {
 		overview: (t) => within(t).getByRole("region", { name: "Notional Cost" }),
 		"daily-cost": (t) => within(t).getByRole("heading", { name: "Daily Cost" }),
+		distribution: (t) =>
+			within(t).getByRole("heading", { name: "Cost distribution by day" }),
 		"by-model": (t) => within(t).getByRole("heading", { name: "By Model" }),
+		"needs-pricing": (t) =>
+			within(t).getByRole("heading", { name: "Needs pricing" }),
 		efficiency: (t) => within(t).getByRole("heading", { name: "Efficiency" }),
+		skills: (t) => within(t).getByRole("heading", { name: "Skills" }),
+		latency: (t) =>
+			within(t).getByRole("heading", { name: "Response latency" }),
 	};
 
 	/** The nav's links, each with the element its href points at. */
@@ -115,8 +161,12 @@ describe("App", () => {
 		expect(links.map((link) => link.textContent)).toEqual([
 			"Overview",
 			"Daily cost",
+			"Distribution",
 			"By model",
+			"Needs pricing",
 			"Efficiency",
+			"Skills",
+			"Response latency",
 		]);
 		expect(nav.style.position).toBe("sticky");
 		// Each link lands on the section it is named for: swapping two ids, or putting one on an
@@ -262,6 +312,94 @@ describe("App", () => {
 		expect(within(section).queryByText("0.0%")).toBeNull();
 	});
 
+	it("lists each skill that ran with its invocations, responses and cost, and how much of the window ran inside one", async () => {
+		render(<App load={async () => PAYLOAD} />);
+		const section = await screen.findByRole("region", { name: "Skills" });
+		expect(
+			within(section)
+				.getAllByRole("row")
+				.map((row) => row.textContent),
+		).toEqual(["SkillInvocationsResponsesNotional cost", "pdf11$0.50"]);
+		expect(section.textContent).toContain("1 of 2 responses (50.0%)");
+	});
+
+	it("says the skill share is over only the responses from sources that record skills, for the window shown", async () => {
+		render(
+			<App
+				load={async () => ({
+					...PAYLOAD,
+					efficiency: { ...PAYLOAD.efficiency, responses: 5 },
+				})}
+			/>,
+		);
+		const section = await screen.findByRole("region", { name: "Skills" });
+		expect(section.textContent).toContain("Last 30 days:");
+		expect(section.textContent).toContain(
+			"Only 2 of this window's 5 responses",
+		);
+	});
+
+	it("shows each model's p50, p95 and p99 response time, and which sources reported one", async () => {
+		render(<App load={async () => PAYLOAD} />);
+		const section = await screen.findByRole("region", {
+			name: "Response latency",
+		});
+		expect(
+			within(section)
+				.getAllByRole("row")
+				.map((row) => row.textContent),
+		).toEqual(["ModelResponsesp50p95p99", "alpha22.5 s3.8 s4.0 s"]);
+		expect(section.textContent).toContain("claude: 2 of 2 responses");
+		expect(section.textContent).toContain("other: not reported");
+	});
+
+	it("lists a model with no published price and its tokens, and says its cost is not counted", async () => {
+		render(
+			<App
+				load={async () => ({
+					...PAYLOAD,
+					days: [
+						{
+							...(PAYLOAD.days[0] as DayBucket),
+							byModel: {
+								"p\u0000alpha": {
+									provider: "p",
+									model: "alpha",
+									notionalCost: 1.25,
+									tokens: 400,
+									unpricedTokens: 0,
+								},
+								"gw\u0000mystery": {
+									provider: "gw",
+									model: "mystery",
+									notionalCost: 0,
+									tokens: 2_500,
+									unpricedTokens: 2_500,
+								},
+							},
+						},
+					],
+				})}
+			/>,
+		);
+		const section = await screen.findByRole("region", {
+			name: "Needs pricing",
+		});
+		expect(section.textContent).toContain("cost is not counted");
+		const rows = within(section).getAllByRole("row").slice(1);
+		expect(rows.map((row) => row.textContent)).toEqual(["mystery2.5k"]);
+	});
+
+	it("says every model has a price when none lacks one", async () => {
+		render(<App load={async () => PAYLOAD} />);
+		const section = await screen.findByRole("region", {
+			name: "Needs pricing",
+		});
+		expect(section.textContent).toContain(
+			"Every model in this window has a published price.",
+		);
+	});
+
 	it("names skipped databases on the page itself", async () => {
 		render(
 			<App
@@ -332,6 +470,8 @@ function payloadFor(window: UsageWindow, cost: number): UsagePayload {
 			cacheRead: 0,
 			cacheWrite: 0,
 		},
+		skills: { reportingResponses: 0, bySkill: [] },
+		latency: { sources: [], byModel: [] },
 		skipped: { skipped: 0, total: 1 },
 	};
 }
@@ -436,8 +576,11 @@ describe("App: the time-window picker", () => {
 		expect(pressed("30 days")).toBe("false");
 		const kpi = screen.getByRole("region", { name: "Notional Cost" });
 		expect(kpi.textContent).toContain("Last 90 days");
-		expect(screen.getByRole("table").textContent).toContain("90d-model");
-		expect(screen.getByRole("table").textContent).not.toContain("30d-model");
+		const modelTable = within(
+			screen.getByRole("region", { name: "By model" }),
+		).getByRole("table");
+		expect(modelTable.textContent).toContain("90d-model");
+		expect(modelTable.textContent).not.toContain("30d-model");
 		// The chart follows too: its legend names the 90-day payload's model and its caption the window.
 		const chart = screen.getByRole("region", { name: "Daily Cost" });
 		const legend = within(chart).getByRole("list", { name: "Legend" });

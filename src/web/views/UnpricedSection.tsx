@@ -1,0 +1,86 @@
+// Models with no published price, ported from the forked dashboard's NeedsPricing view: which
+// models' usage the cost figures could not price, and how many tokens that was. Those tokens are
+// in every total but their cost reads $0, so without this a missing price would look like free
+// usage. A window where everything priced says so rather than rendering an empty table.
+import type { CSSProperties } from "react";
+import type { UnpricedModel } from "../../usage-payload";
+import { Card } from "../components/Card";
+import { SectionHeader } from "../components/SectionHeader";
+import { formatTokens } from "../lib/formatters";
+import { modelKey } from "../lib/modelStacks";
+import { SECTION_IDS } from "../sections";
+
+const TH: CSSProperties = {
+	padding: "0.5rem 0.75rem",
+	fontSize: "0.68rem",
+	fontWeight: 600,
+	letterSpacing: "0.06em",
+	textTransform: "uppercase",
+	color: "var(--color-text-subtle)",
+	borderBottom: "1px solid var(--color-border)",
+	textAlign: "right",
+};
+
+const TD: CSSProperties = {
+	padding: "0.55rem 0.75rem",
+	borderBottom: "1px solid var(--color-border)",
+	fontFamily: "var(--font-mono)",
+	fontSize: "0.8125rem",
+	textAlign: "right",
+};
+
+const NOTE: CSSProperties = {
+	margin: "0.25rem 0 0",
+	fontSize: "0.75rem",
+	color: "var(--color-text-subtle)",
+};
+
+export function UnpricedSection({
+	models,
+	labelFor,
+}: {
+	/** Largest unpriced token total first (see unpricedModels). */
+	models: UnpricedModel[];
+	labelFor: (key: string) => string;
+}) {
+	return (
+		<Card label="Needs pricing" id={SECTION_IDS.needsPricing}>
+			<SectionHeader title="Needs pricing" />
+			{models.length === 0 ? (
+				<p style={NOTE}>Every model in this window has a published price.</p>
+			) : (
+				<>
+					<p style={NOTE}>
+						Some or all of these models' usage had no published rate, so that
+						usage's cost is not counted: its tokens are in the totals, with a
+						cost of $0.
+					</p>
+					<table
+						style={{
+							width: "100%",
+							borderCollapse: "collapse",
+							marginTop: "0.75rem",
+						}}
+					>
+						<thead>
+							<tr>
+								<th style={{ ...TH, textAlign: "left" }}>Model</th>
+								<th style={TH}>Unpriced tokens</th>
+							</tr>
+						</thead>
+						<tbody>
+							{models.map((row) => (
+								<tr key={modelKey(row)}>
+									<td style={{ ...TD, textAlign: "left" }}>
+										{labelFor(modelKey(row))}
+									</td>
+									<td style={TD}>{formatTokens(row.tokens)}</td>
+								</tr>
+							))}
+						</tbody>
+					</table>
+				</>
+			)}
+		</Card>
+	);
+}

@@ -111,7 +111,7 @@ describe("SkillsSection", () => {
 		renderSection({ reportingResponses: 0, bySkill: [] }, 25);
 		expect(screen.getByRole("heading", { name: "Skills" })).toBeTruthy();
 		expect(section().textContent).toContain(
-			"does not record which skills ran",
+			"No source in this window records which skills ran",
 		);
 		expect(screen.queryByRole("table")).toBeNull();
 		expect(section().textContent).not.toMatch(/%|NaN/);
@@ -120,7 +120,7 @@ describe("SkillsSection", () => {
 	it("when a source records skills but none ran, says that instead, with no table", () => {
 		renderSection({ reportingResponses: 6, bySkill: [] });
 		expect(section().textContent).toContain("No skills ran in this window");
-		expect(section().textContent).not.toContain("does not record");
+		expect(section().textContent).not.toContain("records which skills ran");
 		expect(screen.queryByRole("table")).toBeNull();
 	});
 

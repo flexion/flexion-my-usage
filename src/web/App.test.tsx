@@ -296,7 +296,7 @@ describe("App", () => {
 			/>,
 		);
 		const section = await screen.findByRole("region", { name: "Skills" });
-		expect(section.textContent).toContain("does not record which skills ran");
+		expect(section.textContent).toContain("No source in this window records which skills ran");
 		expect(within(section).queryByRole("table")).toBeNull();
 	});
 

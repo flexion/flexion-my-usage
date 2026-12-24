@@ -253,6 +253,12 @@ describe("runCli: usage by source", () => {
 			claude: { notionalCost: 1, tokens: 20, responses: 2 },
 			codex: { notionalCost: 0.5, tokens: 10, responses: 1 },
 		});
+		const parts = Object.values(today?.bySource ?? {});
+		const sum = (pick: (t: (typeof parts)[number]) => number) =>
+			parts.reduce((n, t) => n + pick(t), 0);
+		expect(sum((t) => t.responses)).toBe(today?.responses);
+		expect(sum((t) => t.tokens)).toBe(today?.tokens);
+		expect(sum((t) => t.notionalCost)).toBeCloseTo(today?.notionalCost ?? NaN);
 	});
 
 	it("serves only one source's usage when asked for it: days, previous window, efficiency, projects, skills, sessions, breakdown", async () => {

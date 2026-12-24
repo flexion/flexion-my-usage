@@ -7,6 +7,7 @@ import {
 	fireEvent,
 	render,
 	screen,
+	waitFor,
 	within,
 } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
@@ -709,6 +710,43 @@ describe("DailyCostSection: By source", () => {
 				.getAllByRole("listitem")
 				.map((li) => li.textContent),
 		).toEqual(["Codex90085.7%", "Claude Code15014.3%"]);
+	});
+
+	it("hovering a source's bar names the source as people say it in the tooltip", async () => {
+		const { container } = renderBySource();
+		fireEvent.mouseEnter(barShapes(container)[0] as Element);
+		fireEvent.mouseMove(
+			container.querySelector(".recharts-wrapper") as Element,
+			{ clientX: 150, clientY: 100 },
+		);
+		await waitFor(() =>
+			expect(
+				container.querySelector(".recharts-tooltip-wrapper")?.textContent,
+			).toContain("Claude Code"),
+		);
+	});
+
+	it("Pie leaves out a source with no cost, as the bars and legend do", () => {
+		// Codex answered, but none of it is priced: $0.00 in Cost mode, 5 tokens in Tokens mode.
+		renderSection(
+			[
+				day("2026-09-01", [totals("alpha", 3, 100)], undefined, {
+					claude: src(3, 100),
+					codex: src(0, 5),
+				}),
+			],
+			"Last 1 days",
+			ALL_SOURCES,
+		);
+		fireEvent.click(screen.getByRole("button", { name: "By source" }));
+		expect(legendItems()).toEqual(["Claude Code"]);
+		fireEvent.click(screen.getByRole("button", { name: "Pie" }));
+		const list = screen.getByRole("list", { name: "Share of cost by source" });
+		expect(
+			within(list)
+				.getAllByRole("listitem")
+				.map((li) => li.textContent),
+		).toEqual(["Claude Code$3.00100.0%"]);
 	});
 
 	it("clicking a source's bar opens that day's detail", () => {

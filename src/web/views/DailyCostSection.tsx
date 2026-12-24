@@ -254,8 +254,16 @@ export function DailyCostSection({
 	const bySource = stackBy === "source";
 	// Pie mode only exists under a stack (By model, By source); Total always draws bars.
 	const showPie = stackBy !== "none" && shape === "pie";
+	// By source, only the sources the bars and legend draw: one whose responses are all unpriced
+	// sums to zero in Cost mode and is left out everywhere, like a model with no cost.
 	const shares = toPercentShares(
-		sumByKey(bySource ? sourceStack.rows : stacks.rows),
+		bySource
+			? new Map(
+					[...sumByKey(sourceStack.rows)].filter(([key]) =>
+						sourceStack.keys.includes(key),
+					),
+				)
+			: sumByKey(stacks.rows),
 	);
 	const axis = dateAxis(days.map((d) => d.day));
 	// Total in Tokens mode splits each day into its token buckets; Total in Cost mode has no split.

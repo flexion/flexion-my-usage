@@ -32,13 +32,25 @@ export function sourceLabel(name: string): string {
 }
 
 /**
+ * The longest source name read from a URL. The page's first load has no list of sources to check
+ * a `?source=` against, so it sends whatever the URL holds to the data route; a value of tens of
+ * kilobytes would overrun the server's header size limit (HTTP 431) and leave the page with an
+ * error instead of "an unknown source is All". Real names are short ("opencode", "claude"), so
+ * anything longer than this is no name at all and reads as none. The one place this is bounded,
+ * for the page and the data route alike.
+ */
+export const MAX_SOURCE_LENGTH = 64;
+
+/**
  * The source named by a query string (`location.search` or a request's query), or null for all of
- * them. The value is untrusted text: it is only ever compared with the sources present, never
- * used to reach anything.
+ * them (also for a value longer than MAX_SOURCE_LENGTH). The value is untrusted text: it is only
+ * ever compared with the sources present, never used to reach anything.
  */
 export function sourceFromSearch(search: string): string | null {
 	const value = new URLSearchParams(search).get(SOURCE_PARAM)?.trim();
-	return value === undefined || value === "" ? null : value;
+	return value === undefined || value === "" || value.length > MAX_SOURCE_LENGTH
+		? null
+		: value;
 }
 
 /**

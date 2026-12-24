@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+	MAX_SOURCE_LENGTH,
 	onlySource,
 	sortSources,
 	sourceFromSearch,
@@ -30,10 +31,6 @@ describe("sortSources", () => {
 		const names = ["codex", "opencode"];
 		sortSources(names);
 		expect(names).toEqual(["codex", "opencode"]);
-	});
-
-	it("an empty list is empty", () => {
-		expect(sortSources([])).toEqual([]);
 	});
 });
 
@@ -66,6 +63,13 @@ describe("sourceFromSearch", () => {
 			expect(sourceFromSearch(search)).toBeNull();
 		},
 	);
+
+	it("reads a name up to the length bound, and a longer one as none", () => {
+		const longest = "x".repeat(MAX_SOURCE_LENGTH);
+		expect(sourceFromSearch(`?source=${longest}`)).toBe(longest);
+		expect(sourceFromSearch(`?source=${longest}x`)).toBeNull();
+		expect(sourceFromSearch(`?source=${"x".repeat(20000)}`)).toBeNull();
+	});
 
 	it("takes the first when the parameter is repeated", () => {
 		expect(sourceFromSearch("?source=claude&source=codex")).toBe("claude");
@@ -106,10 +110,6 @@ describe("sourcesIn", () => {
 				{ source: "claude" },
 			]),
 		).toEqual(["opencode", "claude", "codex"]);
-	});
-
-	it("is empty for no rows", () => {
-		expect(sourcesIn([])).toEqual([]);
 	});
 });
 

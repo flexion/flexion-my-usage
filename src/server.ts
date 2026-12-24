@@ -119,7 +119,7 @@ function textReply(
  * them: an off-origin Host is refused outright (403) before anything else is looked at, then
  * the method (405, with the allowed ones named), then the path (404 for anything that isn't
  * DATA_PATH or a built file; "/" means INDEX_PATH; the query string is ignored, except that
- * DATA_PATH reads its `window` parameter). A HEAD carries
+ * DATA_PATH reads its `window` and `source` parameters). A HEAD carries
  * the same headers as the GET - including the full content-length - and an empty body.
  *
  * Everything is `no-store`: the data changes every run, and the whole site is a few hundred

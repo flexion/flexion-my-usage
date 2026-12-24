@@ -86,7 +86,7 @@ export function aggregateDaily(
 		days.set(day, {
 			day: dayLabel(day),
 			byModel: {},
-			// No prototype: a source is a name from outside, and "__proto__" must be a key, not a hook.
+			// No prototype, so any name is safe as a key: "__proto__" or "constructor" is just a key here.
 			bySource: Object.create(null),
 			notionalCost: 0,
 			tokens: 0,

@@ -1231,6 +1231,21 @@ describe("App: the source filter", () => {
 		]);
 	});
 
+	it("a source far longer than any name is All, and is never sent to the server", async () => {
+		window.history.replaceState(null, "", `/?source=${"x".repeat(20000)}`);
+		const { requested, load } = sourceLoad();
+		render(<App save={noSave} load={load} />);
+		await kpiCost("$10.00");
+		expect(requested).toEqual([["30d", null]]);
+		expect(pressed("All")).toBe("true");
+		expect(sourceButtons()).toEqual([
+			"All",
+			"opencode",
+			"Claude Code",
+			"Codex",
+		]);
+	});
+
 	it("choosing a source refetches it, updates the URL, and every section follows", async () => {
 		const { requested, load } = sourceLoad();
 		render(<App save={noSave} load={load} />);

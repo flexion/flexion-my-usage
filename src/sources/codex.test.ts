@@ -176,6 +176,19 @@ function messageLine(): string {
 	});
 }
 
+// A tool call as a rollout records it between the model starting a response and its usage record.
+// `arguments` and `input` are what the model sent the tool: never read.
+function toolCall(type: string, fields: Record<string, unknown> = {}): string {
+	return line("response_item", {
+		type,
+		call_id: "call_1",
+		arguments: '{"command":["SECRET ARGUMENTS"]}',
+		input: "SECRET INPUT",
+		action: { command: ["SECRET ACTION"] },
+		...fields,
+	});
+}
+
 async function writeRollout(
 	codexHome: string,
 	name: string,
@@ -353,6 +366,8 @@ describe("codexSource.read", () => {
 				messageId: "resp_1",
 				// The rollout's working directory.
 				project: "/work",
+				// Rollouts record the tool calls each response made.
+				toolsReported: true,
 				// input_tokens includes the cached tokens; output_tokens includes the reasoning ones.
 				tokens: {
 					input: 600,
@@ -1134,6 +1149,262 @@ describe("codexSource.read: pairing a token_usage_record with its token_count", 
 	});
 });
 
+describe("codexSource.read: tools", () => {
+	// A read of `lines`, as [response id, tool names the response called].
+	async function toolsOf(lines: string[]) {
+		const rows = await readLines(lines);
+		return rows.map((row) => [row.messageId, row.toolCalls]);
+	}
+
+	it("gives each response the calls recorded since the one before it, one entry per call", async () => {
+		expect(
+			await toolsOf([
+				sessionMeta(),
+				turnContext(),
+				toolCall("function_call", { name: "shell" }),
+				toolCall("function_call", { name: "shell" }),
+				toolCall("function_call", { name: "update_plan" }),
+				record({ id: "resp_1" }),
+				tokenCount(usage()),
+				messageLine(),
+				record({
+					id: "resp_2",
+					usage: usage({ total_tokens: 2000 }),
+					thread: usage({ total_tokens: 2000 }),
+				}),
+			]),
+		).toEqual([
+			["resp_1", ["shell", "shell", "update_plan"]],
+			["resp_2", undefined],
+		]);
+	});
+
+	it("names custom tools, local shell and web search calls, and ignores items that are not calls", async () => {
+		expect(
+			await toolsOf([
+				sessionMeta(),
+				toolCall("custom_tool_call", { name: "apply_patch" }),
+				toolCall("local_shell_call"),
+				toolCall("web_search_call"),
+				toolCall("function_call_output", { name: "shell" }),
+				toolCall("reasoning", { name: "shell" }),
+				messageLine(),
+				record({ id: "resp_1" }),
+			]),
+		).toEqual([["resp_1", ["apply_patch", "local_shell", "web_search"]]]);
+	});
+
+	it("skips a named call with no usable name, and a response_item with no type", async () => {
+		expect(
+			await toolsOf([
+				sessionMeta(),
+				toolCall("function_call"),
+				toolCall("function_call", { name: "" }),
+				toolCall("custom_tool_call", { name: 7 }),
+				line("response_item", { name: "shell" }),
+				record({ id: "resp_1" }),
+			]),
+		).toEqual([["resp_1", undefined]]);
+	});
+
+	it("flags every row as coming from a source that records tools, with no calls when none were made", async () => {
+		const rows = await readLines([sessionMeta(), record()]);
+		expect(rows[0]?.toolsReported).toBe(true);
+		expect(rows[0]?.toolCalls).toBeUndefined();
+	});
+
+	it("does not hand the calls before a record that made no row to the response after it", async () => {
+		expect(
+			await toolsOf([
+				sessionMeta(),
+				toolCall("function_call", { name: "dropped" }),
+				// No usage at all: no row, and its calls go with it.
+				record({
+					id: "resp_empty",
+					usage: usage({
+						input_tokens: 0,
+						cached_input_tokens: 0,
+						output_tokens: 0,
+						reasoning_output_tokens: 0,
+					}),
+				}),
+				toolCall("function_call", { name: "kept" }),
+				record({
+					id: "resp_2",
+					usage: usage({ total_tokens: 2000 }),
+					thread: usage({ total_tokens: 2000 }),
+				}),
+			]),
+		).toEqual([["resp_2", ["kept"]]]);
+	});
+
+	it("gives a legacy token_count the calls of the record before it that made no row", async () => {
+		expect(
+			await toolsOf([
+				sessionMeta(),
+				turnContext(),
+				toolCall("function_call", { name: "shell" }),
+				// An empty response id makes no row, so its token_count is read as a legacy one.
+				record({ id: "" }),
+				tokenCount(usage()),
+			]),
+		).toEqual([[expect.stringContaining("legacy:"), ["shell"]]]);
+	});
+
+	it("keeps the calls of a record that made no row through a repeated token_count, for the legacy one after it", async () => {
+		const old = usage({ input_tokens: 900 });
+		expect(
+			await toolsOf([
+				sessionMeta(),
+				turnContext(),
+				tokenCount(old, old),
+				toolCall("function_call", { name: "shell" }),
+				record({ id: "" }),
+				// The same total again is a stale repeat, not the response the calls belong to.
+				tokenCount(old, old),
+				tokenCount(usage(), usage()),
+			]),
+		).toEqual([
+			[expect.stringContaining("legacy:"), undefined],
+			[expect.stringContaining("legacy:"), ["shell"]],
+		]);
+	});
+
+	it("does not hand the calls of a record that made a row to the legacy token_count after it", async () => {
+		const first = usage();
+		const second = usage({ input_tokens: 2000 });
+		expect(
+			await toolsOf([
+				sessionMeta(),
+				turnContext(),
+				toolCall("function_call", { name: "shell" }),
+				record({ id: "resp_1", usage: first, thread: first }),
+				tokenCount(first, first),
+				tokenCount(usage({ total_tokens: 950 }), second),
+			]),
+		).toEqual([
+			["resp_1", ["shell"]],
+			[expect.stringContaining("legacy:"), undefined],
+		]);
+	});
+
+	it("hands the calls of a record that made no row to one legacy token_count only", async () => {
+		const later = usage({ input_tokens: 2000 });
+		expect(
+			await toolsOf([
+				sessionMeta(),
+				turnContext(),
+				toolCall("function_call", { name: "shell" }),
+				record({ id: "" }),
+				tokenCount(usage(), usage()),
+				tokenCount(usage({ total_tokens: 950 }), later),
+			]),
+		).toEqual([
+			[expect.stringContaining("legacy:"), ["shell"]],
+			[expect.stringContaining("legacy:"), undefined],
+		]);
+	});
+
+	it("does not hand the calls of a record that made no row to a legacy token_count after a turn_context", async () => {
+		expect(
+			await toolsOf([
+				sessionMeta(),
+				turnContext(),
+				toolCall("function_call", { name: "shell" }),
+				record({ id: "" }),
+				turnContext(),
+				tokenCount(usage()),
+			]),
+		).toEqual([[expect.stringContaining("legacy:"), undefined]]);
+	});
+
+	it("does not hand the calls of a record that made no row to a legacy token_count after a session_meta", async () => {
+		expect(
+			await toolsOf([
+				sessionMeta(),
+				turnContext(),
+				toolCall("function_call", { name: "shell" }),
+				record({ id: "" }),
+				sessionMeta({ id: "x" }),
+				tokenCount(usage()),
+			]),
+		).toEqual([[expect.stringContaining("legacy:"), undefined]]);
+	});
+
+	it("does not hand calls left without a usage record to the response after the next turn begins", async () => {
+		expect(
+			await toolsOf([
+				sessionMeta(),
+				turnContext(),
+				toolCall("function_call", { name: "shell" }),
+				line("event_msg", { type: "turn_aborted", reason: "interrupted" }),
+				turnContext(),
+				record({ id: "resp_2" }),
+			]),
+		).toEqual([["resp_2", undefined]]);
+	});
+
+	it("does not hand calls left without a usage record to the first response after a later session_meta", async () => {
+		expect(
+			await toolsOf([
+				sessionMeta({ id: "parent" }),
+				toolCall("function_call", { name: "shell" }),
+				sessionMeta({ id: "fork" }),
+				record({ id: "resp_2" }),
+			]),
+		).toEqual([["resp_2", undefined]]);
+	});
+
+	it("leaves calls with no usage record after them out of every row", async () => {
+		expect(
+			await toolsOf([
+				sessionMeta(),
+				record({ id: "resp_1" }),
+				toolCall("function_call", { name: "unfinished" }),
+			]),
+		).toEqual([["resp_1", undefined]]);
+	});
+
+	it("attaches the calls to a response from an older rollout that has only token_count lines", async () => {
+		const first = usage({ total_tokens: 1050 });
+		const total = usage({
+			input_tokens: 3000,
+			cached_input_tokens: 1200,
+			output_tokens: 150,
+			reasoning_output_tokens: 21,
+			total_tokens: 3150,
+		});
+		const rows = await readLines([
+			sessionMeta(),
+			turnContext(),
+			toolCall("function_call", { name: "shell" }),
+			tokenCount(first, first),
+			// The same total written again is the same response: no second row, and the call after it
+			// goes to the next response.
+			tokenCount(first, first),
+			toolCall("function_call", { name: "apply_patch" }),
+			tokenCount(usage({ total_tokens: 2100 }), total),
+		]);
+		expect(rows.map((row) => row.toolCalls)).toEqual([
+			["shell"],
+			["apply_patch"],
+		]);
+		expect(rows.every((row) => row.toolsReported === true)).toBe(true);
+	});
+
+	it("never carries what the model sent a tool, or anything but its name, into a row", async () => {
+		const rows = await readLines([
+			sessionMeta(),
+			toolCall("function_call", { name: "shell" }),
+			toolCall("custom_tool_call", { name: "apply_patch" }),
+			toolCall("local_shell_call"),
+			record(),
+		]);
+		expect(rows[0]?.toolCalls).toEqual(["shell", "apply_patch", "local_shell"]);
+		expect(JSON.stringify(rows)).not.toContain("SECRET");
+	});
+});
+
 describe("codexSource.read: compressed rollouts", () => {
 	async function readCompressed(content: Buffer) {
 		const home = await isolatedHome();
@@ -1199,7 +1470,7 @@ describe("codexSource.read: pricing", () => {
 	});
 });
 
-describe("codexSource through runCli: one response in two rollouts", () => {
+describe("codexSource through runCli", () => {
 	const FILES = new Map<string, StaticFile>([
 		[
 			"/index.html",
@@ -1265,5 +1536,32 @@ describe("codexSource through runCli: one response in two rollouts", () => {
 		expect(scanned).toBe(3);
 		const days = (JSON.parse(data) as { days: { responses: number }[] }).days;
 		expect(days.reduce((n, day) => n + day.responses, 0)).toBe(3);
+	});
+
+	it("serves the share of responses that called a tool and each tool's calls, never what was sent to it", async () => {
+		const home = await isolatedHome();
+		const today = new Date().toISOString();
+		await writeRollout(home, "original", [
+			sessionMeta({ id: "original" }),
+			toolCall("function_call", { name: "shell" }),
+			toolCall("function_call", { name: "shell" }),
+			record({ id: "resp_a", timestamp: today }),
+			record({
+				id: "resp_b",
+				timestamp: today,
+				usage: usage({ total_tokens: 2000 }),
+				thread: usage({ input_tokens: 5000 }),
+			}),
+		]);
+
+		const { data } = await runOver(home);
+
+		expect(JSON.parse(data).efficiency).toMatchObject({
+			responses: 2,
+			toolReportingResponses: 2,
+			toolUsingResponses: 1,
+			toolCalls: [{ tool: "shell", calls: 2 }],
+		});
+		expect(data).not.toContain("SECRET");
 	});
 });

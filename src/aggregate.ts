@@ -9,6 +9,7 @@ import {
 	type SkillsUsage,
 	type SkillTotals,
 	type TokenMix,
+	type ToolCount,
 	UNKNOWN_PROJECT,
 	type UsageRow,
 } from "./usage-payload.js";
@@ -118,7 +119,8 @@ export function aggregateDaily(
 /**
  * The response count and each token bucket summed over the same rolling window of local calendar
  * days `aggregateDaily` covers (same bounds, same day arithmetic), for the Efficiency section.
- * Tracked: myusage-gow.4.
+ * Tracked: myusage-gow.4. Tool use (myusage-gow.19) is counted over only the responses of sources
+ * that record tool calls (`toolsReported`), by tool name; opencode's rows are not in that basis.
  */
 export function aggregateTokenMix(
 	rows: PricedRow[],
@@ -136,7 +138,11 @@ export function aggregateTokenMix(
 		reasoningReportedResponses: 0,
 		cacheRead: 0,
 		cacheWrite: 0,
+		toolReportingResponses: 0,
+		toolUsingResponses: 0,
+		toolCalls: [],
 	};
+	const calls = new Map<string, number>();
 	for (const row of rows) {
 		const day = dayNumber(row.timestamp);
 		if (day < firstDay || day > lastDay) continue;
@@ -150,7 +156,19 @@ export function aggregateTokenMix(
 		}
 		mix.cacheRead += row.tokens.cacheRead;
 		mix.cacheWrite += row.tokens.cacheWrite;
+		if (!row.toolsReported) continue;
+		mix.toolReportingResponses += 1;
+		const called = row.toolCalls ?? [];
+		if (called.length === 0) continue;
+		mix.toolUsingResponses += 1;
+		for (const tool of called) calls.set(tool, (calls.get(tool) ?? 0) + 1);
 	}
+	mix.toolCalls = [...calls].map(
+		([tool, count]): ToolCount => ({ tool, calls: count }),
+	);
+	mix.toolCalls.sort(
+		(a, b) => b.calls - a.calls || a.tool.localeCompare(b.tool),
+	);
 	return mix;
 }
 

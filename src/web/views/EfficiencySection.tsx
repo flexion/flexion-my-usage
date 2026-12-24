@@ -1,6 +1,7 @@
 // Efficiency for the window, ported from the forked dashboard's per-person Efficiency section:
 // how much of the input came from the prompt cache, how big a response is on average, and how
-// much of what the model wrote was reasoning. A window with no responses gets an honest empty
+// much of what the model wrote was reasoning, and how often a response called a tool and which
+// tools (by name only, never what was sent to them). A window with no responses gets an honest empty
 // state rather than a row of zeros, which would read as "measured, and nothing happened".
 import {
 	type Efficiency,
@@ -10,7 +11,7 @@ import {
 import { Card } from "../components/Card";
 import { KpiCard } from "../components/KpiCard";
 import { SectionHeader } from "../components/SectionHeader";
-import { formatPercent, formatTokens } from "../lib/formatters";
+import { formatInt, formatPercent, formatTokens } from "../lib/formatters";
 import { SECTION_IDS } from "../sections";
 
 /** What the Reasoning share tile says about its figure, which is "-" whenever there is no share. */
@@ -27,6 +28,55 @@ function reasoningNote(efficiency: Efficiency): string {
 	return efficiency.reasoningPartial
 		? "of output plus reasoning, for sources that report it"
 		: "of output plus reasoning tokens";
+}
+
+/** What the Tool-use rate tile says about its figure, which is "-" whenever there is no rate. */
+function toolNote(efficiency: Efficiency): string {
+	if (!efficiency.toolsReported) return "not read from this window's sources";
+	return efficiency.toolsPartial
+		? "of responses that called a tool, for sources that report it"
+		: "of responses that called a tool";
+}
+
+/** The most-called tools by name. Only shown for a window with a source that records them. */
+function TopTools({ tools }: { tools: Efficiency["topTools"] }) {
+	return (
+		<section
+			aria-label="Top tools"
+			style={{
+				marginTop: "1rem",
+				fontSize: "0.8125rem",
+				color: "var(--color-text-subtle)",
+			}}
+		>
+			{tools.length === 0 ? (
+				<p style={{ margin: 0 }}>No tool calls in this window.</p>
+			) : (
+				<>
+					<p style={{ margin: 0 }}>Top tools by calls</p>
+					<ul
+						style={{
+							margin: "0.375rem 0 0",
+							padding: 0,
+							listStyle: "none",
+							fontFamily: "var(--font-mono)",
+							color: "var(--color-text)",
+						}}
+					>
+						{tools.map(({ tool, calls }) => (
+							<li
+								key={tool}
+								style={{ display: "flex", gap: "1rem", padding: "0.125rem 0" }}
+							>
+								<span>{tool}</span>
+								<span className="tabular-nums">{formatInt(calls)}</span>
+							</li>
+						))}
+					</ul>
+				</>
+			)}
+		</section>
+	);
 }
 
 export function EfficiencySection({
@@ -51,35 +101,43 @@ export function EfficiencySection({
 					No responses in this window, so there is no efficiency to show.
 				</p>
 			) : (
-				<div
-					style={{
-						display: "flex",
-						gap: "1.25rem",
-						flexWrap: "wrap",
-						marginTop: "1rem",
-					}}
-				>
-					<KpiCard
-						label="Cache hit rate"
-						value={formatPercent(efficiency.cacheHitRate)}
-						sub={`${windowLabel} · cache reads over all input-side tokens`}
-					/>
-					<KpiCard
-						label="Avg input per response"
-						value={formatTokens(efficiency.avgInputPerResponse)}
-						sub={`${windowLabel} · fresh, cached and cache-write tokens`}
-					/>
-					<KpiCard
-						label="Avg output per response"
-						value={formatTokens(efficiency.avgOutputPerResponse)}
-						sub={`${windowLabel} · output plus reasoning tokens`}
-					/>
-					<KpiCard
-						label="Reasoning share"
-						value={formatPercent(efficiency.reasoningShare)}
-						sub={`${windowLabel} · ${reasoningNote(efficiency)}`}
-					/>
-				</div>
+				<>
+					<div
+						style={{
+							display: "flex",
+							gap: "1.25rem",
+							flexWrap: "wrap",
+							marginTop: "1rem",
+						}}
+					>
+						<KpiCard
+							label="Cache hit rate"
+							value={formatPercent(efficiency.cacheHitRate)}
+							sub={`${windowLabel} · cache reads over all input-side tokens`}
+						/>
+						<KpiCard
+							label="Avg input per response"
+							value={formatTokens(efficiency.avgInputPerResponse)}
+							sub={`${windowLabel} · fresh, cached and cache-write tokens`}
+						/>
+						<KpiCard
+							label="Avg output per response"
+							value={formatTokens(efficiency.avgOutputPerResponse)}
+							sub={`${windowLabel} · output plus reasoning tokens`}
+						/>
+						<KpiCard
+							label="Reasoning share"
+							value={formatPercent(efficiency.reasoningShare)}
+							sub={`${windowLabel} · ${reasoningNote(efficiency)}`}
+						/>
+						<KpiCard
+							label="Tool-use rate"
+							value={formatPercent(efficiency.toolUseRate)}
+							sub={`${windowLabel} · ${toolNote(efficiency)}`}
+						/>
+					</div>
+					{efficiency.toolsReported && <TopTools tools={efficiency.topTools} />}
+				</>
 			)}
 		</Card>
 	);

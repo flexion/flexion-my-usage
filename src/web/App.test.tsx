@@ -55,6 +55,9 @@ const PAYLOAD: UsagePayload = {
 		reasoningReportedResponses: 2,
 		cacheRead: 300,
 		cacheWrite: 0,
+		toolReportingResponses: 0,
+		toolUsingResponses: 0,
+		toolCalls: [],
 	},
 	skills: {
 		reportingResponses: 2,
@@ -328,6 +331,30 @@ describe("App", () => {
 		expect(within(section).getByText("20.0%")).toBeTruthy();
 	});
 
+	it("shows how often responses called a tool, and which tools", async () => {
+		render(
+			<App
+				load={async () => ({
+					...PAYLOAD,
+					efficiency: {
+						...PAYLOAD.efficiency,
+						toolReportingResponses: 2,
+						toolUsingResponses: 1,
+						toolCalls: [{ tool: "Read", calls: 4 }],
+					},
+				})}
+			/>,
+		);
+		const section = await screen.findByRole("region", { name: "Efficiency" });
+		const rate = within(section).getByRole("region", { name: "Tool-use rate" });
+		expect(within(rate).getByText("50.0%")).toBeTruthy();
+		expect(
+			within(within(section).getByRole("region", { name: "Top tools" }))
+				.getAllByRole("listitem")
+				.map((item) => item.textContent),
+		).toEqual(["Read4"]);
+	});
+
 	it("says so, rather than showing zeros, when the window has no responses", async () => {
 		render(
 			<App
@@ -343,6 +370,9 @@ describe("App", () => {
 						reasoningReportedResponses: 0,
 						cacheRead: 0,
 						cacheWrite: 0,
+						toolReportingResponses: 0,
+						toolUsingResponses: 0,
+						toolCalls: [],
 					},
 				})}
 			/>,
@@ -566,6 +596,9 @@ function payloadFor(window: UsageWindow, cost: number): UsagePayload {
 			reasoningReportedResponses: 0,
 			cacheRead: 0,
 			cacheWrite: 0,
+			toolReportingResponses: 0,
+			toolUsingResponses: 0,
+			toolCalls: [],
 		},
 		skills: { reportingResponses: 0, bySkill: [] },
 		projects: [],

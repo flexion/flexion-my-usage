@@ -15,10 +15,10 @@ import type { NormalizedUsageRow, SourceHandle, UsageSource } from "./types.js";
 // cache_read_input_tokens, cache_creation_input_tokens }. A response with several content
 // blocks is written as several lines sharing one `message.id`, so rows are de-duplicated by that
 // id. Only those fields are read: `message.content` (the text) and everything else on a line
-// is parsed past, never inspected or kept. The additions are skills, duration and project (see
-// below). Skills read only the shape of user lines and the name of a Skill tool call; duration
-// reads only the timestamp of user lines; the project is the assistant line's `cwd`, a folder
-// path, read as written and never looked inside.
+// is parsed past, never inspected or kept. The additions are skills, tools, duration and project
+// (see below). Skills read only the shape of user lines and the name of a Skill tool call; tools
+// read only the name of each tool_use block; duration reads only the timestamp of user lines; the
+// project is the assistant line's `cwd`, a folder path, read as written and never looked inside.
 //
 // The provider is read off the model id (see providerFor): Bedrock and Vertex ids are priced under
 // their own cloud's rule, anything else as Anthropic API usage.
@@ -30,6 +30,11 @@ import type { NormalizedUsageRow, SourceHandle, UsageSource } from "./types.js";
 // not a tool result and not Claude Code's own injected text, `isMeta` or tied to a tool call) or another skill is called.
 // Lines marked `isSidechain` (a sub-agent's own conversation) neither end a turn nor start a
 // skill, but their responses are inside whatever skill the turn is in.
+//
+// Tools: every tool_use block in a response is a tool call, and only its `name` is read (the id
+// de-duplicates a call written on more than one line of the response). The block's `input` - the
+// command, path or prompt the model sent - is never read, and no row carries it. Calls made by a
+// sub-agent (`isSidechain`) count too: they are responses of their own.
 //
 // Duration: a response's duration is the time from the latest user line before it (a prompt or a
 // tool result) to the response's last line. Lines of any other type (system, progress,
@@ -168,6 +173,22 @@ function skillCalls(
 	return calls;
 }
 
+/** The tool calls in a response's content: the call's id and the name of the tool called. */
+function toolCalls(
+	message: Record<string, unknown>,
+): { id: string; name: string }[] {
+	if (!Array.isArray(message.content)) return [];
+	const calls: { id: string; name: string }[] = [];
+	for (const block of message.content) {
+		const call = asRecord(block);
+		if (call?.type !== "tool_use") continue;
+		const id = text(call.id);
+		const name = text(call.name);
+		if (id && name) calls.push({ id, name });
+	}
+	return calls;
+}
+
 /**
  * Whether a user line starts a new turn: something a person typed, as a string or as blocks
  * other than tool results. Claude Code's own injected text (`isMeta`, e.g. a skill's body), a
@@ -195,6 +216,8 @@ interface Response {
 	/** The skill active when the response's first line was written. */
 	skill: string | undefined;
 	invocations: string[];
+	/** The names of the tools the response called, one per call. */
+	tools: string[];
 	/** When the user line just before the response's first line was written, if it says. */
 	startedAt: number | undefined;
 	/** When the response's latest usable line was written; meaningful once `row` is set. */
@@ -248,6 +271,7 @@ export const claudeSource = {
 		const sessionId = basename(handle.path).replace(TRANSCRIPT, "");
 		const byMessageId = new Map<string, Response>();
 		const seenCalls = new Set<string>();
+		const seenToolCalls = new Set<string>();
 		let activeSkill: string | undefined;
 		let lastUserAt: number | undefined;
 		for (const line of (await readFile(handle.path, "utf8")).split("\n")) {
@@ -268,10 +292,16 @@ export const claudeSource = {
 					row: undefined,
 					skill: activeSkill,
 					invocations: [],
+					tools: [],
 					startedAt: lastUserAt,
 					endedAt: 0,
 				};
 				byMessageId.set(messageId, response);
+			}
+			for (const call of toolCalls(message)) {
+				if (seenToolCalls.has(call.id)) continue;
+				seenToolCalls.add(call.id);
+				response.tools.push(call.name);
 			}
 			if (record.isSidechain !== true) {
 				for (const call of skillCalls(message)) {
@@ -297,6 +327,7 @@ export const claudeSource = {
 			row,
 			skill,
 			invocations,
+			tools,
 			startedAt,
 			endedAt,
 		} of byMessageId.values()) {
@@ -308,6 +339,8 @@ export const claudeSource = {
 				skillsReported: true,
 				...(skill === undefined ? {} : { skill }),
 				...(invocations.length === 0 ? {} : { skillInvocations: invocations }),
+				toolsReported: true,
+				...(tools.length === 0 ? {} : { toolCalls: tools }),
 			});
 		}
 		return rows;

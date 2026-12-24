@@ -48,6 +48,18 @@ export interface NormalizedUsageRow {
 	/** Names of the skills this response invoked, one entry per call (a repeat is two calls). */
 	skillInvocations?: string[];
 	/**
+	 * Set by a source whose transcripts record which tools each response called (Claude Code,
+	 * Codex), so a row with no `toolCalls` means "called no tool", not "unknown". Absent for
+	 * sources whose tool calls this reader does not read (opencode); the Efficiency section leaves
+	 * those rows out of its tool-use rate and says "not read" when nothing in the window reports it.
+	 */
+	toolsReported?: true;
+	/**
+	 * The names of the tools this response called, one entry per call (a repeat is two calls),
+	 * and nothing else: never what the model sent a tool. Absent when the response called none.
+	 */
+	toolCalls?: string[];
+	/**
 	 * Every bucket must be finite and non-negative before `UsageSource.read()` returns the row.
 	 * Nothing downstream re-clamps the bucket values themselves (`pricing.ts`'s `count()` guards
 	 * only the cost math, not the raw tokens): `price()` copies these values unchanged onto

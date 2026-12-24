@@ -932,6 +932,8 @@ describe("opencodeSource.read", () => {
 				structured: { note: "SENTINEL-STRUCTURED" },
 				error: { name: "APIError", data: { message: "SENTINEL-ERROR" } },
 				summary: true,
+				tools: [{ name: "SENTINEL-TOOL" }],
+				tool: "bash",
 			}),
 		);
 		db.close();

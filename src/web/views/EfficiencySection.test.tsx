@@ -15,6 +15,9 @@ const mix = (over: Partial<TokenMix>): TokenMix => ({
 	reasoningReportedResponses: 0,
 	cacheRead: 0,
 	cacheWrite: 0,
+	toolReportingResponses: 0,
+	toolUsingResponses: 0,
+	toolCalls: [],
 	...over,
 });
 
@@ -167,5 +170,90 @@ describe("EfficiencySection", () => {
 		expect(within(share).getByText("50.0%")).toBeTruthy();
 		expect(share.textContent).not.toContain("not reported");
 		expect(share.textContent).toContain("for sources that report it");
+	});
+});
+
+describe("EfficiencySection tool use", () => {
+	const topTools = () => screen.queryByRole("region", { name: "Top tools" });
+
+	it("shows the share of responses that called a tool, and the tools by calls", () => {
+		renderSection(
+			mix({
+				responses: 10,
+				toolReportingResponses: 10,
+				toolUsingResponses: 4,
+				toolCalls: [
+					{ tool: "Read", calls: 12 },
+					{ tool: "Bash", calls: 3 },
+				],
+			}),
+		);
+		const rate = tile("Tool-use rate");
+		expect(within(rate).getByText("40.0%")).toBeTruthy();
+		expect(rate.textContent).toContain("Last 30 days");
+		expect(rate.textContent).toContain("of responses that called a tool");
+		expect(rate.textContent).not.toContain("for sources that report it");
+		const list = topTools();
+		expect(
+			within(list as HTMLElement)
+				.getAllByRole("listitem")
+				.map((item) => item.textContent),
+		).toEqual(["Read12", "Bash3"]);
+	});
+
+	it("says it is not read, rather than 0.0%, when no source in the window has its tool calls read", () => {
+		// opencode: its tool calls are in a table this reader never reads.
+		renderSection(mix({ responses: 3, input: 100 }));
+		const rate = tile("Tool-use rate");
+		expect(within(rate).getByText("-")).toBeTruthy();
+		expect(rate.textContent).toContain("not read from this window's sources");
+		expect(rate.textContent).not.toContain("0.0%");
+		expect(topTools()).toBeNull();
+	});
+
+	it("a real 0.0% is shown as one, with a line saying no tool was called", () => {
+		renderSection(mix({ responses: 3, toolReportingResponses: 3 }));
+		expect(within(tile("Tool-use rate")).getByText("0.0%")).toBeTruthy();
+		expect(topTools()?.textContent).toContain("No tool calls in this window");
+		expect(within(topTools() as HTMLElement).queryByRole("list")).toBeNull();
+	});
+
+	it("in a mixed window, measures only the sources that record tool calls and says so", () => {
+		renderSection(
+			mix({
+				responses: 6,
+				toolReportingResponses: 2,
+				toolUsingResponses: 1,
+				toolCalls: [{ tool: "Read", calls: 1 }],
+			}),
+		);
+		const rate = tile("Tool-use rate");
+		expect(within(rate).getByText("50.0%")).toBeTruthy();
+		expect(rate.textContent).toContain("for sources that report it");
+	});
+
+	it("shows five tools at most", () => {
+		renderSection(
+			mix({
+				responses: 7,
+				toolReportingResponses: 7,
+				toolUsingResponses: 7,
+				toolCalls: ["a", "b", "c", "d", "e", "f", "g"].map((tool, i) => ({
+					tool,
+					calls: 10 - i,
+				})),
+			}),
+		);
+		expect(
+			within(topTools() as HTMLElement)
+				.getAllByRole("listitem")
+				.map((item) => item.textContent),
+		).toEqual(["a10", "b9", "c8", "d7", "e6"]);
+	});
+
+	it("shows no tool-use tile in a window with no responses", () => {
+		render(<EfficiencySection mix={mix({})} windowLabel="Last 7 days" />);
+		expect(screen.queryByRole("region", { name: "Tool-use rate" })).toBeNull();
+		expect(topTools()).toBeNull();
 	});
 });

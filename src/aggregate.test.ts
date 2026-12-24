@@ -623,6 +623,9 @@ describe("aggregateTokenMix", () => {
 			reasoningReportedResponses: 0,
 			cacheRead: 0,
 			cacheWrite: 0,
+			toolReportingResponses: 0,
+			toolUsingResponses: 0,
+			toolCalls: [],
 		});
 	});
 
@@ -704,6 +707,76 @@ describe("aggregateTokenMix", () => {
 		expect(total.input + total.output + total.reasoning + total.cacheRead).toBe(
 			days.reduce((n, d) => n + d.tokens, 0),
 		);
+	});
+
+	describe("tool calls", () => {
+		const claude = (over: Partial<PricedRow> = {}) =>
+			pricedRow({
+				source: "claude",
+				toolsReported: true,
+				timestamp: at(2026, 9, 18),
+				...over,
+			});
+
+		it("counts, among the responses of sources that record tools, those that called one, and each tool's calls", () => {
+			const total = mix([
+				claude({ toolCalls: ["Read", "Read", "Bash"] }),
+				claude({ toolCalls: ["Read"] }),
+				claude(),
+				// A source that records no tools: in the window, but not in the basis.
+				pricedRow({ timestamp: at(2026, 9, 18) }),
+			]);
+			expect(total.responses).toBe(4);
+			expect(total.toolReportingResponses).toBe(3);
+			expect(total.toolUsingResponses).toBe(2);
+			expect(total.toolCalls).toEqual([
+				{ tool: "Read", calls: 3 },
+				{ tool: "Bash", calls: 1 },
+			]);
+		});
+
+		it("is empty when no source in the window records tools", () => {
+			const total = mix([pricedRow({ timestamp: at(2026, 9, 18) })]);
+			expect(total).toMatchObject({
+				toolReportingResponses: 0,
+				toolUsingResponses: 0,
+				toolCalls: [],
+			});
+		});
+
+		it("orders tools by calls, then by name, so equal tools keep a stable order", () => {
+			const total = mix([
+				claude({ toolCalls: ["b", "c", "a", "d", "d"] }),
+				claude({ toolCalls: ["c"] }),
+			]);
+			expect(total.toolCalls).toEqual([
+				{ tool: "c", calls: 2 },
+				{ tool: "d", calls: 2 },
+				{ tool: "a", calls: 1 },
+				{ tool: "b", calls: 1 },
+			]);
+		});
+
+		it("counts a tool named like an Object property as a tool", () => {
+			expect(
+				mix([claude({ toolCalls: ["__proto__", "constructor", "__proto__"] })])
+					.toolCalls,
+			).toEqual([
+				{ tool: "__proto__", calls: 2 },
+				{ tool: "constructor", calls: 1 },
+			]);
+		});
+
+		it("leaves out the calls of responses outside the window", () => {
+			const total = mix([
+				claude({ timestamp: endOfDay(2026, 9, 16), toolCalls: ["old"] }),
+				claude({ timestamp: at(2026, 9, 20, 0, 0), toolCalls: ["future"] }),
+				claude({ timestamp: at(2026, 9, 17, 0, 0), toolCalls: ["first"] }),
+			]);
+			expect(total.toolReportingResponses).toBe(1);
+			expect(total.toolUsingResponses).toBe(1);
+			expect(total.toolCalls).toEqual([{ tool: "first", calls: 1 }]);
+		});
 	});
 
 	it("defaults to the 30 days ending today", () => {

@@ -108,6 +108,19 @@ function userLine(content: unknown, top: Record<string, unknown> = {}): string {
 	});
 }
 
+/** A tool_use block, as Claude Code records a call. `input` holds what the model sent: never read. */
+function toolUse(
+	name: unknown,
+	id: unknown = `toolu_${String(name)}`,
+): unknown {
+	return {
+		type: "tool_use",
+		id,
+		name,
+		input: { command: "SECRET TOOL INPUT", file_path: "/SECRET/PATH" },
+	};
+}
+
 const TOOL_RESULT = [{ type: "tool_result", tool_use_id: "toolu_x" }];
 
 async function writeTranscript(
@@ -244,6 +257,8 @@ describe("claudeSource.read", () => {
 				reasoningUnreported: true,
 				// Claude Code transcripts record which skills ran: a response with none is "no skill".
 				skillsReported: true,
+				// ...and which tools were called: a response with none is "no tool", not "unknown".
+				toolsReported: true,
 				tokens: {
 					input: 10,
 					output: 20,
@@ -482,6 +497,122 @@ describe("claudeSource.read", () => {
 				path: join(home, "missing.jsonl"),
 			}),
 		).rejects.toThrow(/ENOENT/);
+	});
+});
+
+describe("claudeSource.read: tools", () => {
+	// A read of `lines`, as [messageId, tool names the response called].
+	async function toolsOf(lines: string[]) {
+		const rows = await readLines(lines);
+		return rows.map((row) => [row.messageId, row.toolCalls]);
+	}
+
+	it("flags every row as coming from a source that records tools, with no calls when none were made", async () => {
+		const rows = await readLines([assistantLine()]);
+		expect(rows[0]?.toolsReported).toBe(true);
+		expect(rows[0]?.toolCalls).toBeUndefined();
+	});
+
+	it("records the name of every tool a response called, one entry per call", async () => {
+		expect(
+			await toolsOf([
+				assistantLine({
+					id: "a",
+					content: [
+						{ type: "text", text: "SECRET MESSAGE TEXT" },
+						toolUse("Read", "toolu_1"),
+						toolUse("Read", "toolu_2"),
+						toolUse("Bash", "toolu_3"),
+					],
+				}),
+				assistantLine({ id: "b" }),
+			]),
+		).toEqual([
+			["a", ["Read", "Read", "Bash"]],
+			["b", undefined],
+		]);
+	});
+
+	it("gathers the calls of a response written as several lines, and counts a repeated call once", async () => {
+		expect(
+			await toolsOf([
+				assistantLine({
+					id: "a",
+					content: [toolUse("Read", "toolu_1")],
+					usage: { output_tokens: 5 },
+				}),
+				assistantLine({
+					id: "a",
+					content: [toolUse("Read", "toolu_1"), toolUse("Edit", "toolu_2")],
+					usage: { output_tokens: 20 },
+				}),
+			]),
+		).toEqual([["a", ["Read", "Edit"]]]);
+	});
+
+	it("counts the Skill tool as a tool, and a sub-agent's calls as its own responses'", async () => {
+		expect(
+			await toolsOf([
+				assistantLine({ id: "a", content: [skillUse("pdf", "toolu_s")] }),
+				assistantLine({
+					id: "b",
+					content: [toolUse("Grep", "toolu_g")],
+					top: { isSidechain: true },
+				}),
+			]),
+		).toEqual([
+			["a", ["Skill"]],
+			["b", ["Grep"]],
+		]);
+	});
+
+	it("ignores a tool_use block with no usable name or id, and blocks that are not tool calls", async () => {
+		expect(
+			await toolsOf([
+				assistantLine({
+					id: "a",
+					content: [
+						toolUse(undefined, "toolu_1"),
+						toolUse("", "toolu_2"),
+						toolUse(7, "toolu_3"),
+						toolUse("NoId", undefined),
+						toolUse("EmptyId", ""),
+						{ type: "tool_result", tool_use_id: "toolu_4", name: "NotACall" },
+						"not an object",
+					],
+				}),
+				assistantLine({ id: "b", content: "plain string content" }),
+			]),
+		).toEqual([
+			["a", undefined],
+			["b", undefined],
+		]);
+	});
+
+	it("never carries what the model sent a tool, or anything but its name, into a row", async () => {
+		const rows = await readLines([
+			assistantLine({
+				content: [
+					{ type: "text", text: "SECRET MESSAGE TEXT" },
+					toolUse("Bash"),
+				],
+			}),
+		]);
+		expect(rows[0]?.toolCalls).toEqual(["Bash"]);
+		expect(JSON.stringify(rows)).not.toContain("SECRET");
+	});
+
+	it("keeps a tool called __proto__ or constructor as a name like any other", async () => {
+		expect(
+			await toolsOf([
+				assistantLine({
+					content: [
+						toolUse("__proto__", "toolu_1"),
+						toolUse("constructor", "toolu_2"),
+					],
+				}),
+			]),
+		).toEqual([["msg_1", ["__proto__", "constructor"]]]);
 	});
 });
 
@@ -1068,5 +1199,41 @@ describe("claudeSource through runCli: one response in two transcripts", () => {
 				{ skill: "pdf", invocations: 1, responses: 2, notionalCost: 2 },
 			],
 		});
+	});
+	it("serves the share of responses that called a tool and each tool's calls, never what was sent to it", async () => {
+		const home = await isolatedHome();
+		const today = new Date().toISOString();
+		const lines = [
+			userLine("go"),
+			assistantLine({
+				id: "msg_a",
+				timestamp: today,
+				content: [toolUse("Read", "toolu_1"), toolUse("Read", "toolu_2")],
+			}),
+			assistantLine({ id: "msg_b", timestamp: today }),
+		];
+		await writeTranscript(home, "-proj", "original", lines);
+		await writeTranscript(home, "-proj", "resumed", [
+			...lines,
+			userLine("again"),
+			assistantLine({
+				id: "msg_c",
+				timestamp: today,
+				content: [toolUse("Bash", "toolu_3")],
+			}),
+		]);
+
+		const { data } = await runOver(home);
+
+		expect(JSON.parse(data).efficiency).toMatchObject({
+			responses: 3,
+			toolReportingResponses: 3,
+			toolUsingResponses: 2,
+			toolCalls: [
+				{ tool: "Read", calls: 2 },
+				{ tool: "Bash", calls: 1 },
+			],
+		});
+		expect(data).not.toContain("SECRET");
 	});
 });

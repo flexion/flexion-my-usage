@@ -920,6 +920,25 @@ describe("opencodeSource.read", () => {
 		});
 	});
 
+	it("does not report tool calls: opencode's message rows hold none, so the Efficiency section says so", async () => {
+		const dir = await sandbox();
+		const path = join(dir, "opencode.db");
+		const db = createDb(path);
+		insertMessage(
+			db,
+			"msg_fixture_001",
+			assistantData({ tools: [{ name: "SENTINEL-TOOL" }], tool: "bash" }),
+		);
+		db.close();
+
+		const rows = await opencodeSource.read(handleFor(path));
+
+		expect(rows).toHaveLength(1);
+		expect(rows[0]?.toolsReported).toBeUndefined();
+		expect(rows[0]?.toolCalls).toBeUndefined();
+		expect(JSON.stringify(rows)).not.toContain("SENTINEL");
+	});
+
 	it("returns only the fields the pipeline needs", async () => {
 		const dir = await sandbox();
 		const path = join(dir, "opencode.db");

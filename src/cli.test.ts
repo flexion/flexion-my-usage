@@ -307,6 +307,9 @@ describe("runCli: the happy path", () => {
 			reasoningReportedResponses: 2,
 			cacheRead: 8,
 			cacheWrite: 32,
+			toolReportingResponses: 0,
+			toolUsingResponses: 0,
+			toolCalls: [],
 		});
 		expect(servedPayload(r, "mtd").efficiency).toMatchObject({
 			responses: 3,
@@ -353,6 +356,9 @@ describe("runCli: the happy path", () => {
 			reasoningReportedResponses: 0,
 			cacheRead: 0,
 			cacheWrite: 0,
+			toolReportingResponses: 0,
+			toolUsingResponses: 0,
+			toolCalls: [],
 		});
 	});
 
@@ -404,6 +410,45 @@ describe("runCli: the happy path", () => {
 		expect(servedPayload(r).skills).toEqual({
 			reportingResponses: 0,
 			bySkill: [],
+		});
+	});
+
+	it("serves each window's tool use: the share of responses that called a tool and each tool's calls, by name only", async () => {
+		const at = (
+			name: string,
+			day: number,
+			extra: Partial<NormalizedUsageRow>,
+		): NormalizedUsageRow => ({
+			...row(name, 1),
+			timestamp: new Date(2026, 2, day, 12),
+			toolsReported: true,
+			...extra,
+		});
+		const r = record({
+			now: () => new Date(2026, 2, 15, 13),
+			discover: async () => [HANDLE_A],
+			read: async () => [
+				at("two", 15, { toolCalls: ["Read", "Read"] }),
+				at("one", 14, { toolCalls: ["Bash"] }),
+				at("none", 15, {}),
+				// A source that records no tools: in the window, but not in the basis.
+				{ ...row("opencode-one", 1), timestamp: new Date(2026, 2, 15, 12) },
+				at("old", 1, { toolCalls: ["Edit"] }), // mtd and 30d, not 7d
+			],
+		});
+		expect(await runCli([], r.deps)).toBe(EXIT_OK);
+		expect(servedPayload(r, "7d").efficiency).toMatchObject({
+			responses: 4,
+			toolReportingResponses: 3,
+			toolUsingResponses: 2,
+			toolCalls: [
+				{ tool: "Read", calls: 2 },
+				{ tool: "Bash", calls: 1 },
+			],
+		});
+		expect(servedPayload(r, "30d").efficiency).toMatchObject({
+			toolReportingResponses: 4,
+			toolUsingResponses: 3,
 		});
 	});
 

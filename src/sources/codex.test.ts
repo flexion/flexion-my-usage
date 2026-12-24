@@ -374,6 +374,8 @@ describe("codexSource.read", () => {
 				},
 				writable_roots: ["/SENTINEL-META-ROOT"],
 			}),
+			// Before any turn_context, so the session_meta's own fields are what a row reads.
+			record({ id: "resp_0" }),
 			messageLine(),
 			line("turn_context", {
 				turn_id: "turn-1",
@@ -392,7 +394,7 @@ describe("codexSource.read", () => {
 		expect(text).not.toContain("SECRET");
 		expect(text).not.toContain("SENTINEL");
 		// The working directory is the one path a row keeps.
-		expect(rows.map((row) => row.project)).toEqual(["/work"]);
+		expect(rows.map((row) => row.project)).toEqual(["/work", "/work"]);
 	});
 
 	describe("project", () => {

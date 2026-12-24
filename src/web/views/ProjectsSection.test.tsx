@@ -78,30 +78,64 @@ describe("ProjectsSection", () => {
 	});
 
 	it("keeps a real folder named Other apart from the Other row, across a re-render", () => {
-		const data = (shift: number) => [
-			total("/Other", { notionalCost: 1000 + shift }),
+		// Nine folders plus a real "/Other": the top eight are named, the last two fold into the
+		// Other row, so "Other" is shown twice. Dropping the real folder's cost on the re-render
+		// moves it down the table, which reorders the rows React has to keep apart.
+		const data = (otherCost: number) => [
+			total("/Other", { notionalCost: otherCost }),
 			...Array.from({ length: PROJECT_TOP_N + 1 }, (_, i) =>
-				total(`/w/p${i}`, { notionalCost: 100 - i + shift }),
+				total(`/w/p${i}`, { notionalCost: 100 - i }),
 			),
 		];
 		const errors = vi.spyOn(console, "error").mockImplementation(() => {});
 		try {
-			const view = renderSection(data(0));
+			const view = renderSection(data(1000));
 			const labels = () =>
 				screen
 					.getAllByRole("row")
 					.slice(1)
 					.map((row) => cells(row)[0]);
-			expect(labels().filter((label) => label === "Other")).toHaveLength(2);
+			expect(labels()).toEqual([
+				"Other",
+				"w/p0",
+				"w/p1",
+				"w/p2",
+				"w/p3",
+				"w/p4",
+				"w/p5",
+				"w/p6",
+				"Other",
+			]);
 			view.rerender(
-				<ProjectsSection projects={data(5)} windowLabel="Last 30 days" />,
+				<ProjectsSection projects={data(95.5)} windowLabel="Last 30 days" />,
 			);
-			expect(labels().filter((label) => label === "Other")).toHaveLength(2);
-			expect(labels()).toHaveLength(PROJECT_TOP_N + 1);
+			expect(labels()).toEqual([
+				"w/p0",
+				"w/p1",
+				"w/p2",
+				"w/p3",
+				"w/p4",
+				"Other",
+				"w/p5",
+				"w/p6",
+				"Other",
+			]);
 			expect(errors).not.toHaveBeenCalled();
 		} finally {
 			errors.mockRestore();
 		}
+	});
+
+	it("lists every folder path of a merged row on hover", () => {
+		renderSection([
+			total("/home/me/code/app", { notionalCost: 2 }),
+			total("/work/code/app", { notionalCost: 1 }),
+		]);
+		const rows = screen.getAllByRole("row").slice(1);
+		expect(rows).toHaveLength(1);
+		expect(screen.getByText("code/app").getAttribute("title")).toBe(
+			"/home/me/code/app\n/work/code/app",
+		);
 	});
 
 	it("shows no share when nothing in the window had a cost", () => {

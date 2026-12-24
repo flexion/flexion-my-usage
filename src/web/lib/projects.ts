@@ -21,6 +21,10 @@ export function projectLabel(path: string): string {
 		: segments.slice(-LABEL_SEGMENTS).join("/");
 }
 
+// Labels are plain strings on purpose, so the namespace is shared: a folder at the filesystem root
+// named "unknown" or "Other" reads the same as the no-folder bucket or the tail row. The section
+// keeps a real "/Other" apart from the tail row by its React key, not by the label.
+
 /** One table row: a label with its figures, and its share of the window's notional cost. */
 export interface ProjectRow {
 	label: string;

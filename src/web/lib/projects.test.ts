@@ -66,7 +66,7 @@ describe("projectRows", () => {
 	it("orders by notional cost, largest first, after merging", () => {
 		expect(
 			projectRows([
-				total("/a/x", 5),
+				total("/a/x", 5, { tokens: 100 }),
 				total("/p/q/y", 3),
 				total("/r/q/y", 3),
 			]).map((row) => row.label),

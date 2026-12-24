@@ -1,24 +1,48 @@
 // The page's one request: the usage payload from the data route (see server.ts).
 import { DATA_PATH, type UsagePayload } from "../usage-payload";
 import { SOURCE_PARAM } from "../usage-source";
-import { type UsageWindow, WINDOW_PARAM } from "../usage-window";
+import {
+	CUSTOM_WINDOW,
+	WINDOW_PARAM,
+	type WindowSelection,
+} from "../usage-window";
+
+/** A non-2xx answer: its status, so the page can tell a refused request from a server that is down. */
+export class UsageRequestError extends Error {
+	constructor(
+		message: string,
+		readonly status: number,
+	) {
+		super(message);
+	}
+}
 
 /**
- * Fetches the payload for one time window and one source (null for all of them); rejects on a non-2xx status, naming it, rather than
- * parsing an error page.
+ * Fetches the payload for one time window (or custom date range) and one source (null for all of them); rejects on a non-2xx status, naming it (or, for a 400, with the
+ * reason the route gave), rather than parsing an error page.
  */
 export async function loadUsage(
 	fetchImpl: (url: string) => Promise<Response>,
-	window: UsageWindow,
+	window: WindowSelection,
 	source: string | null = null,
 ): Promise<UsagePayload> {
 	const filter =
 		source === null ? "" : `&${SOURCE_PARAM}=${encodeURIComponent(source)}`;
+	const chosen =
+		typeof window === "string"
+			? window
+			: `${CUSTOM_WINDOW}&from=${encodeURIComponent(window.from)}&to=${encodeURIComponent(window.to)}`;
 	const res = await fetchImpl(
-		`${DATA_PATH}?${WINDOW_PARAM}=${window}${filter}`,
+		`${DATA_PATH}?${WINDOW_PARAM}=${chosen}${filter}`,
 	);
 	if (!res.ok) {
-		throw new Error(`couldn't load usage data (HTTP ${res.status})`);
+		// A 400 is the route saying why it won't answer (a date range it can't read): that reason,
+		// in its own words, is the message. Any other failure is named by its status.
+		const reason = res.status === 400 ? (await res.text()).trim() : "";
+		throw new UsageRequestError(
+			reason === "" ? `couldn't load usage data (HTTP ${res.status})` : reason,
+			res.status,
+		);
 	}
 	return (await res.json()) as UsagePayload;
 }

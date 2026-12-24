@@ -17,10 +17,16 @@ import {
 import { USAGE } from "./cli-args.js";
 import { NODE_FLOOR } from "./node-version.js";
 import type { PricedRow } from "./pricing.js";
-import type { RunningServer, Site, StaticFile } from "./server.js";
+import {
+	DATA_PATH,
+	type RunningServer,
+	reply,
+	type Site,
+	type StaticFile,
+} from "./server.js";
 import type { NormalizedUsageRow, SourceHandle } from "./sources/types.js";
 import type { UsagePayload } from "./usage-payload.js";
-import type { UsageWindow } from "./usage-window.js";
+import type { DateRange, UsageWindow } from "./usage-window.js";
 
 type TokenBuckets = NormalizedUsageRow["tokens"];
 
@@ -859,6 +865,124 @@ describe("runCli: the happy path", () => {
 			notionalCost: 0,
 			tokens: 0,
 			responses: 0,
+		});
+	});
+
+	describe("a custom date range", () => {
+		// Local wall-clock times, so the days are the same in any zone. Today is 15 March; the
+		// range is 4-10 March (7 days, both ends in), and the one before it is 25 Feb - 3 Mar.
+		const at = (month: number, day: number, input: number, session: string) => {
+			const r = row(`m${month}-d${day}`, input);
+			// 10 March is late in the evening, the rest just after midnight.
+			const hour = month === 3 && day === 10 ? 23 : 0;
+			r.timestamp = new Date(2026, month - 1, day, hour, 30);
+			r.sessionId = session;
+			// What the other sections read, so each can be told to follow the range: a folder, a
+			// duration and a skill, each named for the session.
+			r.project = `/work/${session}`;
+			r.durationMs = input * 100;
+			r.skillsReported = true;
+			r.skill = session;
+			return r;
+		};
+		const rows = () => [
+			at(3, 15, 1, "today"), // after the range
+			at(3, 11, 2, "after"), // the day after it
+			at(3, 10, 4, "last"), // the last day, late in the evening: in
+			at(3, 4, 8, "first"), // the first day, just after midnight: in
+			at(3, 3, 16, "prev-last"), // the day before: previous range, last day
+			at(2, 25, 32, "prev-first"), // previous range, first day
+			at(2, 24, 64, "before-prev"), // before the previous range
+		];
+		const range = { from: "2026-03-04", to: "2026-03-10" };
+		const serve = async () => {
+			const r = record({
+				now: () => new Date(2026, 2, 15, 13),
+				discover: async () => [HANDLE_A],
+				read: async () => rows(),
+			});
+			expect(await runCli([], r.deps)).toBe(EXIT_OK);
+			return r;
+		};
+		const served = (r: Recorded, selection: UsageWindow | DateRange) =>
+			JSON.parse(
+				r.served?.site.data(selection, null) ?? "null",
+			) as UsagePayload;
+
+		it("serves one day per day of the range, end included, oldest first", async () => {
+			const r = await serve();
+			const { days } = served(r, range);
+			expect(days.map((d) => d.day)).toEqual([
+				"2026-03-04",
+				"2026-03-05",
+				"2026-03-06",
+				"2026-03-07",
+				"2026-03-08",
+				"2026-03-09",
+				"2026-03-10",
+			]);
+			expect(days.map((d) => d.tokens)).toEqual([8, 0, 0, 0, 0, 0, 4]);
+		});
+
+		it("checks a range's end against the clock the server was given, so a day not yet reached is a 400", async () => {
+			const r = await serve();
+			const site = r.served?.site as Site;
+			const ask = (query: string) =>
+				reply("GET", `${DATA_PATH}?${query}`, "127.0.0.1:1", site);
+			// The clock says 15 March: the 15th is today, the 20th is the future.
+			expect(ask("window=custom&from=2026-03-10&to=2026-03-15").status).toBe(
+				200,
+			);
+			const future = ask("window=custom&from=2026-03-10&to=2026-03-20");
+			expect(future.status).toBe(400);
+			expect(future.body.toString()).toMatch(/future/i);
+		});
+
+		it("serves a single day", async () => {
+			const r = await serve();
+			const { days } = served(r, { from: "2026-03-10", to: "2026-03-10" });
+			expect(days.map((d) => [d.day, d.tokens])).toEqual([["2026-03-10", 4]]);
+		});
+
+		it("compares against the range of the same length just before it", async () => {
+			const r = await serve();
+			// 25 Feb - 3 Mar: the two rows worth 0.5 each; nothing from the 24th or the 11th.
+			expect(served(r, range).previous).toEqual({
+				notionalCost: 1,
+				tokens: 16 + 32,
+				responses: 2,
+			});
+			// A range ending in the past is compared with the one just before it, not with today's.
+			const earlier = served(r, { from: "2026-02-25", to: "2026-02-25" });
+			expect(earlier.days.map((d) => d.tokens)).toEqual([32]);
+			expect(earlier.previous).toMatchObject({ tokens: 64, responses: 1 });
+		});
+
+		it("every section follows the range, not just the daily chart", async () => {
+			const r = await serve();
+			const payload = served(r, range);
+			expect(payload.sessions.map((s) => s.sessionId).sort()).toEqual([
+				"first",
+				"last",
+			]);
+			expect(payload.efficiency.responses).toBe(2);
+			expect(payload.projects.map((p) => p.project).sort()).toEqual([
+				"/work/first",
+				"/work/last",
+			]);
+			expect(payload.latency.sources).toEqual([
+				{ source: "opencode", responses: 2, timed: 2 },
+			]);
+			expect(payload.latency.byModel.map((m) => m.responses)).toEqual([2]);
+			expect(payload.skills.reportingResponses).toBe(2);
+			expect(payload.skills.bySkill.map((k) => k.skill).sort()).toEqual([
+				"first",
+				"last",
+			]);
+			expect(payload.breakdown.map((b) => b.day)).toEqual([
+				"2026-03-04",
+				"2026-03-10",
+			]);
 		});
 	});
 

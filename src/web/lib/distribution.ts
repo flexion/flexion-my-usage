@@ -7,7 +7,7 @@ import type { DayBucket } from "../../usage-payload";
 import type { Metric } from "./chartMeasure";
 
 /** The most bars the histogram draws; fewer when there are fewer days than that to spread. */
-export const MAX_BINS = 10;
+const MAX_BINS = 10;
 
 export interface DistributionBin {
 	/** Inclusive lower edge. */

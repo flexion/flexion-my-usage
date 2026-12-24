@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { DayBucket } from "../../usage-payload";
-import { dayDistribution, MAX_BINS, percentile } from "./distribution";
+import { dayDistribution, percentile } from "./distribution";
 
 function day(date: string, notionalCost: number, tokens = 0): DayBucket {
 	return { day: date, byModel: {}, notionalCost, tokens, responses: 0 };
@@ -108,7 +108,15 @@ describe("dayDistribution", () => {
 		expect(dayDistribution(costDays([3]), "cost")?.bins).toHaveLength(1);
 		expect(dayDistribution(costDays([3, 5]), "cost")?.bins).toHaveLength(2);
 		const many = costDays(Array.from({ length: 90 }, (_, i) => i + 1));
-		expect(dayDistribution(many, "cost")?.bins).toHaveLength(MAX_BINS);
+		expect(dayDistribution(many, "cost")?.bins).toHaveLength(10);
+	});
+
+	it("ends the last bin exactly at the heaviest day, even where width times the bin count drifts from it", () => {
+		// 0.007 / 3 * 3 is 0.007000000000000001, so a last edge computed as (i + 1) * width would
+		// not equal the heaviest day.
+		const dist = dayDistribution(costDays([0.001, 0.002, 0.007]), "cost");
+		expect(dist?.bins[2]?.to).toBe(0.007);
+		expect(dist?.bins.map((b) => b.count)).toEqual([2, 0, 1]);
 	});
 
 	it("handles a window of one active day, and of identical days", () => {

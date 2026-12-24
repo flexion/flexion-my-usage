@@ -18,6 +18,13 @@ function day(date: string, notionalCost: number, tokens: number): DayBucket {
 	return { day: date, byModel: {}, notionalCost, tokens, responses: 1 };
 }
 
+/** Days 2026-09-01.. costing `costs`, one each. */
+function costDays(costs: number[]): DayBucket[] {
+	return costs.map((cost, i) =>
+		day(`2026-09-${String(i + 1).padStart(2, "0")}`, cost, 1),
+	);
+}
+
 // Costs 1..10 dollars, tokens 1k..10k, plus a quiet day.
 const DAYS: DayBucket[] = [
 	...Array.from({ length: 10 }, (_, i) =>
@@ -65,6 +72,19 @@ function labelX(container: HTMLElement, name: string): number {
 	);
 	return Number(label?.getAttribute("x"));
 }
+
+/** The y of the label reading `text` (a mark's name or a bar's count). */
+function labelY(container: HTMLElement, text: string): number {
+	const label = [
+		...container.querySelectorAll(
+			"text.recharts-label, .recharts-label-list text",
+		),
+	].find((t) => t.textContent === text);
+	return Number(label?.getAttribute("y"));
+}
+
+/** The size the section draws its labels at. */
+const LABEL_FONT_SIZE = 11;
 
 /** The bar count labels, left to right (empty bins draw none). */
 function counts(container: HTMLElement): string[] {
@@ -198,15 +218,33 @@ describe("DistributionSection", () => {
 		expect(screen.queryByText("p90")).toBeNull();
 	});
 
-	it("labels the axis with the bin ranges in dollars", () => {
+	it("labels the axis with the bin ranges in dollars, in order", () => {
 		const { container } = renderSection();
-		const ticks = [
-			...container.querySelectorAll(
-				".recharts-xAxis-tick-labels .recharts-cartesian-axis-tick-value",
-			),
-		].map((t) => t.textContent);
-		expect(ticks).toContain("$0.00-$1.00");
-		expect(ticks).toContain("$9.00-$10.00");
+		expect(tickTexts(container)).toEqual([
+			"$0.00-$1.00",
+			"$1.00-$2.00",
+			"$2.00-$3.00",
+			"$3.00-$4.00",
+			"$4.00-$5.00",
+			"$5.00-$6.00",
+			"$6.00-$7.00",
+			"$7.00-$8.00",
+			"$8.00-$9.00",
+			"$9.00-$10.00",
+		]);
+	});
+
+	it("keeps a mark's label clear of the count label of its bin, even when that bin's bar is the tallest", () => {
+		// Eight days of $1 and two of $10: the median falls in the bin holding the eight, the
+		// tallest bar, so its count label rises to the top of the plot, where a mark's label
+		// would be drawn if it sat at the plot's edge.
+		const { container } = renderSection(
+			costDays([1, 1, 1, 1, 1, 1, 1, 1, 10, 10]),
+		);
+		const mark = labelY(container, "Median");
+		const count = labelY(container, "8");
+		expect(Math.abs(mark - count)).toBeGreaterThanOrEqual(LABEL_FONT_SIZE);
+		expect(mark).toBeLessThan(count);
 	});
 
 	it("follows the Cost | Tokens toggle: the same days, binned and worded by tokens", () => {
@@ -222,12 +260,10 @@ describe("DistributionSection", () => {
 			"p90 day 9.1k",
 			"Heaviest day 2026-09-10 10.0k",
 		]);
-		const ticks = [
-			...container.querySelectorAll(
-				".recharts-xAxis-tick-labels .recharts-cartesian-axis-tick-value",
-			),
-		].map((t) => t.textContent);
-		expect(ticks).toContain("0-1.0k");
+		const ticks = tickTexts(container);
+		expect(ticks).toHaveLength(10);
+		expect(ticks[0]).toBe("0-1.0k");
+		expect(ticks[9]).toBe("9.0k-10.0k");
 		fireEvent.click(screen.getByRole("button", { name: "Cost" }));
 		expect(readout()[0]).toBe("Median day $5.50");
 	});
@@ -237,8 +273,19 @@ describe("DistributionSection", () => {
 			day("2026-09-01", 0, 0),
 			day("2026-09-02", 0, 0),
 		]);
-		expect(screen.getByText("No usage recorded in this window.")).toBeTruthy();
+		expect(screen.getByText("No cost recorded in this window.")).toBeTruthy();
 		expect(container.querySelector(".recharts-wrapper")).toBeNull();
 		expect(screen.queryByRole("list", { name: "Day figures" })).toBeNull();
+		fireEvent.click(screen.getByRole("button", { name: "Tokens" }));
+		expect(screen.getByText("No usage recorded in this window.")).toBeTruthy();
+	});
+
+	it("on Cost, a window whose days have tokens but no cost says no cost, not no usage", () => {
+		renderSection([day("2026-09-01", 0, 5), day("2026-09-02", 0, 7)]);
+		expect(screen.getByText("No cost recorded in this window.")).toBeTruthy();
+		expect(screen.queryByText("No usage recorded in this window.")).toBeNull();
+		fireEvent.click(screen.getByRole("button", { name: "Tokens" }));
+		expect(screen.queryByText("No cost recorded in this window.")).toBeNull();
+		expect(screen.queryByRole("list", { name: "Day figures" })).toBeTruthy();
 	});
 });

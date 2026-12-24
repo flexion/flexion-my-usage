@@ -32,7 +32,13 @@ const CHART_HEIGHT = 240;
 /** Rendered size before the browser reports the real one - and the size under test. */
 const INITIAL_DIMENSION = { width: 720, height: CHART_HEIGHT };
 
-const CHART_MARGIN = { top: 20, right: 8, left: 0, bottom: 4 };
+const CHART_MARGIN = { top: 36, right: 8, left: 0, bottom: 4 };
+
+/**
+ * How far above the plot a mark's label sits. A bar's count label sits just above its bar, which
+ * for the tallest bar is the top of the plot, so the mark labels ride higher to stay clear of it.
+ */
+const MARK_LABEL_OFFSET = 20;
 
 /** The p90 mark's colour: the same amber the page uses for "look at this". */
 const P90_COLOR = "#f59e0b";
@@ -119,7 +125,9 @@ export function DistributionSection({
 						margin: 0,
 					}}
 				>
-					No usage recorded in this window.
+					{metric === "tokens"
+						? "No usage recorded in this window."
+						: "No cost recorded in this window."}
 				</p>
 			) : (
 				<>
@@ -191,6 +199,7 @@ export function DistributionSection({
 									label={{
 										value: "Median + p90",
 										position: "top",
+										offset: MARK_LABEL_OFFSET,
 										fill: CHART_COLORS.selected,
 										fontSize: 11,
 									}}
@@ -204,6 +213,7 @@ export function DistributionSection({
 										label={{
 											value: "Median",
 											position: "top",
+											offset: MARK_LABEL_OFFSET,
 											fill: CHART_COLORS.selected,
 											fontSize: 11,
 										}}
@@ -215,6 +225,7 @@ export function DistributionSection({
 										label={{
 											value: "p90",
 											position: "top",
+											offset: MARK_LABEL_OFFSET,
 											fill: P90_COLOR,
 											fontSize: 11,
 										}}

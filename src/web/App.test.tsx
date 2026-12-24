@@ -87,6 +87,19 @@ describe("App", () => {
 				"table",
 			).textContent,
 		).toContain("alpha");
+		// The distribution is fed this window's days: one day with a cost, $1.25.
+		const distribution = screen.getByRole("region", {
+			name: "Cost distribution by day",
+		});
+		expect(
+			within(distribution).getByRole("list", { name: "Day figures" })
+				.textContent,
+		).toContain("Median day $1.25");
+		expect(
+			within(distribution).getByText(
+				"1 day with a cost; days with none are left out.",
+			),
+		).toBeTruthy();
 		// Nothing skipped, so no callout.
 		expect(screen.queryByRole("status")).toBeNull();
 	});

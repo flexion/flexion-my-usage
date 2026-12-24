@@ -1022,12 +1022,14 @@ describe("runCli: a response copied across transcripts (myusage-gow.9)", () => {
 		messageId: string,
 		sessionId: string,
 		output: number,
+		durationMs?: number,
 	): NormalizedUsageRow {
 		return {
 			...row(messageId, 10),
 			source: "claude",
 			sessionId,
 			tokens: { ...row(messageId, 10).tokens, output },
+			...(durationMs === undefined ? {} : { durationMs }),
 		};
 	}
 
@@ -1096,6 +1098,53 @@ describe("runCli: a response copied across transcripts (myusage-gow.9)", () => {
 		await runCli([], r.deps);
 
 		expect(priced.map((x) => x.sessionId)).toEqual(["one"]);
+	});
+
+	it("keeps the first copy when tied copies both have a duration", async () => {
+		let priced: NormalizedUsageRow[] = [];
+		const r = record({
+			discover: async () => [TRANSCRIPT_1, TRANSCRIPT_2],
+			read: async (handle) =>
+				handle === TRANSCRIPT_1
+					? [claudeRow("m1", "one", 4, 100)]
+					: [claudeRow("m1", "two", 4, 900)],
+			price: async (rows) => {
+				priced = rows;
+				return rows.map(
+					(x): PricedRow => ({ ...x, notionalCost: 1, unpriced: false }),
+				);
+			},
+		});
+
+		await runCli([], r.deps);
+
+		expect(priced.map((x) => [x.sessionId, x.durationMs])).toEqual([
+			["one", 100],
+		]);
+	});
+
+	it("prefers the fuller output to a duration when only the shorter copy has one", async () => {
+		let priced: NormalizedUsageRow[] = [];
+		const r = record({
+			discover: async () => [TRANSCRIPT_1, TRANSCRIPT_2],
+			read: async (handle) =>
+				handle === TRANSCRIPT_1
+					? [claudeRow("m1", "one", 9)]
+					: [claudeRow("m1", "two", 3, 500)],
+			price: async (rows) => {
+				priced = rows;
+				return rows.map(
+					(x): PricedRow => ({ ...x, notionalCost: 1, unpriced: false }),
+				);
+			},
+		});
+
+		await runCli([], r.deps);
+
+		expect(priced).toHaveLength(1);
+		expect(priced[0]).toMatchObject({ sessionId: "one" });
+		expect(priced[0]?.tokens.output).toBe(9);
+		expect(priced[0]).not.toHaveProperty("durationMs");
 	});
 
 	it("does not merge equal message ids that come from different sources", async () => {

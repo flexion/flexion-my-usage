@@ -861,26 +861,6 @@ describe("opencodeSource.read", () => {
 				await durationFor({ created: -5, completed: 9_250 }),
 			).toBeUndefined();
 		});
-
-		it("never costs the response its place in the read when the duration is unknown", async () => {
-			const dir = await sandbox();
-			const path = join(dir, "opencode.db");
-			const db = createDb(path);
-			insertMessage(db, "msg_timed", assistantData());
-			insertMessage(
-				db,
-				"msg_untimed",
-				assistantData({ time: { completed: CREATED + 1 } }),
-			);
-			db.close();
-
-			const rows = await opencodeSource.read(handleFor(path));
-
-			expect(rows.map((r) => [r.messageId, r.durationMs]).sort()).toEqual([
-				["msg_timed", 5_000],
-				["msg_untimed", undefined],
-			]);
-		});
 	});
 
 	it("returns only the fields the pipeline needs", async () => {

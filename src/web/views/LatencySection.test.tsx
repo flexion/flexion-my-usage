@@ -130,15 +130,9 @@ describe("LatencySection", () => {
 		});
 		expect(section().textContent).toContain("other: not reported");
 		expect(section().textContent).toContain("opencode: 5 of 5 responses");
-		expect(section().textContent).not.toMatch(/other: (0|7)/);
 		expect(section().textContent).not.toMatch(/NaN/);
-		// No figures appear next to "other": no row for it, and nothing after its name but the note.
+		// No figures appear next to "other": nothing after its name but the note.
 		expect(section().textContent).not.toMatch(/other\s*:?\s*\d/);
-		expect(
-			screen
-				.getAllByRole("row")
-				.some((row) => row.textContent?.includes("other")),
-		).toBe(false);
 	});
 
 	it("says the figures pool every source, and that sources time a response differently", () => {

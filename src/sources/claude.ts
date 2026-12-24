@@ -15,8 +15,9 @@ import type { NormalizedUsageRow, SourceHandle, UsageSource } from "./types.js";
 // cache_read_input_tokens, cache_creation_input_tokens }. A response with several content
 // blocks is written as several lines sharing one `message.id`, so rows are de-duplicated by that
 // id. Only those fields are read: `message.content` (the text) and everything else on a line
-// is parsed past, never inspected or kept. The one addition is skills (see below), which reads
-// only the shape of user lines and the name of a Skill tool call.
+// is parsed past, never inspected or kept. The additions are skills and duration (see below).
+// Skills read only the shape of user lines and the name of a Skill tool call; duration reads
+// only the timestamp of user lines.
 //
 // The provider is read off the model id (see providerFor): Bedrock and Vertex ids are priced under
 // their own cloud's rule, anything else as Anthropic API usage.

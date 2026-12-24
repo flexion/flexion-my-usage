@@ -707,8 +707,8 @@ describe("claudeSource.read: skills", () => {
 });
 
 describe("claudeSource.read: response duration", () => {
-	// A response's duration is how long it took to arrive: from the line written just before it
-	// (the prompt, or the tool result that prompted it) to the response's own last line.
+	// A response's duration is how long it took to arrive: from the user line before it (the
+	// prompt, or the tool result that prompted it) to the response's own last line.
 	const at = (time: string) => `2026-03-04T10:${time}Z`;
 	const user = (time: string, content: unknown = "go") =>
 		userLine(content, { timestamp: at(time) });
@@ -761,14 +761,34 @@ describe("claudeSource.read: response duration", () => {
 	});
 
 	it("leaves it off when the prompt or tool result before it has no usable timestamp", async () => {
+		// The first prompt is timed, so a reader that kept an older prompt's time when a later
+		// user line has none would measure the other two from it.
 		const out = await readLines([
+			user("00:00.000"),
+			reply("timed", "00:02.000"),
 			userLine("go", { timestamp: undefined }),
 			reply("missing", "00:04.000"),
 			userLine("go", { timestamp: "yesterday-ish" }),
 			reply("garbled", "00:08.000"),
 		]);
-		expect(out.map((row) => row.messageId)).toEqual(["missing", "garbled"]);
-		for (const row of out) expect(row).not.toHaveProperty("durationMs");
+		expect(out.map((row) => [row.messageId, row.durationMs])).toEqual([
+			["timed", 2_000],
+			["missing", undefined],
+			["garbled", undefined],
+		]);
+		expect(out[1]).not.toHaveProperty("durationMs");
+		expect(out[2]).not.toHaveProperty("durationMs");
+	});
+
+	it("starts a response at the user line before its first line, not one written while it streamed", async () => {
+		expect(
+			await durations([
+				user("00:00.000"),
+				reply("a", "00:02.000"),
+				user("00:03.000", TOOL_RESULT),
+				reply("a", "00:05.000"),
+			]),
+		).toEqual([["a", 5_000]]);
 	});
 
 	it("leaves it off when the response is not later than the prompt: zero is not a measurement", async () => {

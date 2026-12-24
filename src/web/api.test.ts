@@ -11,6 +11,7 @@ const PAYLOAD: UsagePayload = {
 		input: 0,
 		output: 0,
 		reasoning: 0,
+		reasoningReportedOutput: 0,
 		cacheRead: 0,
 		cacheWrite: 0,
 	},

@@ -11,6 +11,7 @@ const mix = (over: Partial<TokenMix>): TokenMix => ({
 	input: 0,
 	output: 0,
 	reasoning: 0,
+	reasoningReportedOutput: 0,
 	cacheRead: 0,
 	cacheWrite: 0,
 	...over,
@@ -31,6 +32,7 @@ describe("EfficiencySection", () => {
 				cacheWrite: 1_000,
 				output: 3_000,
 				reasoning: 1_000,
+				reasoningReportedOutput: 3_000,
 			}),
 		);
 		expect(within(tile("Cache hit rate")).getByText("80.0%")).toBeTruthy();
@@ -76,8 +78,51 @@ describe("EfficiencySection", () => {
 	});
 
 	it("a real 0% is shown as 0.0%: no cache reads against fresh input is a measurement", () => {
-		renderSection(mix({ responses: 2, input: 100, output: 50 }));
+		renderSection(
+			mix({
+				responses: 2,
+				input: 100,
+				output: 50,
+				reasoningReportedOutput: 50,
+			}),
+		);
 		expect(within(tile("Cache hit rate")).getByText("0.0%")).toBeTruthy();
 		expect(within(tile("Reasoning share")).getByText("0.0%")).toBeTruthy();
+	});
+
+	it("says reasoning is not reported, rather than 0.0%, when the output came from a source with no reasoning split", () => {
+		// Claude Code counts thinking tokens inside output, so its reasoning is always 0.
+		renderSection(
+			mix({
+				responses: 4,
+				input: 100,
+				output: 8_000,
+				reasoning: 0,
+				reasoningReportedOutput: 0,
+			}),
+		);
+		const share = tile("Reasoning share");
+		expect(within(share).getByText("-")).toBeTruthy();
+		expect(share.textContent).toContain("not reported");
+		expect(share.textContent).not.toContain("0.0%");
+		// The tiles that don't depend on a reasoning split still show their figures.
+		expect(
+			within(tile("Avg output per response")).getByText("2.0k"),
+		).toBeTruthy();
+	});
+
+	it("in a mixed window, measures reasoning only over the output of sources that report it", () => {
+		renderSection(
+			mix({
+				responses: 3,
+				output: 10_000,
+				reasoning: 1_000,
+				reasoningReportedOutput: 1_000,
+			}),
+		);
+		const share = tile("Reasoning share");
+		expect(within(share).getByText("50.0%")).toBeTruthy();
+		expect(share.textContent).not.toContain("not reported");
+		expect(share.textContent).toContain("sources that report it");
 	});
 });

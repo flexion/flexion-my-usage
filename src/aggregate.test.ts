@@ -616,6 +616,7 @@ describe("aggregateTokenMix", () => {
 			input: 0,
 			output: 0,
 			reasoning: 0,
+			reasoningReportedOutput: 0,
 			cacheRead: 0,
 			cacheWrite: 0,
 		});
@@ -638,9 +639,28 @@ describe("aggregateTokenMix", () => {
 			input: 17,
 			output: 34,
 			reasoning: 68,
+			reasoningReportedOutput: 34,
 			cacheRead: 8,
 			cacheWrite: 128,
 		});
+	});
+
+	it("counts output toward the reasoning basis only for sources that report a reasoning split", () => {
+		const total = mix([
+			pricedRow({
+				timestamp: at(2026, 9, 17),
+				tokens: { output: 10, reasoning: 5 },
+			}),
+			pricedRow({
+				source: "claude",
+				reasoningUnreported: true,
+				timestamp: at(2026, 9, 18),
+				tokens: { output: 1000 },
+			}),
+		]);
+		expect(total.output).toBe(1010);
+		expect(total.reasoning).toBe(5);
+		expect(total.reasoningReportedOutput).toBe(10);
 	});
 
 	it("leaves out responses before the window's first local day and after today", () => {

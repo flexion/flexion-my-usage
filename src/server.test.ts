@@ -27,8 +27,10 @@ const HTML_BYTES = String(Buffer.byteLength(HTML));
 const SCRIPT = "console.log('é');";
 // The data route's body is a function of the requested window; this fake echoes the window it
 // was asked for, so a test can tell which one the route chose.
-function dataFor(window: UsageWindow): string {
-	return `{"days":[],"window":"${window}","skipped":{"skipped":0,"total":0}}`;
+// With a source asked for, the body names it too (and is unchanged without one).
+function dataFor(window: UsageWindow, source: string | null = null): string {
+	const named = source === null ? "" : `"source":"${source}",`;
+	return `{"days":[],${named}"window":"${window}","skipped":{"skipped":0,"total":0}}`;
 }
 const DATA = dataFor("30d");
 const SITE: Site = {
@@ -136,6 +138,29 @@ describe("reply", () => {
 		expect(
 			text(reply("GET", `${DATA_PATH}?x=1&window=7d&y=2`, OK_HOST, SITE)),
 		).toBe(dataFor("7d"));
+	});
+
+	it("the data route hands the source from the query string to the payload, with the window", () => {
+		expect(
+			text(reply("GET", `${DATA_PATH}?source=claude`, OK_HOST, SITE)),
+		).toBe(dataFor("30d", "claude"));
+		expect(
+			text(reply("GET", `${DATA_PATH}?window=7d&source=codex`, OK_HOST, SITE)),
+		).toBe(dataFor("7d", "codex"));
+		expect(
+			text(
+				reply("GET", `${DATA_PATH}?source=claude&source=codex`, OK_HOST, SITE),
+			),
+		).toBe(dataFor("30d", "claude"));
+	});
+
+	it("a missing or empty source is all of them", () => {
+		for (const query of ["", "?source=", "?window=7d", "?source=%20"]) {
+			expect(
+				text(reply("GET", `${DATA_PATH}${query}`, OK_HOST, SITE)),
+				query,
+			).toBe(dataFor(query === "?window=7d" ? "7d" : "30d"));
+		}
 	});
 
 	it("a missing, empty or unknown window falls back to the default rather than failing", () => {

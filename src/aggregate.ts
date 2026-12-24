@@ -22,6 +22,7 @@ import {
 export type {
 	DayBucket,
 	ModelTotals,
+	SourceTotals,
 	TokenBuckets,
 	TokenMix,
 } from "./usage-payload.js";
@@ -85,6 +86,7 @@ export function aggregateDaily(
 		days.set(day, {
 			day: dayLabel(day),
 			byModel: {},
+			bySource: {},
 			notionalCost: 0,
 			tokens: 0,
 			responses: 0,
@@ -111,6 +113,15 @@ export function aggregateDaily(
 		bucket.tokenBuckets.reasoning += row.tokens.reasoning;
 		bucket.tokenBuckets.cacheRead += row.tokens.cacheRead;
 		bucket.tokenBuckets.cacheWrite += row.tokens.cacheWrite;
+
+		let source = bucket.bySource[row.source];
+		if (!source) {
+			source = { notionalCost: 0, tokens: 0, responses: 0 };
+			bucket.bySource[row.source] = source;
+		}
+		source.responses += 1;
+		source.notionalCost += row.notionalCost;
+		source.tokens += tokens;
 
 		const key = seriesKey(row.provider, row.model);
 		let series = bucket.byModel[key];

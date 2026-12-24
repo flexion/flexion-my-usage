@@ -25,6 +25,9 @@ describe("usagePayloadJson", () => {
 							responses: 2,
 						},
 					},
+					bySource: {
+						opencode: { notionalCost: 1.25, tokens: 1000, responses: 2 },
+					},
 					notionalCost: 1.25,
 					tokens: 1000,
 					responses: 2,
@@ -112,6 +115,7 @@ describe("usagePayloadJson", () => {
 					notionalCost: 1.25,
 				},
 			],
+			sources: ["opencode"],
 			planMonthlyPrice: 20,
 			skipped: { skipped: 1, total: 3 },
 		};

@@ -140,11 +140,14 @@ export function StackedTooltip({
 export function StackedSeriesLegend({
 	stackKeys,
 	displayKey,
+	colorKeys,
 }: {
 	stackKeys: string[];
 	displayKey: (key: string) => string;
+	/** The keys whose order sets the colors, when it isn't the order of `stackKeys`. */
+	colorKeys?: string[];
 }) {
-	const namedKeys = stackKeys.filter((k) => k !== OTHER_KEY);
+	const namedKeys = colorKeys ?? stackKeys.filter((k) => k !== OTHER_KEY);
 	return (
 		<ul
 			aria-label="Legend"

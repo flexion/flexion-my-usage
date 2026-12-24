@@ -237,4 +237,13 @@ describe("csvFilename", () => {
 			"my-usage-mtd-2026-09-01-to-2026-09-01.csv",
 		);
 	});
+
+	it("names the source when one source's usage is what is exported", () => {
+		expect(
+			csvFilename("7d", [day("2026-08-26"), day("2026-09-01")], "claude"),
+		).toBe("my-usage-7d-claude-2026-08-26-to-2026-09-01.csv");
+		expect(csvFilename("7d", [day("2026-09-01")], null)).toBe(
+			"my-usage-7d-2026-09-01-to-2026-09-01.csv",
+		);
+	});
 });

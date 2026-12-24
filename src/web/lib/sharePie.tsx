@@ -18,6 +18,7 @@ export function SharePie({
 	displayKey,
 	formatValue,
 	label,
+	colorKeys,
 }: {
 	/** From toPercentShares: largest first, Other last. Never empty here. */
 	shares: PercentShare[];
@@ -25,8 +26,14 @@ export function SharePie({
 	formatValue: (value: number) => string;
 	/** The share list's accessible name, e.g. "Share of cost by model". */
 	label: string;
+	/**
+	 * The keys whose order sets the colors, when the bars color by something other than each
+	 * slice's rank (the By source stack keeps a source's color from window to window).
+	 */
+	colorKeys?: string[];
 }) {
-	const namedKeys = shares.filter((s) => s.key !== OTHER_KEY).map((s) => s.key);
+	const namedKeys =
+		colorKeys ?? shares.filter((s) => s.key !== OTHER_KEY).map((s) => s.key);
 	const colorOf = (key: string) => stackColorFor(key, namedKeys);
 
 	return (

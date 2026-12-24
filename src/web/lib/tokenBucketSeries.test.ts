@@ -9,6 +9,7 @@ function day(
 	return {
 		day: date,
 		byModel: {},
+		bySource: {},
 		notionalCost: 0,
 		tokens: 0,
 		responses: 0,

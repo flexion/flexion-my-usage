@@ -31,10 +31,19 @@ export interface TokenBuckets {
 	cacheWrite: number;
 }
 
+/** One source's share of a day (myusage-gow.24): what the By source chart stacks. */
+export interface SourceTotals {
+	notionalCost: number;
+	tokens: number;
+	responses: number;
+}
+
 export interface DayBucket {
 	/** Local calendar day, YYYY-MM-DD. */
 	day: string;
 	byModel: Record<string, ModelTotals>;
+	/** The day's usage by source name, only the sources with a response that day (myusage-gow.24). */
+	bySource: Record<string, SourceTotals>;
 	notionalCost: number;
 	tokens: number;
 	responses: number;
@@ -354,6 +363,12 @@ export interface UsagePayload {
 	 * (myusage-gow.18). Quiet days have no row, unlike `days`.
 	 */
 	breakdown: UsageRow[];
+	/**
+	 * Every source with usage anywhere in what was scanned, in the page's order (see
+	 * usage-source.ts), whichever one this payload is filtered to (myusage-gow.24): the page's source
+	 * picker offers these, and a window with none of a source still lists it.
+	 */
+	sources: string[];
 	/**
 	 * What the person's subscriptions cost per month in dollars (`--plan`, myusage-gow.23), or
 	 * null when none was given: the page then shows no Plan Value tile.

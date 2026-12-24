@@ -34,6 +34,7 @@ function day(date: string, models: ModelTotals[], responses = 1): DayBucket {
 	return {
 		day: date,
 		byModel: Object.fromEntries(models.map((m) => [modelKey(m), m])),
+		bySource: {},
 		notionalCost: models.reduce((sum, m) => sum + m.notionalCost, 0),
 		tokens: models.reduce((sum, m) => sum + m.tokens, 0),
 		responses,

@@ -70,8 +70,14 @@ const FILES: ReadonlyMap<string, StaticFile> = new Map([
 ]);
 
 /** The data route's body as served, parsed back into the wire shape. */
-function servedPayload(r: Recorded, window: UsageWindow = "30d"): UsagePayload {
-	return JSON.parse(r.served?.site.data(window) ?? "null") as UsagePayload;
+function servedPayload(
+	r: Recorded,
+	window: UsageWindow = "30d",
+	source: string | null = null,
+): UsagePayload {
+	return JSON.parse(
+		r.served?.site.data(window, source) ?? "null",
+	) as UsagePayload;
 }
 
 /** Every model id with any usage anywhere in the served payload's window. */
@@ -161,6 +167,113 @@ describe("exit code constants", () => {
 		expect(EXIT_OK).toBe(0);
 		expect(EXIT_FAILURE).toBe(1);
 		expect(EXIT_USAGE).toBe(2);
+	});
+});
+
+describe("runCli: usage by source", () => {
+	// Two Claude Code responses, one Codex, one opencode, all today; one more Claude Code response
+	// 20 days ago (30d and mtd-less, but not 7d).
+	function sourced(): Recorded {
+		const at = (
+			name: string,
+			source: string,
+			daysAgo = 0,
+		): NormalizedUsageRow => ({
+			...row(name, 10),
+			source,
+			timestamp: new Date(
+				new Date().getFullYear(),
+				new Date().getMonth(),
+				new Date().getDate() - daysAgo,
+				12,
+			),
+		});
+		return record({
+			discover: async () => [HANDLE_A],
+			read: async () => [
+				at("o1", "opencode"),
+				at("c1", "claude"),
+				at("c2", "claude"),
+				at("x1", "codex"),
+				at("c3", "claude", 20),
+			],
+		});
+	}
+	const responses = (payload: UsagePayload) =>
+		payload.days.reduce((n, d) => n + d.responses, 0);
+
+	it("lists the sources present, in the page's order, in every window's payload, even one a window has none of", async () => {
+		const r = sourced();
+		expect(await runCli([], r.deps)).toBe(EXIT_OK);
+		for (const window of ["7d", "30d", "90d", "mtd"] as const) {
+			expect(servedPayload(r, window).sources, window).toEqual([
+				"opencode",
+				"claude",
+				"codex",
+			]);
+		}
+	});
+
+	it("splits each day by source, and the sources add up to the day", async () => {
+		const r = sourced();
+		await runCli([], r.deps);
+		const today = servedPayload(r).days.at(-1);
+		expect(today?.bySource).toEqual({
+			opencode: { notionalCost: 0.5, tokens: 10, responses: 1 },
+			claude: { notionalCost: 1, tokens: 20, responses: 2 },
+			codex: { notionalCost: 0.5, tokens: 10, responses: 1 },
+		});
+	});
+
+	it("serves only one source's usage when asked for it: days, previous window, efficiency, projects, sessions, breakdown", async () => {
+		const r = sourced();
+		await runCli([], r.deps);
+		const all = servedPayload(r);
+		const claude = servedPayload(r, "30d", "claude");
+		expect(responses(all)).toBe(5);
+		expect(responses(claude)).toBe(3);
+		expect(claude.efficiency.responses).toBe(3);
+		expect(claude.breakdown.map((b) => [b.source, b.responses])).toEqual([
+			["claude", 1],
+			["claude", 2],
+		]);
+		expect(claude.sessions.map((s) => s.source)).toEqual(["claude"]);
+		expect(claude.latency.sources.map((s) => s.source)).toEqual(["claude"]);
+		expect(Object.keys(claude.days.at(-1)?.bySource ?? {})).toEqual(["claude"]);
+		// Every window follows it, and the previous window's totals too.
+		expect(responses(servedPayload(r, "7d", "claude"))).toBe(2);
+		expect(claude.previous).toEqual({
+			notionalCost: 0,
+			tokens: 0,
+			responses: 0,
+		});
+	});
+
+	it("keeps listing every source when one is chosen, so the page can still offer the others", async () => {
+		const r = sourced();
+		await runCli([], r.deps);
+		expect(servedPayload(r, "30d", "codex").sources).toEqual([
+			"opencode",
+			"claude",
+			"codex",
+		]);
+	});
+
+	it("a source that isn't present is all of them, not an empty page", async () => {
+		const r = sourced();
+		await runCli([], r.deps);
+		const all = servedPayload(r);
+		expect(servedPayload(r, "30d", "nonesuch")).toEqual(all);
+		expect(servedPayload(r, "30d", "constructor")).toEqual(all);
+	});
+
+	it("with nothing read, there are no sources to list", async () => {
+		const r = record({
+			discover: async () => [HANDLE_A],
+			read: async () => [],
+		});
+		await runCli([], r.deps);
+		expect(servedPayload(r).sources).toEqual([]);
 	});
 });
 

@@ -349,12 +349,12 @@ describe("aggregateDaily: totals", () => {
 	it("marks a model's series as overridden when any of its responses was priced from a local override", () => {
 		const [day] = aggregateDaily(
 			[
-				pricedRow({ tokens: { input: 100 }, notionalCost: 1 }),
 				pricedRow({
 					tokens: { input: 100 },
 					notionalCost: 1,
 					overridden: true,
 				}),
+				pricedRow({ tokens: { input: 100 }, notionalCost: 1 }),
 				pricedRow({
 					provider: "openai",
 					model: "gpt-5",

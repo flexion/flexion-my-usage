@@ -41,7 +41,11 @@ export type ParsedOverrides =
 
 const RATE_FIELDS = ["input", "output", "cacheRead", "cacheWrite"] as const;
 
-/** A per-million rate above this is a per-token rate pasted in wrong, the table's ceiling x 1M. */
+/**
+ * A per-million rate above this is a rate in the wrong unit (a per-token rate scaled up by a
+ * million twice, say), not a price. A per-token rate pasted where per-million is expected goes
+ * the other way: it is far too small, and no ceiling can catch that.
+ */
 const MAX_RATE_PER_MILLION = 1_000_000;
 
 const PER_MILLION = 1_000_000;
@@ -59,10 +63,13 @@ function parseEntry(
 	value: unknown,
 ): { ok: true; rates: RateOverride } | { ok: false; reason: string } {
 	if (!isRecord(value))
-		return { ok: false, reason: `"${key}" must be an object` };
+		return { ok: false, reason: `${JSON.stringify(key)} must be an object` };
 	for (const field of Object.keys(value)) {
 		if (!(RATE_FIELDS as readonly string[]).includes(field)) {
-			return { ok: false, reason: `"${key}" has an unknown field "${field}"` };
+			return {
+				ok: false,
+				reason: `${JSON.stringify(key)} has an unknown field ${JSON.stringify(field)}`,
+			};
 		}
 	}
 	const rates: RateOverride = {};
@@ -76,19 +83,19 @@ function parseEntry(
 		) {
 			return {
 				ok: false,
-				reason: `"${key}".${field} must be a number of USD per million tokens, 0 to ${MAX_RATE_PER_MILLION}`,
+				reason: `${JSON.stringify(key)}.${field} must be a number of USD per million tokens, 0 to ${MAX_RATE_PER_MILLION}`,
 			};
 		}
 		rates[field] = rate / PER_MILLION;
 	}
 	if (Object.keys(rates).length === 0) {
-		return { ok: false, reason: `"${key}" sets no rate` };
+		return { ok: false, reason: `${JSON.stringify(key)} sets no rate` };
 	}
 	return { ok: true, rates };
 }
 
 /** Parses the file's text. Pure and total: every problem comes back as a `reason`, never a throw. */
-export function parsePriceOverrides(text: string): ParsedOverrides {
+function parsePriceOverrides(text: string): ParsedOverrides {
 	let raw: unknown;
 	try {
 		raw = JSON.parse(text);
@@ -107,7 +114,7 @@ export function parsePriceOverrides(text: string): ParsedOverrides {
 		if (slash <= 0 || slash === key.length - 1) {
 			return {
 				ok: false,
-				reason: `"${key}" is not a "provider/model" key`,
+				reason: `${JSON.stringify(key)} is not a "provider/model" key`,
 			};
 		}
 		const entry = parseEntry(key, value);

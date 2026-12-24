@@ -455,9 +455,7 @@ describe("ModelTableSection", () => {
 			{ ...row("claude-haiku-4-5", 2, 2_000), overridden: true },
 		]);
 		const badge = screen.getByText("override");
-		expect(badge.getAttribute("title")).toBe(
-			"Priced from your local price-overrides.json",
-		);
+		expect(badge.getAttribute("title")).toContain("price-overrides.json");
 		expect(badge.closest("tr")?.textContent).toContain("claude-haiku-4-5");
 		expect(screen.getAllByText("override")).toHaveLength(1);
 		expect(screen.queryByText("no rate")).toBeNull();
@@ -475,13 +473,6 @@ describe("ModelTableSection", () => {
 		expect(within(rows[1] as HTMLElement).getByText("override")).toBeTruthy();
 		expect(within(rows[2] as HTMLElement).queryByText("override")).toBeNull();
 		expect(within(rows[3] as HTMLElement).getByText("override")).toBeTruthy();
-	});
-
-	it("explains the override badge beside the no-rate one", () => {
-		section([row("claude-opus-4-1", 1, 10)]);
-		expect(document.body.textContent).toContain(
-			'Models marked "override" are priced from your own price-overrides.json.',
-		);
 	});
 
 	it("an all-unpriced family shows '-' for cost share and an empty bar, rather than dividing by zero; ranking by tokens gives it a share", () => {

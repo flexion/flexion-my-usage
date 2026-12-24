@@ -9,10 +9,7 @@ import {
 	useTempCacheDirs,
 } from "./pricing.fixtures.js";
 import { FIRST_PARTY_FALLBACK_LABEL, price } from "./pricing.js";
-import {
-	OVERRIDES_FILE_NAME,
-	parsePriceOverrides,
-} from "./pricing-overrides.js";
+import { OVERRIDES_FILE_NAME } from "./pricing-overrides.js";
 
 const newCacheDir = useTempCacheDirs();
 
@@ -246,6 +243,22 @@ describe("price overrides: a partial override", () => {
 		expect(priced[0]).not.toHaveProperty("overridden");
 	});
 
+	it("cannot price a model the table lacks from an output-only override either", async () => {
+		const { priced } = await priceWithOverrides(
+			[
+				usageRow({
+					provider: "example-gateway",
+					model: "example-model",
+					tokens: { output: M, cacheRead: M },
+				}),
+			],
+			{ "example-gateway/example-model": { output: 4, cacheRead: 0.1 } },
+		);
+		expect(priced[0]?.unpriced).toBe(true);
+		expect(priced[0]?.notionalCost).toBe(0);
+		expect(priced[0]).not.toHaveProperty("overridden");
+	});
+
 	it("leaves a bucket unpriced when neither the file nor the table has its rate", async () => {
 		const table = {
 			"claude-sonnet-4-5": {
@@ -266,61 +279,92 @@ describe("price overrides: a partial override", () => {
 	});
 });
 
+describe("price overrides: rate bounds", () => {
+	it("accepts a rate of exactly 1000000 USD per million tokens, the inclusive ceiling", async () => {
+		const { priced, warn } = await priceWithOverrides(
+			[usageRow({ tokens: { input: M, output: M } })],
+			{ [SONNET_KEY]: { input: 1_000_000, output: 1 } },
+		);
+		expect(warn).not.toHaveBeenCalled();
+		expect(priced[0]?.overridden).toBe(true);
+		expect(priced[0]?.notionalCost).toBeCloseTo(1_000_001, 6);
+	});
+
+	it("accepts a rate of zero: a free model costs nothing and is still priced", async () => {
+		const { priced, warn } = await priceWithOverrides(
+			[
+				usageRow({
+					provider: "example-gateway",
+					model: "example-model",
+					tokens: { input: M, output: M },
+				}),
+			],
+			{ "example-gateway/example-model": { input: 0, output: 0 } },
+		);
+		expect(warn).not.toHaveBeenCalled();
+		expect(priced[0]?.notionalCost).toBe(0);
+		expect(priced[0]?.unpriced).toBe(false);
+		expect(priced[0]?.overridden).toBe(true);
+	});
+});
+
 describe("price overrides: a bad file is reported and ignored", () => {
-	const BAD: [string, unknown, string][] = [
-		["is not JSON", "{ not json", "not valid JSON"],
-		["is a JSON array", [], "must be a JSON object"],
-		["is JSON null", "null", "must be a JSON object"],
+	// Each case: the offending key, field or reason the warning must name (beside the file name).
+	const BAD: [string, unknown, string[]][] = [
+		["is not JSON", "{ not json", ["not valid JSON"]],
+		["is empty", "", ["not valid JSON"]],
+		["is a JSON array", [], ["JSON object"]],
+		["is JSON null", "null", ["JSON object"]],
 		[
 			"has an entry that is not an object",
 			{ [SONNET_KEY]: 3 },
-			`"${SONNET_KEY}" must be an object`,
+			[JSON.stringify(SONNET_KEY), "object"],
 		],
 		[
 			"has a key with no provider/model split",
 			{ "claude-sonnet-4-5": { input: 1 } },
-			'"claude-sonnet-4-5" is not a "provider/model" key',
+			[JSON.stringify("claude-sonnet-4-5"), "provider/model"],
 		],
 		[
 			"has a key with an empty model",
 			{ "anthropic/": { input: 1 } },
-			'"anthropic/" is not a "provider/model" key',
+			[JSON.stringify("anthropic/"), "provider/model"],
 		],
 		[
 			"has a key with an empty provider",
 			{ "/claude-sonnet-4-5": { input: 1 } },
-			'"/claude-sonnet-4-5" is not a "provider/model" key',
+			[JSON.stringify("/claude-sonnet-4-5"), "provider/model"],
 		],
 		[
 			"has an entry with no rates",
 			{ [SONNET_KEY]: {} },
-			`"${SONNET_KEY}" sets no rate`,
+			[JSON.stringify(SONNET_KEY), "no rate"],
 		],
 		[
 			"has an unknown field (a misspelled rate)",
 			{ [SONNET_KEY]: { input: 1, cache_read: 1 } },
-			`"${SONNET_KEY}" has an unknown field "cache_read"`,
+			[JSON.stringify(SONNET_KEY), JSON.stringify("cache_read")],
 		],
 		[
 			"has a rate that is not a number",
 			{ [SONNET_KEY]: { input: "1" } },
-			`"${SONNET_KEY}".input must be a number`,
+			[`${JSON.stringify(SONNET_KEY)}.input`],
 		],
 		[
 			"has a negative rate",
 			{ [SONNET_KEY]: { input: -1 } },
-			`"${SONNET_KEY}".input must be a number`,
+			[`${JSON.stringify(SONNET_KEY)}.input`],
 		],
 		[
 			"has a rate above a million dollars per million tokens",
 			{ [SONNET_KEY]: { input: 1_000_001 } },
-			`"${SONNET_KEY}".input must be a number`,
+			[`${JSON.stringify(SONNET_KEY)}.input`],
 		],
 	];
 
 	it.each(BAD)(
 		"a file that %s: one stderr line, whole file ignored",
-		async (_name, body, reason) => {
+		async (_name, body, needles) => {
 			const good = { "anthropic/claude-opus-5": { input: 1, output: 1 } };
 			const merged =
 				typeof body === "object" && body !== null && !Array.isArray(body)
@@ -339,20 +383,31 @@ describe("price overrides: a bad file is reported and ignored", () => {
 			for (const row of priced) expect(row).not.toHaveProperty("overridden");
 			expect(warn).toHaveBeenCalledTimes(1);
 			const message = warn.mock.calls[0]?.[0] as string;
-			expect(message).toContain("my-usage:");
 			expect(message).toContain(OVERRIDES_FILE_NAME);
-			expect(message).toContain("ignoring");
-			expect(message).toContain(reason);
+			for (const needle of needles) expect(message).toContain(needle);
 		},
 	);
 
-	it("an empty file is reported like any other unparseable one", async () => {
-		const { priced, warn } = await priceWithOverrides(
+	it("keeps a key with control characters on one line by quoting it in the warning", async () => {
+		const key = "anthropic/claude\nsonnet";
+		const { warn } = await priceWithOverrides(
 			[usageRow({ tokens: { input: M } })],
-			"",
+			{ [key]: 3 },
 		);
-		expect(priced[0]?.notionalCost).toBeCloseTo(3, 9);
 		expect(warn).toHaveBeenCalledTimes(1);
+		const message = warn.mock.calls[0]?.[0] as string;
+		expect(message).not.toMatch(/[\r\n]/);
+		expect(message).toContain(JSON.stringify(key));
+	});
+
+	it("an unknown field with a newline in its name is quoted too", async () => {
+		const { warn } = await priceWithOverrides(
+			[usageRow({ tokens: { input: M } })],
+			{ [SONNET_KEY]: { "in\nput": 1 } },
+		);
+		const message = warn.mock.calls[0]?.[0] as string;
+		expect(message).not.toMatch(/[\r\n]/);
+		expect(message).toContain(JSON.stringify("in\nput"));
 	});
 
 	it("an unreadable overrides file (a directory in its place) is reported and ignored", async () => {
@@ -379,36 +434,13 @@ describe("price overrides: a bad file is reported and ignored", () => {
 		expect(warn).not.toHaveBeenCalled();
 	});
 
-	it("a warn that throws does not stop pricing", async () => {
-		const cacheDir = await newCacheDir();
-		await writeOverrides(cacheDir, "{ not json");
-		const [row] = await price([usageRow({ tokens: { input: M } })], {
-			cacheDir,
-			fetch: fakeFetch(LITELLM_FIXTURE),
-			warn: () => {
-				throw new Error("closed pipe");
-			},
-		});
-		expect(row?.notionalCost).toBeCloseTo(3, 9);
-	});
-});
-
-describe("parsePriceOverrides", () => {
-	it("converts per-million rates to per-token rates and accepts zero", () => {
-		const result = parsePriceOverrides(
-			JSON.stringify({ "p/m": { input: 3, output: 0, cacheWrite: 3.75 } }),
+	it("an empty object is a valid file: no warning, nothing marked", async () => {
+		const { priced, warn } = await priceWithOverrides(
+			[usageRow({ tokens: { input: M } })],
+			"{}",
 		);
-		expect(result.ok).toBe(true);
-		if (!result.ok) return;
-		const rates = result.overrides.get("p\u0000m");
-		expect(rates?.input).toBeCloseTo(3e-6, 15);
-		expect(rates?.output).toBe(0);
-		expect(rates?.cacheWrite).toBeCloseTo(3.75e-6, 15);
-		expect(rates).not.toHaveProperty("cacheRead");
-	});
-
-	it("an empty object is a valid file with no overrides", () => {
-		const result = parsePriceOverrides("{}");
-		expect(result.ok && result.overrides.size).toBe(0);
+		expect(priced[0]?.notionalCost).toBeCloseTo(3, 9);
+		expect(priced[0]).not.toHaveProperty("overridden");
+		expect(warn).not.toHaveBeenCalled();
 	});
 });

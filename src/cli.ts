@@ -176,6 +176,16 @@ async function scanSources(
 
 type ReadFailure = Extract<ReadResult, { ok: false }>;
 
+/** The stderr line for one database that couldn't be read; the wording follows whether anything is left. */
+function readFailureLine(failure: ReadFailure, allFailed: boolean): string {
+	return (
+		`my-usage: couldn't read ${failure.handle.path} (${errorMessage(failure.error)}) - ` +
+		(allFailed
+			? "skipping it.\n"
+			: "skipping it, continuing with what's left.\n")
+	);
+}
+
 /** The reads that rejected, one per database that couldn't be read. */
 function failedReads(scan: Scan): ReadFailure[] {
 	return scan.reads.filter((result): result is ReadFailure => !result.ok);
@@ -285,12 +295,7 @@ export async function runCli(
 		// (myusage-4xu.102) - when every database failed, the run is about to exit 1, not continue.
 		const allFailed = everyReadFailed(scan);
 		for (const result of failedReads(scan)) {
-			deps.stderr(
-				`my-usage: couldn't read ${result.handle.path} (${errorMessage(result.error)}) - ` +
-					(allFailed
-						? "skipping it.\n"
-						: "skipping it, continuing with what's left.\n"),
-			);
+			deps.stderr(readFailureLine(result, allFailed));
 		}
 		if (allFailed) {
 			deps.stderr(
@@ -348,16 +353,30 @@ export async function runCli(
 		// page polls the version route; each poll looks at the sources again (every poll in flight
 		// at once shares the one scan) and answers with what that found, and by then `data` already
 		// holds the same rows, so a page that sees the version move and refetches gets them. A look
-		// that fails - a source that can't be read, a price table that throws - leaves the last
-		// good snapshot in place and is told on stderr once per distinct reason, never repeated
-		// every minute and never fatal to the server. A look never goes to the network: it prices
-		// with the table the first look used (deps.priceAgain).
+		// that fails - every source unreadable, or discovery itself failing - leaves the last good
+		// snapshot in place. A look where only some databases fail keeps what the others returned.
+		// Either way each distinct reason is told on stderr once, never repeated every minute and
+		// never fatal to the server; a reason that clears and comes back is told again. A look never
+		// goes to the network: it prices with the table the first look used (deps.priceAgain).
 		let rescanning: Promise<void> | undefined;
 		let lastFailure: string | undefined;
+		// The per-database reasons already told, so a database that stays locked is said once.
+		let toldReads = new Set<string>(
+			failedReads(scan).map((f) => readFailureLine(f, false)),
+		);
 		const rescan = async (): Promise<void> => {
 			try {
 				const again = await scanSources(deps, SAY_NOTHING);
-				if (everyReadFailed(again)) {
+				const lines = failedReads(again).map((f) => readFailureLine(f, false));
+				const allFailedAgain = everyReadFailed(again);
+				// What the failed databases said before is not said again, and one that read in
+				// between is forgotten, so it is told if it fails again. When every database failed
+				// the thrown reason below carries them all.
+				if (!allFailedAgain) {
+					for (const line of lines) if (!toldReads.has(line)) deps.stderr(line);
+				}
+				toldReads = new Set(lines);
+				if (allFailedAgain) {
 					const reasons = failedReads(again).map((f) => errorMessage(f.error));
 					throw new Error(
 						`every discovered database failed to read: ${reasons.join("; ")}`,

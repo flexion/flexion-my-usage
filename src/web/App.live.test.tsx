@@ -11,6 +11,7 @@ import {
 	render,
 	screen,
 	waitFor,
+	within,
 } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { UsagePayload } from "../usage-payload";
@@ -306,13 +307,42 @@ describe("App: live refresh", () => {
 		expect(t.fake.scheduled()).toEqual([60_000]);
 	});
 
-	it("does not poll at all when the page is opened in a hidden tab, until it is shown", async () => {
+	it("loads its answer when opened in a hidden tab, and starts polling only once it is shown", async () => {
 		const t = await ready(setup(true));
 		expect(t.fake.scheduled()).toEqual([]);
 		await act(async () => {
 			t.fake.setHidden(false);
 		});
 		expect(t.fake.scheduled()).toEqual([60_000]);
+	});
+
+	it("offers a source that first shows up in a refetched answer", async () => {
+		const fake = fakePollEnv();
+		let version: UsageVersion = { claude: "t1" };
+		let sources = ["claude", "codex"];
+		const load = vi.fn(async () => ({ ...payload(1), sources }));
+		render(
+			<App
+				save={noSave}
+				load={load}
+				live={{ loadVersion: async () => ({ ...version }), env: fake.env }}
+			/>,
+		);
+		await screen.findByText(onPage(1));
+		await act(async () => {});
+		const offered = () =>
+			within(screen.getByRole("group", { name: "Source" }))
+				.getAllByRole("button")
+				.map((b) => b.textContent);
+		expect(offered()).toEqual(["All", "Claude Code", "Codex"]);
+		// A new source starts being used: the next check sees it and refetches.
+		version = { claude: "t1", opencode: "t2" };
+		sources = ["claude", "codex", "opencode"];
+		await act(async () => {
+			fake.tick();
+		});
+		await waitFor(() => expect(load).toHaveBeenCalledTimes(2));
+		await waitFor(() => expect(offered()).toContain("opencode"));
 	});
 
 	it("stops polling and drops its listener when the page goes away", async () => {
@@ -370,7 +400,7 @@ describe("App: live refresh", () => {
 		expect(t.load).toHaveBeenCalledTimes(1);
 	});
 
-	it("takes the baseline reading before the payload: usage landing while the reading is being taken is picked up at the next check", async () => {
+	it("takes the baseline reading before asking for the payload: usage landing while the reading is being taken is already in the first payload", async () => {
 		const fake = fakePollEnv();
 		let version: UsageVersion = { claude: "t1" };
 		let generation = 1;

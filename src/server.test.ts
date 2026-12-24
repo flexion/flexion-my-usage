@@ -210,7 +210,12 @@ describe("reply", () => {
 	});
 
 	it("HEAD -> the GET's headers (full content-length) and an empty body, on every route", async () => {
-		for (const path of ["/", "/assets/index-abc123.js", DATA_PATH]) {
+		for (const path of [
+			"/",
+			"/assets/index-abc123.js",
+			DATA_PATH,
+			VERSION_PATH,
+		]) {
 			const head = await reply("HEAD", path, OK_HOST, SITE);
 			expect(head.status, path).toBe(200);
 			expect(head.headers, path).toEqual(
@@ -400,6 +405,9 @@ describe("startServer", () => {
 		expect(await data.json()).toEqual(JSON.parse(DATA));
 		const week = await fetch(new URL(`${DATA_PATH}?window=7d`, server.url));
 		expect(await week.json()).toEqual(JSON.parse(dataFor("7d")));
+		const version = await fetch(new URL(VERSION_PATH, server.url));
+		expect(version.status).toBe(200);
+		expect(await version.text()).toBe(VERSION);
 	});
 
 	it("answers HEAD with the headers and no body", async () => {
@@ -720,14 +728,6 @@ describe("reply: version route", () => {
 		);
 	});
 
-	it("a HEAD has the same headers, with the full content-length, and no body", async () => {
-		const get = await reply("GET", VERSION_PATH, OK_HOST, SITE);
-		const head = await reply("HEAD", VERSION_PATH, OK_HOST, SITE);
-		expect(head.status).toBe(200);
-		expect(head.headers).toEqual(get.headers);
-		expect(head.body.length).toBe(0);
-	});
-
 	it("ignores the query string: a window or a bad custom range is the data route's business", async () => {
 		const r = await reply(
 			"GET",
@@ -752,20 +752,5 @@ describe("reply: version route", () => {
 		const post = await reply("POST", VERSION_PATH, OK_HOST, SITE);
 		expect(post.status).toBe(405);
 		expect(post.headers.allow).toBe("GET, HEAD");
-	});
-
-	it("is served over a real socket", async () => {
-		const server = await startServer(SITE, {
-			host: LOOPBACK_HOST,
-			port: 0,
-			signals: new EventEmitter(),
-		});
-		try {
-			const res = await fetch(`${server.url.slice(0, -1)}${VERSION_PATH}`);
-			expect(res.status).toBe(200);
-			expect(await res.text()).toBe(VERSION);
-		} finally {
-			await server.close();
-		}
 	});
 });

@@ -550,13 +550,6 @@ describe("loadPriceTable: a cache hit makes no network calls, even with a proxy 
 	});
 });
 
-// myusage-4xu.84: a permanently offline caller with a hand-seeded cache otherwise gets one
-// outbound fetch attempt (and one warning) on every run once the cache passes maxCacheAgeMs,
-// forever, with no way to turn it off. `maxCacheAgeMs: -1` forces `isCacheStale` to treat any
-// real, non-negative file age as stale without waiting or touching the file's mtime - the same
-// decisive, no-real-time-dependency approach the "isCacheStale: the age/max-age boundary" suite
-// above already relies on - so these tests isolate `noPriceRefresh` itself rather than
-// re-proving staleness detection.
 describe("loadPriceTable: offline never touches the network", () => {
 	it("serves a stale cache, even with refresh asked for, and never fetches or warns", async () => {
 		const cacheDir = await newCacheDir();
@@ -591,6 +584,13 @@ describe("loadPriceTable: offline never touches the network", () => {
 	});
 });
 
+// myusage-4xu.84: a permanently offline caller with a hand-seeded cache otherwise gets one
+// outbound fetch attempt (and one warning) on every run once the cache passes maxCacheAgeMs,
+// forever, with no way to turn it off. `maxCacheAgeMs: -1` forces `isCacheStale` to treat any
+// real, non-negative file age as stale without waiting or touching the file's mtime - the same
+// decisive, no-real-time-dependency approach the "isCacheStale: the age/max-age boundary" suite
+// above already relies on - so these tests isolate `noPriceRefresh` itself rather than
+// re-proving staleness detection.
 describe("loadPriceTable: noPriceRefresh suppresses the staleness check", () => {
 	it("serves a stale cache with zero fetch attempts when noPriceRefresh is set", async () => {
 		const cacheDir = await newCacheDir();

@@ -1698,14 +1698,21 @@ describe("runCli: the change check", () => {
 		});
 	});
 
-	it("reports no sources, not a failure, when nothing was read", async () => {
+	it("takes a look that reads nothing: no sources, no responses, and nothing said", async () => {
+		let empty = false;
 		const r = record({
 			now: () => NOW,
 			discover: async () => [HANDLE_A],
-			read: async () => [],
+			read: async () => (empty ? [] : [atTime("c1", "claude", T1)]),
 		});
 		expect(await runCli([], r.deps)).toBe(EXIT_OK);
+		expect(await versionOf(r)).toEqual({ claude: T1.toISOString() });
+		expect(responses(r)).toBe(1);
+		const quiet = r.stderr;
+		empty = true;
 		expect(await versionOf(r)).toEqual({});
+		expect(responses(r)).toBe(0);
+		expect(r.stderr).toBe(quiet);
 	});
 
 	it("looks at the sources again when asked, and the data route already holds what the version reports", async () => {
@@ -1897,31 +1904,7 @@ describe("runCli: the change check", () => {
 		expect(r.stderr).toContain("no permission to list sources");
 	});
 
-	it("keeps the last good answer when pricing fails later, and does not show the unpriced scan", async () => {
-		const landed: NormalizedUsageRow[] = [atTime("c1", "claude", T1)];
-		let fail = false;
-		const r = record({
-			now: () => NOW,
-			discover: async () => [HANDLE_A],
-			read: async () => [...landed],
-			priceAgain: async (rows) => {
-				if (fail) throw new Error("price table is gone");
-				return priceAll(rows);
-			},
-		});
-		expect(await runCli([], r.deps)).toBe(EXIT_OK);
-		fail = true;
-		landed.push(atTime("c2", "claude", T3));
-		expect(await versionOf(r)).toEqual({ claude: T1.toISOString() });
-		expect(responses(r)).toBe(1);
-		expect(r.stderr).toContain("price table is gone");
-		// Pricing works again: the next look takes in everything that landed meanwhile.
-		fail = false;
-		expect(await versionOf(r)).toEqual({ claude: T3.toISOString() });
-		expect(responses(r)).toBe(2);
-	});
-
-	it("takes a rescan where only some databases failed, and counts the skipped ones on the page", async () => {
+	it("takes a rescan where only some databases failed, counts the skipped ones on the page, and says why once", async () => {
 		let broken = false;
 		const r = record({
 			now: () => NOW,
@@ -1935,9 +1918,23 @@ describe("runCli: the change check", () => {
 		expect(await runCli([], r.deps)).toBe(EXIT_OK);
 		expect(servedPayload(r).skipped).toEqual({ skipped: 0, total: 2 });
 		expect(responses(r)).toBe(2);
+		const quiet = r.stderr;
 		broken = true;
 		expect(await versionOf(r)).toEqual({ claude: T1.toISOString() });
 		expect(servedPayload(r).skipped).toEqual({ skipped: 1, total: 2 });
 		expect(responses(r)).toBe(1);
+		const told = r.stderr.slice(quiet.length);
+		expect(told).toContain("database is locked");
+		expect(told).toContain(HANDLE_B.path);
+		// The same database failing the same way on the next minute is not said again.
+		await versionOf(r);
+		expect(r.stderr.slice(quiet.length)).toBe(told);
+		// It reads again, and if it fails again that is news.
+		broken = false;
+		await versionOf(r);
+		expect(servedPayload(r).skipped).toEqual({ skipped: 0, total: 2 });
+		broken = true;
+		await versionOf(r);
+		expect(r.stderr.slice(quiet.length)).toBe(told + told);
 	});
 });

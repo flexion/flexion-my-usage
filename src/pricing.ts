@@ -223,7 +223,6 @@ export function createPricer(base: PriceOptions = {}): {
 			return pricedWith(rows, table, given, warn);
 		},
 		async priceAgain(rows) {
-			if (rows.length === 0) return [];
 			table ??= await tryLoadTable({ ...base, offline: true }, silent);
 			return pricedWith(rows, table, base, silent);
 		},

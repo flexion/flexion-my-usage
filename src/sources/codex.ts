@@ -14,11 +14,13 @@ import type { NormalizedUsageRow, SourceHandle, UsageSource } from "./types.js";
 // The format was read from rollouts that codex-cli 0.175.0 wrote against a loopback stub provider
 // and checked against openai/codex tag rust-v0.175.0 (codex-rs/protocol/src/protocol.rs and
 // codex-rs/codex-api/src/sse/responses.rs). Each line is { timestamp, ordinal, type, payload }.
-// Only these are read; everything else (message text, instructions, tool calls, paths, an event
+// Only these are read; everything else (message text, instructions, tool calls, any other path, an event
 // type this reader has never heard of) is parsed past and never inspected or kept:
 //
-//   session_meta        the first one: payload.id (the thread) and payload.model_provider.
-//   turn_context        payload.model, the model of the turns that follow.
+//   session_meta        the first one: payload.id (the thread) and payload.model_provider. Its
+//                       payload.cwd, a folder path, is the project of the rows that follow.
+//   turn_context        payload.model, the model of the turns that follow, and payload.cwd, the
+//                       project when a turn names one (the folder is looked at as a path only).
 //   token_usage_record  one per completed response: payload.response_id (the Responses API
 //                       response id), payload.model, and payload.usage, that response's own
 //                       usage. `turn_token_usage` and `thread_token_usage` beside it are running
@@ -118,6 +120,8 @@ function totalKey(total: Record<string, unknown>): string {
 interface Context {
 	sessionId: string;
 	provider: string;
+	/** The folder the thread is working in: the latest cwd a session_meta or turn_context named. */
+	project: string | undefined;
 }
 
 function parseRow(
@@ -150,6 +154,7 @@ function parseRow(
 		timestamp,
 		sessionId: context.sessionId,
 		messageId,
+		...(context.project === undefined ? {} : { project: context.project }),
 		tokens,
 	};
 }
@@ -218,6 +223,7 @@ export const codexSource = {
 			sessionId:
 				text(meta?.id) ?? basename(handle.path).replace(ROLLOUT_SUFFIX, ""),
 			provider: text(meta?.model_provider) ?? DEFAULT_PROVIDER,
+			project: undefined,
 		};
 
 		const byMessageId = new Map<string, NormalizedUsageRow>();
@@ -245,8 +251,10 @@ export const codexSource = {
 			if (!payload) continue;
 			if (record.type === "session_meta") {
 				scope = text(payload.id) ?? scope;
+				context.project = text(payload.cwd) ?? context.project;
 			} else if (record.type === "turn_context") {
 				model = text(payload.model) ?? model;
+				context.project = text(payload.cwd) ?? context.project;
 			} else if (record.type === "token_usage_record") {
 				const responseId = text(payload.response_id);
 				const usage = asRecord(payload.usage);

@@ -960,8 +960,10 @@ describe("aggregateLatency", () => {
 describe("aggregateProjects", () => {
 	const projects = (rows: PricedRow[], windowDays = 3) =>
 		aggregateProjects(rows, windowDays, now());
-	const inProject = (project: string, over: Partial<PricedRow> = {}) =>
-		pricedRow({ project, ...over });
+	const inProject = (
+		project: string,
+		over: Parameters<typeof pricedRow>[0] = {},
+	) => pricedRow({ project, ...over });
 
 	it("has nothing to report for a window with no responses", () => {
 		expect(projects([])).toEqual([]);

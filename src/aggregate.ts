@@ -1,13 +1,15 @@
 import { percentile } from "./percentile.js";
 import type { PricedRow } from "./pricing.js";
-import type {
-	DayBucket,
-	LatencySource,
-	LatencyUsage,
-	ModelLatency,
-	SkillsUsage,
-	SkillTotals,
-	TokenMix,
+import {
+	type DayBucket,
+	type LatencySource,
+	type LatencyUsage,
+	type ModelLatency,
+	type ProjectTotals,
+	type SkillsUsage,
+	type SkillTotals,
+	type TokenMix,
+	UNKNOWN_PROJECT,
 } from "./usage-payload.js";
 
 // The bucket shapes live in usage-payload.ts, the data route's wire contract, so the page and
@@ -256,4 +258,39 @@ export function aggregateLatency(
 				a.model.localeCompare(b.model),
 		),
 	};
+}
+
+/**
+ * Responses, tokens and notional cost per project over the same rolling window `aggregateDaily`
+ * covers, for the Projects section (myusage-gow.17). A project is the folder path exactly as the
+ * source recorded it; a response from a source with none is filed under "unknown". Ordered by
+ * cost, then tokens, then path, so equal projects keep a stable order.
+ */
+export function aggregateProjects(
+	rows: PricedRow[],
+	windowDays: number,
+	now: Date,
+): ProjectTotals[] {
+	const lastDay = dayNumber(now);
+	const firstDay = lastDay - (windowDays - 1);
+	const byProject = new Map<string, ProjectTotals>();
+	for (const row of rows) {
+		const day = dayNumber(row.timestamp);
+		if (day < firstDay || day > lastDay) continue;
+		const project = row.project ?? UNKNOWN_PROJECT;
+		let totals = byProject.get(project);
+		if (!totals) {
+			totals = { project, responses: 0, tokens: 0, notionalCost: 0 };
+			byProject.set(project, totals);
+		}
+		totals.responses += 1;
+		totals.tokens += tokenTotal(row.tokens);
+		totals.notionalCost += row.notionalCost;
+	}
+	return [...byProject.values()].sort(
+		(a, b) =>
+			b.notionalCost - a.notionalCost ||
+			b.tokens - a.tokens ||
+			a.project.localeCompare(b.project),
+	);
 }

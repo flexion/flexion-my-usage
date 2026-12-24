@@ -830,7 +830,7 @@ describe("opencodeSource.read", () => {
 					insertMessage(db, "msg_2", assistantData(), "ses_b");
 					insertMessage(db, "msg_3", assistantData(), "ses_a");
 				}),
-			).toEqual(["/work/alpha", "/work/alpha", "/work/beta"]);
+			).toEqual(["/work/alpha", "/work/beta", "/work/alpha"]);
 		});
 
 		it("is absent when the session has an empty directory", async () => {
@@ -845,6 +845,8 @@ describe("opencodeSource.read", () => {
 		it("is absent, and the message still counts, when its session has no row", async () => {
 			expect(
 				await projectsFor((db) => {
+					// A database where the session was removed without its messages.
+					db.exec("PRAGMA foreign_keys = OFF");
 					db.prepare(
 						"INSERT INTO message (id, session_id, time_created, time_updated, data) VALUES ('msg_1', 'ses_missing', ?, ?, ?)",
 					).run(CREATED, CREATED, JSON.stringify(assistantData()));

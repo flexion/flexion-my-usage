@@ -487,6 +487,7 @@ function payloadFor(window: UsageWindow, cost: number): UsagePayload {
 			cacheWrite: 0,
 		},
 		skills: { reportingResponses: 0, bySkill: [] },
+		projects: [],
 		latency: { sources: [], byModel: [] },
 		skipped: { skipped: 0, total: 1 },
 	};

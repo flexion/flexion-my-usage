@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
 	formatCurrency,
+	formatDuration,
 	formatInt,
 	formatPercent,
 	formatTokens,
@@ -57,5 +58,27 @@ describe("formatPercent", () => {
 
 	it("is a dash for a ratio that couldn't be measured", () => {
 		expect(formatPercent(null)).toBe("-");
+	});
+});
+
+describe("formatDuration", () => {
+	it.each([
+		[1, "1 ms"],
+		[850, "850 ms"],
+		[849.6, "850 ms"],
+		[1_000, "1.0 s"],
+		[2_500, "2.5 s"],
+		[12_340, "12.3 s"],
+		[59_000, "59.0 s"],
+		[60_000, "1 min 0 s"],
+		[90_000, "1 min 30 s"],
+		[125_400, "2 min 5 s"],
+	])("%d ms reads as %s", (ms, expected) => {
+		expect(formatDuration(ms)).toBe(expected);
+	});
+
+	it("is total: a figure that is not a duration reads as 0 ms, never NaN", () => {
+		expect(formatDuration(Number.NaN)).toBe("0 ms");
+		expect(formatDuration(0)).toBe("0 ms");
 	});
 });

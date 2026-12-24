@@ -706,6 +706,86 @@ describe("claudeSource.read: skills", () => {
 	});
 });
 
+describe("claudeSource.read: response duration", () => {
+	// A response's duration is how long it took to arrive: from the line written just before it
+	// (the prompt, or the tool result that prompted it) to the response's own last line.
+	const at = (time: string) => `2026-03-04T10:${time}Z`;
+	const user = (time: string, content: unknown = "go") =>
+		userLine(content, { timestamp: at(time) });
+	const reply = (id: string, time: string, extra: Partial<LineOptions> = {}) =>
+		assistantLine({ id, timestamp: at(time), ...extra });
+	const durations = async (lines: string[]) =>
+		(await readLines(lines)).map((row) => [row.messageId, row.durationMs]);
+
+	it("is the time from the prompt to the response, in milliseconds", async () => {
+		expect(
+			await durations([user("00:00.000"), reply("a", "00:04.500")]),
+		).toEqual([["a", 4_500]]);
+	});
+
+	it("measures a response that follows a tool result from that result, not from the prompt", async () => {
+		expect(
+			await durations([
+				user("00:00.000"),
+				reply("first", "00:03.000"),
+				user("00:10.000", TOOL_RESULT),
+				reply("second", "00:12.500"),
+			]),
+		).toEqual([
+			["first", 3_000],
+			["second", 2_500],
+		]);
+	});
+
+	it("ends a response that was written as several lines at its last one", async () => {
+		const rows = await readLines([
+			user("00:00.000"),
+			reply("a", "00:02.000", { usage: { input_tokens: 1, output_tokens: 5 } }),
+			reply("a", "00:04.000", {
+				usage: { input_tokens: 1, output_tokens: 20 },
+			}),
+		]);
+		expect(rows).toHaveLength(1);
+		expect(rows[0]?.durationMs).toBe(4_000);
+	});
+
+	it("leaves the duration off a response with nothing written before it", async () => {
+		const [row] = await readLines([reply("a", "00:04.000")]);
+		expect(row?.messageId).toBe("a");
+		expect(row).not.toHaveProperty("durationMs");
+	});
+
+	it("leaves it off when the line before has no usable timestamp", async () => {
+		const out = await readLines([
+			userLine("go", { timestamp: undefined }),
+			reply("missing", "00:04.000"),
+			userLine("go", { timestamp: "yesterday-ish" }),
+			reply("garbled", "00:08.000"),
+		]);
+		expect(out.map((row) => row.messageId)).toEqual(["missing", "garbled"]);
+		for (const row of out) expect(row).not.toHaveProperty("durationMs");
+	});
+
+	it("leaves it off when the response is not later than the line before it: zero is not a measurement", async () => {
+		const out = await readLines([
+			user("00:05.000"),
+			reply("same", "00:05.000"),
+			user("00:09.000"),
+			reply("earlier", "00:08.000"),
+		]);
+		expect(out.map((row) => row.messageId)).toEqual(["same", "earlier"]);
+		for (const row of out) expect(row).not.toHaveProperty("durationMs");
+	});
+
+	it("keeps the tokens and skills of a response whose duration is unknown", async () => {
+		const [row] = await readLines([
+			reply("a", "00:04.000", { content: [skillUse("pdf")] }),
+		]);
+		expect(row?.tokens.output).toBe(20);
+		expect(row?.skillInvocations).toEqual(["pdf"]);
+	});
+});
+
 describe("claudeSource.read: provider rules for cloud model ids", () => {
 	const M = 1_000_000;
 

@@ -407,6 +407,66 @@ describe("runCli: the happy path", () => {
 		});
 	});
 
+	it("serves each window's response latency: percentiles per model and what each source contributed", async () => {
+		const at = (
+			name: string,
+			day: number,
+			extra: Partial<NormalizedUsageRow>,
+		): NormalizedUsageRow => ({
+			...row(name, 1),
+			timestamp: new Date(2026, 2, day, 12),
+			...extra,
+		});
+		const r = record({
+			now: () => new Date(2026, 2, 15, 13),
+			discover: async () => [HANDLE_A],
+			read: async () => [
+				at("t1", 15, { durationMs: 1_000 }),
+				at("t2", 14, { durationMs: 3_000 }),
+				at("untimed", 15, {}),
+				// A source with no durations at all: present in the window, "not reported".
+				at("other", 15, { source: "other" }),
+				at("old", 1, { durationMs: 20_000 }), // mtd and 30d, not 7d
+			],
+		});
+		expect(await runCli([], r.deps)).toBe(EXIT_OK);
+		const week = servedPayload(r, "7d").latency;
+		expect(week.sources).toEqual([
+			{ source: "opencode", responses: 3, timed: 2 },
+			{ source: "other", responses: 1, timed: 0 },
+		]);
+		expect(week.byModel).toHaveLength(1);
+		const [model] = week.byModel;
+		expect(model).toMatchObject({
+			provider: "anthropic",
+			model: "claude-sonnet-4-5",
+			responses: 2,
+			p50: 2_000,
+		});
+		// Interpolated between the 1s and the 3s response.
+		expect(model?.p95).toBeCloseTo(2_900, 6);
+		expect(model?.p99).toBeCloseTo(2_980, 6);
+		const thirty = servedPayload(r, "30d").latency;
+		expect(thirty.byModel.map((m) => [m.responses, m.p50])).toEqual([
+			[3, 3_000],
+		]);
+		expect(thirty.sources.map((s) => [s.source, s.responses, s.timed])).toEqual(
+			[
+				["opencode", 4, 3],
+				["other", 1, 0],
+			],
+		);
+	});
+
+	it("serves empty latency, not missing latency, when nothing was read", async () => {
+		const r = record({
+			discover: async () => [HANDLE_A],
+			read: async () => [],
+		});
+		expect(await runCli([], r.deps)).toBe(EXIT_OK);
+		expect(servedPayload(r).latency).toEqual({ sources: [], byModel: [] });
+	});
+
 	it("serves the totals of the previous window of the same length beside each window", async () => {
 		// Local wall-clock times, so the days are the same in any zone. Today is 15 March.
 		const at = (month: number, day: number, input: number) => {

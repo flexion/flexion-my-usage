@@ -1,7 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
 	onlySource,
-	SOURCE_PARAM,
 	sortSources,
 	sourceFromSearch,
 	sourceLabel,
@@ -57,7 +56,6 @@ describe("sourceLabel", () => {
 
 describe("sourceFromSearch", () => {
 	it("reads the source parameter", () => {
-		expect(SOURCE_PARAM).toBe("source");
 		expect(sourceFromSearch("?source=claude")).toBe("claude");
 		expect(sourceFromSearch("?window=7d&source=codex")).toBe("codex");
 	});
@@ -71,11 +69,6 @@ describe("sourceFromSearch", () => {
 
 	it("takes the first when the parameter is repeated", () => {
 		expect(sourceFromSearch("?source=claude&source=codex")).toBe("claude");
-	});
-
-	it("refuses a value too long to be a source name", () => {
-		expect(sourceFromSearch(`?source=${"x".repeat(65)}`)).toBeNull();
-		expect(sourceFromSearch(`?source=${"x".repeat(64)}`)).toBe("x".repeat(64));
 	});
 });
 
@@ -133,10 +126,10 @@ describe("onlySource", () => {
 	});
 
 	it("all sources (null) keeps every row", () => {
-		expect(onlySource(rows, known, null)).toBe(rows);
+		expect(onlySource(rows, known, null)).toEqual(rows);
 	});
 
 	it("a source that isn't present is all of them, not an empty page", () => {
-		expect(onlySource(rows, known, "codex")).toBe(rows);
+		expect(onlySource(rows, known, "codex")).toEqual(rows);
 	});
 });

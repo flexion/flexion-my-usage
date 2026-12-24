@@ -7,9 +7,6 @@
 /** The query parameter carrying the source, on both the page URL and the data route. */
 export const SOURCE_PARAM = "source";
 
-/** The longest source name taken from a URL; the readers' own names are far shorter. */
-const MAX_SOURCE_LENGTH = 64;
-
 /** The sources this page has a name and a place for, in the order it lists them. */
 const KNOWN: readonly { id: string; label: string }[] = [
 	{ id: "opencode", label: "opencode" },
@@ -37,14 +34,11 @@ export function sourceLabel(name: string): string {
 /**
  * The source named by a query string (`location.search` or a request's query), or null for all of
  * them. The value is untrusted text: it is only ever compared with the sources present, never
- * used to reach anything, and one too long to be a name is read as none.
+ * used to reach anything.
  */
 export function sourceFromSearch(search: string): string | null {
 	const value = new URLSearchParams(search).get(SOURCE_PARAM)?.trim();
-	if (value === undefined || value === "" || value.length > MAX_SOURCE_LENGTH) {
-		return null;
-	}
-	return value;
+	return value === undefined || value === "" ? null : value;
 }
 
 /**

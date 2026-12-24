@@ -1216,10 +1216,13 @@ describe("App: the source filter", () => {
 
 	it("a source that isn't there falls back to All in the picker", async () => {
 		window.history.replaceState(null, "", "/?source=nonesuch");
-		const { load } = sourceLoad();
+		const { requested, load } = sourceLoad();
 		render(<App save={noSave} load={load} />);
-		await kpiCost("$10.00");
+		// The picker is there once the payload (and so the list of sources) has arrived.
+		await screen.findByRole("group", { name: "Source" });
+		expect(requested).toEqual([["30d", "nonesuch"]]);
 		expect(pressed("All")).toBe("true");
+		expect(pressed("Claude Code")).toBe("false");
 		expect(sourceButtons()).toEqual([
 			"All",
 			"opencode",

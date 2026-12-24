@@ -242,13 +242,20 @@ export function DailyCostSection({
 	const stacks = buildModelStacks(seriesRows(days, metric));
 	const hasAny = stacks.totals.length > 0;
 	// By source stacks the same days by the source that produced them, with no Other fold.
+	// One description of the stack, so the bars, their tooltip, the legend and the pie all name and
+	// color a source the same way.
 	const sourceStackRows = sourceRows(days, metric);
-	const sourceKeys = activeSources(sourceStackRows);
+	const sourceStack = {
+		rows: sourceStackRows,
+		keys: activeSources(sourceStackRows),
+		colorKeys: sources,
+		displayKey: sourceLabel,
+	};
 	const bySource = stackBy === "source";
 	// Pie mode only exists under a stack (By model, By source); Total always draws bars.
 	const showPie = stackBy !== "none" && shape === "pie";
 	const shares = toPercentShares(
-		sumByKey(bySource ? sourceStackRows : stacks.rows),
+		sumByKey(bySource ? sourceStack.rows : stacks.rows),
 	);
 	const axis = dateAxis(days.map((d) => d.day));
 	// Total in Tokens mode splits each day into its token buckets; Total in Cost mode has no split.
@@ -388,10 +395,10 @@ export function DailyCostSection({
 			) : showPie ? (
 				<SharePie
 					shares={shares}
-					displayKey={bySource ? sourceLabel : labelFor}
+					displayKey={bySource ? sourceStack.displayKey : labelFor}
 					formatValue={fmt.value}
 					label={`Share of ${metric} by ${bySource ? "source" : "model"}`}
-					colorKeys={bySource ? sources : undefined}
+					colorKeys={bySource ? sourceStack.colorKeys : undefined}
 				/>
 			) : (
 				<>
@@ -404,7 +411,12 @@ export function DailyCostSection({
 						{stackBy === "model" ? (
 							stackedChart(stacks.rows, renderKeys, stacks.keys, labelFor)
 						) : bySource ? (
-							stackedChart(sourceStackRows, sourceKeys, sources, sourceLabel)
+							stackedChart(
+								sourceStack.rows,
+								sourceStack.keys,
+								sourceStack.colorKeys,
+								sourceStack.displayKey,
+							)
 						) : byBucket ? (
 							stackedChart(bucketRows, bucketKeys, bucketKeys, tokenBucketLabel)
 						) : (
@@ -445,9 +457,9 @@ export function DailyCostSection({
 					)}
 					{bySource && (
 						<StackedSeriesLegend
-							stackKeys={sourceKeys}
-							displayKey={sourceLabel}
-							colorKeys={sources}
+							stackKeys={sourceStack.keys}
+							displayKey={sourceStack.displayKey}
+							colorKeys={sourceStack.colorKeys}
 						/>
 					)}
 					{byBucket && (

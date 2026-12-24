@@ -172,6 +172,26 @@ describe("aggregateDaily: by source", () => {
 			[],
 		]);
 	});
+
+	it.each([["__proto__"], ["constructor"], ["toString"]])(
+		"a source named %j is kept as a source and does not touch Object.prototype",
+		(name) => {
+			const [day] = aggregateDaily(
+				[pricedRow({ source: name, tokens: { input: 7 }, notionalCost: 2 })],
+				1,
+				now(),
+			);
+			const totals = { notionalCost: 2, tokens: 7, responses: 1 };
+			expect(Object.keys(day?.bySource ?? {})).toEqual([name]);
+			expect(Object.entries(day?.bySource ?? {})).toEqual([[name, totals]]);
+			expect(JSON.parse(JSON.stringify(day?.bySource))).toEqual(
+				JSON.parse(`{${JSON.stringify(name)}:${JSON.stringify(totals)}}`),
+			);
+			expect(Object.getPrototypeOf({})).toBe(Object.prototype);
+			expect(Object.keys(Object.prototype)).toEqual([]);
+			expect(({} as Record<string, unknown>).responses).toBeUndefined();
+		},
+	);
 });
 
 describe("aggregateDaily: window", () => {

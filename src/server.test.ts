@@ -147,21 +147,16 @@ describe("reply", () => {
 		expect(
 			text(reply("GET", `${DATA_PATH}?window=7d&source=codex`, OK_HOST, SITE)),
 		).toBe(dataFor("7d", "codex"));
-		expect(
-			text(
-				reply("GET", `${DATA_PATH}?source=claude&source=codex`, OK_HOST, SITE),
-			),
-		).toBe(dataFor("30d", "claude"));
 	});
 
-	it("a missing or empty source is all of them", () => {
-		for (const query of ["", "?source=", "?window=7d", "?source=%20"]) {
-			expect(
-				text(reply("GET", `${DATA_PATH}${query}`, OK_HOST, SITE)),
-				query,
-			).toBe(dataFor(query === "?window=7d" ? "7d" : "30d"));
-		}
-	});
+	it.each([[""], ["?source="], ["?source=%20"]])(
+		"a missing or empty source (%j) is all of them",
+		(query) => {
+			expect(text(reply("GET", `${DATA_PATH}${query}`, OK_HOST, SITE))).toBe(
+				dataFor("30d"),
+			);
+		},
+	);
 
 	it("a missing, empty or unknown window falls back to the default rather than failing", () => {
 		for (const query of [

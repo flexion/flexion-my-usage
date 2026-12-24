@@ -698,6 +698,17 @@ describe("DailyCostSection: By source", () => {
 		expect(screen.getByRole("heading", { name: "Daily Tokens" })).toBeTruthy();
 		expect(legendItems()).toEqual(["Claude Code", "Codex"]);
 		expect(container.querySelectorAll(".recharts-bar").length).toBe(2);
+		// The pie ranks by tokens here, not cost: Codex (900) leads Claude Code (150), the reverse
+		// of Cost mode.
+		fireEvent.click(screen.getByRole("button", { name: "Pie" }));
+		const list = screen.getByRole("list", {
+			name: "Share of tokens by source",
+		});
+		expect(
+			within(list)
+				.getAllByRole("listitem")
+				.map((li) => li.textContent),
+		).toEqual(["Codex90085.7%", "Claude Code15014.3%"]);
 	});
 
 	it("clicking a source's bar opens that day's detail", () => {

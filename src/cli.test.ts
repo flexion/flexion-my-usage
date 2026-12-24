@@ -171,39 +171,61 @@ describe("exit code constants", () => {
 });
 
 describe("runCli: usage by source", () => {
-	// Two Claude Code responses, one Codex, one opencode, all today; one more Claude Code response
-	// 20 days ago (30d and mtd-less, but not 7d).
-	function sourced(): Recorded {
-		const at = (
-			name: string,
-			source: string,
-			daysAgo = 0,
-		): NormalizedUsageRow => ({
-			...row(name, 10),
-			source,
-			timestamp: new Date(
-				new Date().getFullYear(),
-				new Date().getMonth(),
-				new Date().getDate() - daysAgo,
-				12,
-			),
-		});
-		return record({
+	const NOW = new Date(2026, 2, 15, 13);
+	/** A response of `source` at noon `daysAgo` days before NOW, 10 tokens (the fake prices it 0.5). */
+	const at = (
+		name: string,
+		source: string,
+		daysAgo = 0,
+		extra: Partial<NormalizedUsageRow> = {},
+	): NormalizedUsageRow => ({
+		...row(name, 10),
+		source,
+		timestamp: new Date(2026, 2, 15 - daysAgo, 12),
+		...extra,
+	});
+	const reading = (rows: NormalizedUsageRow[]): Recorded =>
+		record({
+			now: () => NOW,
 			discover: async () => [HANDLE_A],
-			read: async () => [
-				at("o1", "opencode"),
-				at("c1", "claude"),
-				at("c2", "claude"),
-				at("x1", "codex"),
-				at("c3", "claude", 20),
-			],
+			read: async () => rows,
 		});
+	// Today: opencode one, Claude Code two (one inside the pdf skill), Codex one (inside review).
+	// Claude Code once more 20 days ago (in 30d, not 7d), and one each of Claude Code and Codex 40
+	// days ago (in the 30d window's previous window only).
+	function sourced(): Recorded {
+		return reading([
+			at("o1", "opencode"),
+			at("c1", "claude", 0, {
+				project: "/work/app",
+				skillsReported: true,
+				skill: "pdf",
+			}),
+			at("c2", "claude", 0, { project: "/work/app", skillsReported: true }),
+			at("x1", "codex", 0, {
+				project: "/work/cx",
+				skillsReported: true,
+				skill: "review",
+			}),
+			at("c3", "claude", 20, {
+				project: "/work/old",
+				skillsReported: true,
+				skill: "docx",
+			}),
+			at("c4", "claude", 40),
+			at("x2", "codex", 40),
+		]);
 	}
 	const responses = (payload: UsagePayload) =>
 		payload.days.reduce((n, d) => n + d.responses, 0);
 
 	it("lists the sources present, in the page's order, in every window's payload, even one a window has none of", async () => {
-		const r = sourced();
+		// Codex's only response is 20 days old: the 7d and mtd windows have none of it.
+		const r = reading([
+			at("o1", "opencode"),
+			at("c1", "claude"),
+			at("x1", "codex", 20),
+		]);
 		expect(await runCli([], r.deps)).toBe(EXIT_OK);
 		for (const window of ["7d", "30d", "90d", "mtd"] as const) {
 			expect(servedPayload(r, window).sources, window).toEqual([
@@ -212,6 +234,14 @@ describe("runCli: usage by source", () => {
 				"codex",
 			]);
 		}
+		const codexResponses = (window: UsageWindow) =>
+			servedPayload(r, window).days.reduce(
+				(n, d) => n + (d.bySource.codex?.responses ?? 0),
+				0,
+			);
+		expect(codexResponses("7d")).toBe(0);
+		expect(codexResponses("mtd")).toBe(0);
+		expect(codexResponses("30d")).toBe(1);
 	});
 
 	it("splits each day by source, and the sources add up to the day", async () => {
@@ -225,13 +255,15 @@ describe("runCli: usage by source", () => {
 		});
 	});
 
-	it("serves only one source's usage when asked for it: days, previous window, efficiency, projects, sessions, breakdown", async () => {
+	it("serves only one source's usage when asked for it: days, previous window, efficiency, projects, skills, sessions, breakdown", async () => {
 		const r = sourced();
 		await runCli([], r.deps);
 		const all = servedPayload(r);
 		const claude = servedPayload(r, "30d", "claude");
+		const codex = servedPayload(r, "30d", "codex");
 		expect(responses(all)).toBe(5);
 		expect(responses(claude)).toBe(3);
+		expect(responses(codex)).toBe(1);
 		expect(claude.efficiency.responses).toBe(3);
 		expect(claude.breakdown.map((b) => [b.source, b.responses])).toEqual([
 			["claude", 1],
@@ -240,13 +272,37 @@ describe("runCli: usage by source", () => {
 		expect(claude.sessions.map((s) => s.source)).toEqual(["claude"]);
 		expect(claude.latency.sources.map((s) => s.source)).toEqual(["claude"]);
 		expect(Object.keys(claude.days.at(-1)?.bySource ?? {})).toEqual(["claude"]);
-		// Every window follows it, and the previous window's totals too.
+		const projects = (p: UsagePayload) =>
+			p.projects.map((entry) => entry.project).sort();
+		expect(projects(all)).toEqual([
+			"/work/app",
+			"/work/cx",
+			"/work/old",
+			"unknown",
+		]);
+		expect(projects(claude)).toEqual(["/work/app", "/work/old"]);
+		expect(projects(codex)).toEqual(["/work/cx"]);
+		const skills = (p: UsagePayload) =>
+			p.skills.bySkill.map((entry) => entry.skill).sort();
+		expect(skills(all)).toEqual(["docx", "pdf", "review"]);
+		expect(skills(claude)).toEqual(["docx", "pdf"]);
+		expect(claude.skills.reportingResponses).toBe(3);
+		expect(skills(codex)).toEqual(["review"]);
+		// Every window follows it.
 		expect(responses(servedPayload(r, "7d", "claude"))).toBe(2);
+		// The previous window's totals follow it too: the 40-day-old responses.
+		expect(all.previous).toEqual({ notionalCost: 1, tokens: 20, responses: 2 });
 		expect(claude.previous).toEqual({
-			notionalCost: 0,
-			tokens: 0,
-			responses: 0,
+			notionalCost: 0.5,
+			tokens: 10,
+			responses: 1,
 		});
+		expect(codex.previous).toEqual({
+			notionalCost: 0.5,
+			tokens: 10,
+			responses: 1,
+		});
+		expect(servedPayload(r, "30d", "opencode").previous.responses).toBe(0);
 	});
 
 	it("keeps listing every source when one is chosen, so the page can still offer the others", async () => {

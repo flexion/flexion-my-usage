@@ -11,11 +11,7 @@ import {
 	type ModelTotals,
 } from "./aggregate.js";
 import type { PricedRow } from "./pricing.js";
-import {
-	periodTotals,
-	TOP_SESSIONS,
-	unpricedModels,
-} from "./usage-payload.js";
+import { periodTotals, TOP_SESSIONS, unpricedModels } from "./usage-payload.js";
 
 // Every test runs in one fixed zone that observes daylight saving, never the machine's own. On a
 // UTC runner local days and UTC days coincide, so a bucketing that wrongly used UTC days would
@@ -1268,7 +1264,12 @@ describe("aggregateSessions", () => {
 				model: "dear",
 				provider: "other",
 				notionalCost: 4,
-				tokens: { input: 5 },
+				tokens: { input: 20 },
+			}),
+			inSession("s1", {
+				model: "aaa",
+				notionalCost: 1,
+				tokens: { input: 10 },
 			}),
 			inSession("s1", {
 				model: "free",
@@ -1287,7 +1288,8 @@ describe("aggregateSessions", () => {
 			]),
 		).toEqual([
 			["anthropic", "dear", 1, 20, 0, 4],
-			["other", "dear", 1, 5, 0, 4],
+			["other", "dear", 1, 20, 0, 4],
+			["anthropic", "aaa", 1, 10, 0, 1],
 			["anthropic", "cheap", 1, 10, 0, 1],
 			["anthropic", "free", 1, 7, 7, 0],
 		]);

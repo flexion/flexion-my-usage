@@ -12,10 +12,7 @@ import { SessionsSection } from "./SessionsSection";
 
 afterEach(cleanup);
 
-const model = (
-	name: string,
-	over: Partial<ModelTotals> = {},
-): ModelTotals => ({
+const model = (name: string, over: Partial<ModelTotals> = {}): ModelTotals => ({
 	provider: "p",
 	model: name,
 	responses: 1,
@@ -122,15 +119,7 @@ describe("SessionsSection", () => {
 				"2.50M",
 				"$7.50",
 			],
-			[
-				"2026-09-18 14:30",
-				"codex",
-				"unknown",
-				"GAMMA",
-				"3",
-				"900",
-				"$0.25",
-			],
+			["2026-09-18 14:30", "codex", "unknown", "GAMMA", "3", "900", "$0.25"],
 		]);
 	});
 
@@ -157,9 +146,7 @@ describe("SessionsSection", () => {
 
 	describe("the session drawer", () => {
 		const open = (row: number) => {
-			const button = within(bodyRows()[row] as HTMLElement).getByRole(
-				"button",
-			);
+			const button = within(bodyRows()[row] as HTMLElement).getByRole("button");
 			button.focus();
 			fireEvent.click(button);
 			return button;
@@ -188,7 +175,9 @@ describe("SessionsSection", () => {
 		it("opens from a click anywhere on the row", () => {
 			renderSection();
 			fireEvent.click(bodyRows()[1] as HTMLElement);
-			expect(screen.getByRole("dialog", { name: "Session ses_small" })).toBeTruthy();
+			expect(
+				screen.getByRole("dialog", { name: "Session ses_small" }),
+			).toBeTruthy();
 		});
 
 		it("swaps to another session, and closes when the open one is clicked again", () => {

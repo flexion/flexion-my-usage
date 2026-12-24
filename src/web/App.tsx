@@ -24,6 +24,7 @@ import { ExportSection } from "./views/ExportSection";
 import { LatencySection } from "./views/LatencySection";
 import { ModelTableSection } from "./views/ModelTableSection";
 import { ProjectsSection } from "./views/ProjectsSection";
+import { SessionsSection } from "./views/SessionsSection";
 import { SkillsSection } from "./views/SkillsSection";
 import { UnpricedSection } from "./views/UnpricedSection";
 import { UsageKpis } from "./views/UsageKpis";
@@ -79,6 +80,7 @@ function Dashboard({
 		skills,
 		latency,
 		projects,
+		sessions,
 		breakdown,
 		skipped,
 	} = payload;
@@ -112,6 +114,11 @@ function Dashboard({
 			/>
 			<UnpricedSection models={unpricedModels(days)} labelFor={labelFor} />
 			<ProjectsSection projects={projects} windowLabel={windowLabel(window)} />
+			<SessionsSection
+				sessions={sessions}
+				labelFor={labelFor}
+				windowLabel={windowLabel(window)}
+			/>
 			<EfficiencySection mix={efficiency} windowLabel={windowLabel(window)} />
 			<SkillsSection
 				skills={skills}

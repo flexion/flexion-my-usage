@@ -278,6 +278,27 @@ export interface ProjectTotals {
 	notionalCost: number;
 }
 
+/** How many sessions the Sessions section lists: the window's costliest. */
+export const TOP_SESSIONS = 10;
+
+/**
+ * One session's use in the window (myusage-gow.22): the responses it made inside the window,
+ * never its messages. A session is one source's session id.
+ */
+export interface SessionTotals {
+	sessionId: string;
+	source: string;
+	/** The folder of its earliest response that has one, or UNKNOWN_PROJECT. */
+	project: string;
+	/** When its earliest response in the window completed, as an ISO 8601 timestamp. */
+	start: string;
+	responses: number;
+	tokens: number;
+	notionalCost: number;
+	/** Each model it used, with that model's share of the figures above; costliest first. */
+	models: ModelTotals[];
+}
+
 /**
  * One day's usage of one model from one source (myusage-gow.18): a row of the CSV export. The
  * five token buckets are kept apart (they are disjoint, see pricing.ts); `notionalCost` is the
@@ -326,6 +347,8 @@ export interface UsagePayload {
 	latency: LatencyUsage;
 	/** Where the window's usage came from, largest notional cost first (myusage-gow.17). */
 	projects: ProjectTotals[];
+	/** The window's costliest sessions, at most TOP_SESSIONS, costliest first (myusage-gow.22). */
+	sessions: SessionTotals[];
 	/**
 	 * The window's usage per day, source, provider and model, oldest day first, for the CSV export
 	 * (myusage-gow.18). Quiet days have no row, unlike `days`.

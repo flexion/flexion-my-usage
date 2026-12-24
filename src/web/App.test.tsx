@@ -222,7 +222,9 @@ describe("App", () => {
 		).toContain("code/app");
 		// The sessions table is fed this window's sessions.
 		const sessions = within(screen.getByRole("region", { name: "Sessions" }));
-		expect(sessions.getByRole("table").textContent).toContain("2026-09-01 09:05");
+		expect(sessions.getByRole("table").textContent).toContain(
+			"2026-09-01 09:05",
+		);
 		expect(sessions.getByRole("table").textContent).toContain("code/app");
 		// Nothing skipped, so no callout.
 		expect(screen.queryByRole("status")).toBeNull();

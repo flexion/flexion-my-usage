@@ -90,6 +90,26 @@ function roundedPaths(container: HTMLElement): Element[] {
 	return [...container.querySelectorAll(".recharts-bar-rectangle path")];
 }
 
+/** The legend's swatch colors, in legend order. */
+function swatchesOf(legend: HTMLElement): (string | null)[] {
+	return [...legend.querySelectorAll("[data-swatch]")].map((el) =>
+		el.getAttribute("data-swatch"),
+	);
+}
+
+/** Each bar layer's fill, in series order; a layer's drawn segments must all agree. */
+function layerFills(container: HTMLElement): (string | null)[] {
+	return [...container.querySelectorAll(".recharts-bar")].map((layer) => {
+		const fills = new Set(
+			[...layer.querySelectorAll(".recharts-bar-rectangle path")].map((p) =>
+				p.getAttribute("fill"),
+			),
+		);
+		expect(fills.size).toBe(1);
+		return [...fills][0] as string | null;
+	});
+}
+
 /** The x axis's drawn tick labels, left to right. */
 function xTicks(container: HTMLElement): string[] {
 	return [
@@ -342,17 +362,34 @@ describe("DailyCostSection", () => {
 		).toEqual(["Input", "Output", "Cache read", "Cache write", "Reasoning"]);
 		// Day one: input, output, cache read. Day two: input, cache write, reasoning. Day three is empty.
 		expect(barShapes(container).length).toBeGreaterThanOrEqual(6);
-		// The segments are drawn in the legend's colors, not the single accent bar's.
-		const swatches = [...legend.querySelectorAll("[data-swatch]")].map((el) =>
-			el.getAttribute("data-swatch"),
-		);
-		expect(new Set(swatches).size).toBe(5);
-		const fills = new Set(
-			[...container.querySelectorAll(".recharts-bar-rectangle path")].map((p) =>
-				p.getAttribute("fill"),
-			),
-		);
-		expect([...fills].sort()).toEqual([...swatches].sort());
+		// Each series' bar layer is drawn in the legend swatch at the same position, not the single
+		// accent bar's color.
+		expect(new Set(swatchesOf(legend)).size).toBe(5);
+		expect(layerFills(container)).toEqual(swatchesOf(legend));
+	});
+
+	it("colors a window without cache buckets by active rank, bar layer matching legend swatch", () => {
+		const noCache = [
+			day("2026-09-01", [totals("alpha", 1, 100)], {
+				input: 60,
+				output: 30,
+				reasoning: 10,
+			}),
+		];
+		const { container } = renderSection(noCache);
+		fireEvent.click(screen.getByRole("button", { name: "Tokens" }));
+		fireEvent.click(screen.getByRole("button", { name: "Total" }));
+		const legend = screen.getByRole("list", { name: "Legend" });
+		expect(
+			within(legend)
+				.getAllByRole("listitem")
+				.map((li) => li.textContent),
+		).toEqual(["Input", "Output", "Reasoning"]);
+		const swatches = swatchesOf(legend);
+		expect(new Set(swatches).size).toBe(3);
+		const fills = layerFills(container);
+		expect(fills).toEqual(swatches);
+		expect(fills[2]).toBe(swatches[2]);
 	});
 
 	it("a bucket-stack segment opens its day's detail, and clicking it again closes it", () => {

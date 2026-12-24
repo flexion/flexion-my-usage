@@ -5,7 +5,7 @@ import type { DayBucket, TokenBuckets } from "../../usage-payload";
 import type { SeriesRow } from "./modelStacks";
 
 /** Stacking order, bottom to top. Their sum is the day's token total. */
-export const TOKEN_BUCKET_KEYS = [
+const TOKEN_BUCKET_KEYS = [
 	"input",
 	"output",
 	"cacheRead",
@@ -13,7 +13,7 @@ export const TOKEN_BUCKET_KEYS = [
 	"reasoning",
 ] as const satisfies readonly (keyof TokenBuckets)[];
 
-export type TokenBucketKey = (typeof TOKEN_BUCKET_KEYS)[number];
+type TokenBucketKey = (typeof TOKEN_BUCKET_KEYS)[number];
 
 const LABELS: Record<TokenBucketKey, string> = {
 	input: "Input",

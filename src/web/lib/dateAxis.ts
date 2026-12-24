@@ -7,8 +7,9 @@
 
 /**
  * How many regular grid ticks one axis gets: what a ~700px chart fits before labels touch. Month
- * boundaries (and the window's first tick) are kept on top of the grid, so an axis can show up
- * to 3 more.
+ * starts are kept on top of the grid, and a grid tick within the clearance of one is dropped
+ * (the window's first tick is an ordinary grid tick, so it can go too). A 90-day window shows at
+ * most one tick more than this, which the sweep in dateAxis.test.ts pins.
  */
 export const MAX_AXIS_TICKS = 12;
 

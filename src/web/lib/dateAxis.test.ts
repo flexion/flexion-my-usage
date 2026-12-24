@@ -113,7 +113,7 @@ describe("dateAxis", () => {
 		for (let offset = 0; offset < 365; offset++) {
 			const days = daysFrom("2026-01-01", 455).slice(offset, offset + 90);
 			const ticks = dateAxis(days).ticks;
-			expect(ticks.length).toBeLessThanOrEqual(MAX_AXIS_TICKS + 3);
+			expect(ticks.length).toBeLessThanOrEqual(MAX_AXIS_TICKS + 1);
 			const at = ticks.map((t) => days.indexOf(t));
 			for (let i = 1; i < at.length; i++) {
 				expect(

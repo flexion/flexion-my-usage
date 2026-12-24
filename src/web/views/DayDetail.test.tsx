@@ -243,6 +243,7 @@ describe("DayDetail", () => {
 				labelFor={modelLabeler([DAY])}
 				onClose={() => {}}
 				fallbackFocus={{ current: input }}
+				keepFocusOnFallback
 			/>,
 		);
 		expect(document.activeElement).toBe(input);

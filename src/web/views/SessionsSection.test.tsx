@@ -1,0 +1,316 @@
+// @vitest-environment jsdom
+import {
+	cleanup,
+	fireEvent,
+	render,
+	screen,
+	within,
+} from "@testing-library/react";
+import { StrictMode } from "react";
+import { afterEach, describe, expect, it } from "vitest";
+import type { ModelTotals, SessionTotals } from "../../usage-payload";
+import { SessionsSection } from "./SessionsSection";
+
+afterEach(cleanup);
+
+const model = (name: string, over: Partial<ModelTotals> = {}): ModelTotals => ({
+	provider: "p",
+	model: name,
+	responses: 1,
+	tokens: 1,
+	unpricedTokens: 0,
+	notionalCost: 0,
+	...over,
+});
+
+const session = (
+	sessionId: string,
+	over: Partial<SessionTotals> = {},
+): SessionTotals => ({
+	sessionId,
+	source: "claude",
+	project: "/home/me/code/app",
+	start: new Date(2026, 8, 19, 9, 5).toISOString(),
+	responses: 1,
+	tokens: 1,
+	notionalCost: 0,
+	models: [model("alpha")],
+	...over,
+});
+
+const SESSIONS: SessionTotals[] = [
+	session("ses_big", {
+		source: "claude",
+		project: "/home/me/deep/code/app",
+		start: new Date(2026, 8, 19, 9, 5).toISOString(),
+		responses: 1_234,
+		tokens: 2_500_000,
+		notionalCost: 7.5,
+		models: [
+			model("alpha", {
+				responses: 1_000,
+				tokens: 2_000_000,
+				unpricedTokens: 0,
+				notionalCost: 7,
+			}),
+			model("beta", {
+				responses: 234,
+				tokens: 500_000,
+				unpricedTokens: 500_000,
+				notionalCost: 0.5,
+			}),
+		],
+	}),
+	session("ses_small", {
+		source: "codex",
+		project: "unknown",
+		start: new Date(2026, 8, 18, 14, 30).toISOString(),
+		responses: 3,
+		tokens: 900,
+		notionalCost: 0.25,
+		models: [model("gamma", { responses: 3, tokens: 900, notionalCost: 0.25 })],
+	}),
+];
+
+// Brackets tell the page key (what labelFor receives) from the bare model name.
+const labelFor = (key: string) => `[${key}]`;
+
+const renderSection = (sessions: SessionTotals[] = SESSIONS) =>
+	render(
+		<SessionsSection
+			sessions={sessions}
+			labelFor={labelFor}
+			windowLabel="Last 30 days"
+		/>,
+	);
+
+const section = () => screen.getByRole("region", { name: "Sessions" });
+
+const bodyRows = () => screen.getAllByRole("row").slice(1);
+
+const cells = (row: HTMLElement) =>
+	within(row)
+		.getAllByRole("cell")
+		.map((cell) => cell.textContent);
+
+describe("SessionsSection", () => {
+	it("lists each session with its start, source, project, models, responses, tokens and cost", () => {
+		renderSection();
+		expect(screen.getByRole("heading", { name: "Sessions" })).toBeTruthy();
+		const rows = screen.getAllByRole("row");
+		expect(
+			within(rows[0] as HTMLElement)
+				.getAllByRole("columnheader")
+				.map((cell) => cell.textContent),
+		).toEqual([
+			"Start",
+			"Source",
+			"Project",
+			"Models",
+			"Responses",
+			"Tokens",
+			"Notional cost",
+		]);
+		expect(bodyRows().map(cells)).toEqual([
+			[
+				"2026-09-19 09:05",
+				"claude",
+				"code/app",
+				"[p/alpha], [p/beta]",
+				"1,234",
+				"2.50M",
+				"$7.50",
+			],
+			[
+				"2026-09-18 14:30",
+				"codex",
+				"unknown",
+				"[p/gamma]",
+				"3",
+				"900",
+				"$0.25",
+			],
+		]);
+	});
+
+	it("shows a project by its last two segments, with the full path on hover", () => {
+		renderSection();
+		const label = screen.getByText("code/app");
+		expect(label.getAttribute("title")).toBe("/home/me/deep/code/app");
+		expect(section().textContent).not.toContain("/home/me");
+	});
+
+	it("says there is nothing to show when the window has no sessions", () => {
+		renderSection([]);
+		expect(screen.queryByRole("table")).toBeNull();
+		expect(section().textContent).toContain(
+			"No usage recorded in this window.",
+		);
+	});
+
+	it("says what the table is over and that no message text is read", () => {
+		renderSection();
+		expect(section().textContent).toContain("Last 30 days");
+		expect(section().textContent).toContain("never message text");
+	});
+
+	describe("the session drawer", () => {
+		const open = (row: number) => {
+			const button = within(bodyRows()[row] as HTMLElement).getByRole("button");
+			button.focus();
+			fireEvent.click(button);
+			return button;
+		};
+
+		it("opens beside the table with the session's totals, source, project and models, each with its responses", () => {
+			renderSection();
+			expect(screen.queryByRole("dialog")).toBeNull();
+			open(0);
+			const dialog = screen.getByRole("dialog", { name: "Session ses_big" });
+			expect(
+				within(dialog).getByRole("heading", { level: 3 }).textContent,
+			).toBe("2026-09-19 09:05 - $7.50, 2.50M tokens, 1,234 responses");
+			expect(dialog.textContent).toContain(
+				"claude session ses_big in /home/me/deep/code/app",
+			);
+			expect(
+				within(within(dialog).getByRole("list", { name: "Models" }))
+					.getAllByRole("listitem")
+					.map((li) => li.textContent),
+			).toEqual([
+				"[p/alpha]1,000 responses2.00M tokens$7.00",
+				"[p/beta]234 responses500.0k tokens (500.0k unpriced)$0.50",
+			]);
+		});
+
+		it("opens from a click anywhere on the row", () => {
+			renderSection();
+			fireEvent.click(bodyRows()[1] as HTMLElement);
+			expect(
+				screen.getByRole("dialog", { name: "Session ses_small" }),
+			).toBeTruthy();
+		});
+
+		it("marks only the open row's button as expanded", () => {
+			renderSection();
+			const expanded = () =>
+				bodyRows().map((row) =>
+					within(row).getByRole("button").getAttribute("aria-expanded"),
+				);
+			expect(expanded()).toEqual(["false", "false"]);
+			open(0);
+			expect(expanded()).toEqual(["true", "false"]);
+			open(1);
+			expect(expanded()).toEqual(["false", "true"]);
+			open(1);
+			expect(expanded()).toEqual(["false", "false"]);
+		});
+
+		it("tells apart two sessions that share an id across sources", () => {
+			const sessions = [
+				session("ses_same", {
+					source: "claude",
+					start: new Date(2026, 8, 19, 9, 5).toISOString(),
+				}),
+				session("ses_same", {
+					source: "codex",
+					project: "/home/me/other",
+					start: new Date(2026, 8, 18, 14, 30).toISOString(),
+				}),
+			];
+			renderSection(sessions);
+			open(1);
+			expect(
+				bodyRows().map((row) =>
+					within(row).getByRole("button").getAttribute("aria-expanded"),
+				),
+			).toEqual(["false", "true"]);
+			expect(screen.getByRole("dialog").textContent).toContain(
+				"codex session ses_same in /home/me/other",
+			);
+		});
+
+		it("swaps to another session, and closes when the open one is clicked again", () => {
+			renderSection();
+			open(0);
+			open(1);
+			expect(screen.getAllByRole("dialog")).toHaveLength(1);
+			expect(screen.getByRole("dialog").getAttribute("aria-label")).toBe(
+				"Session ses_small",
+			);
+			open(1);
+			expect(screen.queryByRole("dialog")).toBeNull();
+		});
+
+		it("closes with its Close button and with Escape, each time returning focus to the row's button", () => {
+			renderSection();
+			const opener = open(0);
+			fireEvent.click(screen.getByRole("button", { name: "Close" }));
+			expect(screen.queryByRole("dialog")).toBeNull();
+			expect(document.activeElement).toBe(opener);
+			open(0);
+			expect(document.activeElement).toBe(
+				screen.getByRole("button", { name: "Close" }),
+			);
+			fireEvent.keyDown(document, { key: "Escape" });
+			expect(screen.queryByRole("dialog")).toBeNull();
+			expect(document.activeElement).toBe(opener);
+		});
+
+		it("returns focus to the row's button under StrictMode, which runs each effect twice", () => {
+			render(
+				<StrictMode>
+					<SessionsSection
+						sessions={SESSIONS}
+						labelFor={labelFor}
+						windowLabel="Last 30 days"
+					/>
+				</StrictMode>,
+			);
+			const opener = open(0);
+			expect(document.activeElement).toBe(
+				screen.getByRole("button", { name: "Close" }),
+			);
+			fireEvent.click(screen.getByRole("button", { name: "Close" }));
+			expect(screen.queryByRole("dialog")).toBeNull();
+			expect(document.activeElement).toBe(opener);
+		});
+
+		it("returns focus to the table when the drawer was opened by a click that focused nothing, rather than dropping it to the page", () => {
+			renderSection();
+			expect(document.activeElement).toBe(document.body);
+			fireEvent.click(bodyRows()[1] as HTMLElement);
+			fireEvent.keyDown(document, { key: "Escape" });
+			expect(screen.queryByRole("dialog")).toBeNull();
+			expect(document.activeElement).toBe(screen.getByRole("table"));
+		});
+
+		it("moves focus to Close when a click focused the table itself, as a browser does for a click on a cell, and returns it to the table on close", () => {
+			renderSection();
+			const table = screen.getByRole("table");
+			table.focus();
+			expect(document.activeElement).toBe(table);
+			fireEvent.click(bodyRows()[1] as HTMLElement);
+			expect(document.activeElement).toBe(
+				screen.getByRole("button", { name: "Close" }),
+			);
+			fireEvent.click(screen.getByRole("button", { name: "Close" }));
+			expect(document.activeElement).toBe(table);
+		});
+
+		it("is not offered for a session that is no longer in the list", () => {
+			// App unmounts the dashboard when the window changes, so this is the prop contract
+			// only: the drawer shows what the list says and nothing stale.
+			const view = renderSection();
+			open(0);
+			view.rerender(
+				<SessionsSection
+					sessions={[SESSIONS[1] as SessionTotals]}
+					labelFor={labelFor}
+					windowLabel="Last 7 days"
+				/>,
+			);
+			expect(screen.queryByRole("dialog")).toBeNull();
+		});
+	});
+});

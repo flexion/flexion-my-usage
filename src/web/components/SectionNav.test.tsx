@@ -21,6 +21,7 @@ describe("SectionNav", () => {
 			["By model", "#by-model"],
 			["Needs pricing", "#needs-pricing"],
 			["Projects", "#projects"],
+			["Sessions", "#sessions"],
 			["Efficiency", "#efficiency"],
 			["Skills", "#skills"],
 			["Response latency", "#latency"],

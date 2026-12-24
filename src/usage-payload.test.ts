@@ -76,6 +76,27 @@ describe("usagePayloadJson", () => {
 			projects: [
 				{ project: "/work/a", responses: 2, tokens: 30, notionalCost: 0.5 },
 			],
+			sessions: [
+				{
+					sessionId: "ses_1",
+					source: "claude",
+					project: "/work/a",
+					start: "2026-09-23T14:00:00.000Z",
+					responses: 2,
+					tokens: 30,
+					notionalCost: 0.5,
+					models: [
+						{
+							provider: "anthropic",
+							model: "m",
+							responses: 2,
+							tokens: 30,
+							unpricedTokens: 0,
+							notionalCost: 0.5,
+						},
+					],
+				},
+			],
 			breakdown: [
 				{
 					day: "2026-09-23",

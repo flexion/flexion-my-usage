@@ -1,0 +1,202 @@
+// Sessions for the window: the costliest few, each by when it started, which source and project
+// it ran in, the models it used and its responses, tokens and notional cost, as the forked
+// dashboard's person page listed its top sessions. A row opens that session in the same kind of
+// right-edge drawer as a day (components/Drawer.tsx): its models, each with how many responses it
+// made. Only a session's id, times, folder path and token counts are read, never message text.
+import {
+	type CSSProperties,
+	type RefObject,
+	useCallback,
+	useRef,
+	useState,
+} from "react";
+import type { SessionTotals } from "../../usage-payload";
+import { Card } from "../components/Card";
+import { Drawer } from "../components/Drawer";
+import { ModelList } from "../components/ModelList";
+import { SectionHeader } from "../components/SectionHeader";
+import { formatCurrency, formatInt, formatTokens } from "../lib/formatters";
+import { modelKey } from "../lib/modelStacks";
+import { projectLabel } from "../lib/projects";
+import { formatStart, sessionKey, sessionModelRows } from "../lib/sessions";
+import { SECTION_IDS } from "../sections";
+
+const TH: CSSProperties = {
+	padding: "0.5rem 0.75rem",
+	fontSize: "0.68rem",
+	fontWeight: 600,
+	letterSpacing: "0.06em",
+	textTransform: "uppercase",
+	color: "var(--color-text-subtle)",
+	borderBottom: "1px solid var(--color-border)",
+	textAlign: "right",
+};
+
+const TD: CSSProperties = {
+	padding: "0.55rem 0.75rem",
+	borderBottom: "1px solid var(--color-border)",
+	fontFamily: "var(--font-mono)",
+	fontSize: "0.8125rem",
+	textAlign: "right",
+};
+
+const LEFT: CSSProperties = { textAlign: "left" };
+
+const NOTE: CSSProperties = {
+	margin: "0.25rem 0 0",
+	fontSize: "0.75rem",
+	color: "var(--color-text-subtle)",
+};
+
+const OPEN_BUTTON: CSSProperties = {
+	background: "transparent",
+	border: 0,
+	padding: 0,
+	color: "inherit",
+	font: "inherit",
+	cursor: "pointer",
+	textDecoration: "underline dotted",
+};
+
+function SessionDetail({
+	session,
+	labelFor,
+	onClose,
+	fallbackFocus,
+}: {
+	session: SessionTotals;
+	labelFor: (key: string) => string;
+	onClose: () => void;
+	/** Where focus lands on close when a click on the row opened it without focusing anything. */
+	fallbackFocus: RefObject<HTMLElement | null>;
+}) {
+	return (
+		<Drawer
+			ariaLabel={`Session ${session.sessionId}`}
+			heading={
+				<>
+					<span style={{ fontFamily: "var(--font-mono)" }}>
+						{formatStart(session.start)}
+					</span>
+					{" - "}
+					{formatCurrency(session.notionalCost)}, {formatTokens(session.tokens)}{" "}
+					tokens, {formatInt(session.responses)} responses
+				</>
+			}
+			onClose={onClose}
+			fallbackFocus={fallbackFocus}
+		>
+			<p style={{ ...NOTE, margin: "0 0 0.75rem", overflowWrap: "anywhere" }}>
+				{session.source} session {session.sessionId} in {session.project}
+			</p>
+			<ModelList
+				models={sessionModelRows(session)}
+				labelFor={labelFor}
+				showResponses
+			/>
+		</Drawer>
+	);
+}
+
+export function SessionsSection({
+	sessions,
+	labelFor,
+	windowLabel,
+}: {
+	/** The window's costliest, as the data route sends them (see aggregateSessions). */
+	sessions: SessionTotals[];
+	labelFor: (key: string) => string;
+	windowLabel: string;
+}) {
+	const [selected, setSelected] = useState<string | null>(null);
+	const detail = sessions.find((session) => sessionKey(session) === selected);
+	const closeDetail = useCallback(() => setSelected(null), []);
+	// A click on the row, off its button, focuses nothing, so the table (focusable by script only)
+	// is where focus comes back to on close.
+	const table = useRef<HTMLTableElement>(null);
+	return (
+		<Card label="Sessions" id={SECTION_IDS.sessions}>
+			<SectionHeader title="Sessions" />
+			{sessions.length === 0 ? (
+				<p style={NOTE}>No usage recorded in this window.</p>
+			) : (
+				<>
+					<p style={NOTE}>
+						{windowLabel}: the costliest sessions, counting only the responses
+						inside the window. Click a row to see its models. Only a session's
+						id, times, folder path and token counts are read, never message
+						text. A model with no published price counts as $0 (see Needs
+						pricing).
+					</p>
+					<table
+						ref={table}
+						tabIndex={-1}
+						style={{
+							outline: "none",
+							width: "100%",
+							borderCollapse: "collapse",
+							marginTop: "0.75rem",
+						}}
+					>
+						<thead>
+							<tr>
+								<th style={{ ...TH, ...LEFT }}>Start</th>
+								<th style={{ ...TH, ...LEFT }}>Source</th>
+								<th style={{ ...TH, ...LEFT }}>Project</th>
+								<th style={{ ...TH, ...LEFT }}>Models</th>
+								<th style={TH}>Responses</th>
+								<th style={TH}>Tokens</th>
+								<th style={TH}>Notional cost</th>
+							</tr>
+						</thead>
+						<tbody>
+							{sessions.map((session) => {
+								const key = sessionKey(session);
+								return (
+									<tr
+										key={key}
+										onClick={() =>
+											setSelected((current) => (current === key ? null : key))
+										}
+										style={{ cursor: "pointer" }}
+									>
+										<td style={{ ...TD, ...LEFT }}>
+											<button
+												type="button"
+												aria-haspopup="dialog"
+												aria-expanded={key === selected}
+												style={OPEN_BUTTON}
+											>
+												{formatStart(session.start)}
+											</button>
+										</td>
+										<td style={{ ...TD, ...LEFT }}>{session.source}</td>
+										<td title={session.project} style={{ ...TD, ...LEFT }}>
+											{projectLabel(session.project)}
+										</td>
+										<td style={{ ...TD, ...LEFT }}>
+											{session.models
+												.map((model) => labelFor(modelKey(model)))
+												.join(", ")}
+										</td>
+										<td style={TD}>{formatInt(session.responses)}</td>
+										<td style={TD}>{formatTokens(session.tokens)}</td>
+										<td style={TD}>{formatCurrency(session.notionalCost)}</td>
+									</tr>
+								);
+							})}
+						</tbody>
+					</table>
+				</>
+			)}
+			{detail && (
+				<SessionDetail
+					session={detail}
+					labelFor={labelFor}
+					onClose={closeDetail}
+					fallbackFocus={table}
+				/>
+			)}
+		</Card>
+	);
+}

@@ -438,6 +438,7 @@ export function DailyCostSection({
 					labelFor={labelFor}
 					onClose={closeDetail}
 					fallbackFocus={dayInput}
+					keepFocusOnFallback
 				/>
 			)}
 		</Card>

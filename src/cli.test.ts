@@ -557,6 +557,46 @@ describe("runCli: the happy path", () => {
 		]);
 	});
 
+	it("serves each window's costliest sessions with their project, models and totals", async () => {
+		const at = (
+			name: string,
+			day: number,
+			extra: Partial<NormalizedUsageRow>,
+		): NormalizedUsageRow => ({
+			...row(name, 10),
+			timestamp: new Date(2026, 2, day, 12),
+			...extra,
+		});
+		const r = record({
+			now: () => new Date(2026, 2, 15, 13),
+			discover: async () => [HANDLE_A],
+			read: async () => [
+				at("a1", 15, { sessionId: "big", project: "/work/app" }),
+				at("a2", 14, { sessionId: "big", project: "/work/app" }),
+				at("b1", 15, { sessionId: "small" }),
+				at("o1", 1, { sessionId: "old", project: "/work/old" }), // mtd and 30d, not 7d
+			],
+		});
+		expect(await runCli([], r.deps)).toBe(EXIT_OK);
+		const summary = (window: UsageWindow) =>
+			servedPayload(r, window).sessions.map((entry) => [
+				entry.sessionId,
+				entry.project,
+				entry.responses,
+				entry.tokens,
+				entry.models.map((m) => m.model),
+			]);
+		expect(summary("7d")).toEqual([
+			["big", "/work/app", 2, 20, ["claude-sonnet-4-5"]],
+			["small", "unknown", 1, 10, ["claude-sonnet-4-5"]],
+		]);
+		expect(summary("30d").map((entry) => entry[0])).toEqual([
+			"big",
+			"old",
+			"small",
+		]);
+	});
+
 	it("serves each window's breakdown by day, source and model, for the CSV export", async () => {
 		const at = (
 			name: string,

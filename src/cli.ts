@@ -13,6 +13,7 @@ import {
 	aggregateDaily,
 	aggregateLatency,
 	aggregateProjects,
+	aggregateSessions,
 	aggregateSkills,
 	aggregateTokenMix,
 } from "./aggregate.js";
@@ -260,6 +261,7 @@ export async function runCli(
 				skills: aggregateSkills(priced, windowDayCount(window, now), now),
 				latency: aggregateLatency(priced, windowDayCount(window, now), now),
 				projects: aggregateProjects(priced, windowDayCount(window, now), now),
+				sessions: aggregateSessions(priced, windowDayCount(window, now), now),
 				breakdown: aggregateBreakdown(priced, windowDayCount(window, now), now),
 				planMonthlyPrice: options.plan,
 				skipped,

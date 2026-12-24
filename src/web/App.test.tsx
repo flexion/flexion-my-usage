@@ -294,7 +294,6 @@ describe("App", () => {
 				load={async () => ({
 					...PAYLOAD,
 					efficiency: { ...PAYLOAD.efficiency, responses: 5 },
-					skills: { ...PAYLOAD.skills, reportingResponses: 2 },
 				})}
 			/>,
 		);

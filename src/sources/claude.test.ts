@@ -319,7 +319,10 @@ describe("claudeSource.read", () => {
 				timestamp: "2026-03-04T05:06:07.000Z",
 				message: { id: "u", role: "user", content: "hi" },
 			}),
-			JSON.stringify({ type: "summary", message: { id: "s", usage: {} } }),
+			JSON.stringify({
+				...JSON.parse(assistantLine({ id: "s" })),
+				type: "summary",
+			}),
 			JSON.stringify({ type: "assistant" }),
 			JSON.stringify({
 				type: "assistant",
@@ -516,11 +519,16 @@ describe("claudeSource.read: skills", () => {
 			// An empty or non-string link is no link: this is a person's prompt.
 			userLine("a new prompt", { sourceToolUseID: "" }),
 			assistantLine({ id: "c" }),
+			assistantLine({ id: "e", content: [skillUse("xlsx")] }),
+			userLine("another prompt", { sourceToolUseID: 42 }),
+			assistantLine({ id: "d" }),
 		]);
 		expect(out).toEqual([
 			["a", undefined, ["pdf"]],
 			["b", "pdf", undefined],
 			["c", undefined, undefined],
+			["e", undefined, ["xlsx"]],
+			["d", undefined, undefined],
 		]);
 	});
 
@@ -626,7 +634,12 @@ describe("claudeSource.read: skills", () => {
 					{ type: "tool_use", id: "t4", name: "Skill", input: {} },
 					{ type: "tool_use", id: "t5", name: "Skill" },
 					{ type: "tool_use", name: "Skill", input: { skill: "no-id" } },
-					{ type: "text", name: "Skill", input: { skill: "text-block" } },
+					{
+						type: "text",
+						id: "t6",
+						name: "Skill",
+						input: { skill: "text-block" },
+					},
 					null,
 					"Skill",
 				],
@@ -641,7 +654,7 @@ describe("claudeSource.read: skills", () => {
 
 	it("reads a response whose content is not a list as having no invocations", async () => {
 		const out = await skillsOf([
-			assistantLine({ id: "a", content: "just a string" }),
+			assistantLine({ id: "a", content: skillUse("pdf") }),
 		]);
 		expect(out).toEqual([["a", undefined, undefined]]);
 	});

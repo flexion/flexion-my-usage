@@ -4,7 +4,7 @@
 // by their own tests - so the data handed to `serve` is the real payload the page fetches. No
 // process.argv, no process.exit, no real server, no real browser, no real opencode database, no
 // real frontend build.
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
 	type CliDeps,
 	EXIT_FAILURE,
@@ -1641,5 +1641,124 @@ describe("runCli: a response copied across transcripts (myusage-gow.9)", () => {
 		await runCli([], r.deps);
 
 		expect(priced.map((x) => x.source)).toEqual(["claude", "opencode"]);
+	});
+});
+
+// Live refresh (myusage-gow.28): the page polls the version route; the server answers it with the
+// newest usage timestamp per source, and when new usage has landed since the last look, the data
+// route has caught up by the time the version shows it. Nothing is watched: sources are looked at
+// again only when the page asks.
+describe("runCli: the change check", () => {
+	const NOW = new Date(2026, 2, 15, 13);
+	const T1 = new Date(2026, 2, 15, 9);
+	const T2 = new Date(2026, 2, 15, 11);
+	const T3 = new Date(2026, 2, 15, 12);
+	const atTime = (
+		name: string,
+		source: string,
+		timestamp: Date,
+	): NormalizedUsageRow => ({ ...row(name, 10), source, timestamp });
+	const versionOf = (r: Recorded): Record<string, string> =>
+		JSON.parse(r.served?.site.version() ?? "null") as Record<string, string>;
+	const reads = (r: Recorded) =>
+		r.calls.filter((c) => c.startsWith("read ")).length;
+
+	it("reports the newest response time of each source, from the scan", async () => {
+		const r = record({
+			now: () => NOW,
+			discover: async () => [HANDLE_A],
+			read: async () => [
+				atTime("c1", "claude", T1),
+				atTime("c2", "claude", T2),
+				atTime("o1", "opencode", T1),
+			],
+		});
+		expect(await runCli([], r.deps)).toBe(EXIT_OK);
+		expect(versionOf(r)).toEqual({
+			claude: T2.toISOString(),
+			opencode: T1.toISOString(),
+		});
+	});
+
+	it("reports no sources, not a failure, when nothing was read", async () => {
+		const r = record({
+			now: () => NOW,
+			discover: async () => [HANDLE_A],
+			read: async () => [],
+		});
+		expect(await runCli([], r.deps)).toBe(EXIT_OK);
+		expect(versionOf(r)).toEqual({});
+	});
+
+	it("looks at the sources again when asked, and the data route has caught up once the version moves", async () => {
+		const landed: NormalizedUsageRow[] = [atTime("c1", "claude", T1)];
+		const r = record({
+			now: () => NOW,
+			discover: async () => [HANDLE_A],
+			read: async () => [...landed],
+		});
+		expect(await runCli([], r.deps)).toBe(EXIT_OK);
+		const before = versionOf(r);
+		expect(before).toEqual({ claude: T1.toISOString() });
+		const responses = () =>
+			servedPayload(r).days.reduce((n, day) => n + day.responses, 0);
+		expect(responses()).toBe(1);
+
+		landed.push(atTime("c2", "claude", T3), atTime("x1", "codex", T2));
+		await vi.waitFor(() =>
+			expect(versionOf(r)).toEqual({
+				claude: T3.toISOString(),
+				codex: T2.toISOString(),
+			}),
+		);
+		// The page refetches on seeing that: what it gets already holds the new usage.
+		expect(responses()).toBe(3);
+		expect(servedPayload(r).sources).toEqual(["claude", "codex"]);
+	});
+
+	it("does not look at the sources until the page asks: nothing is watched or polled by the server", async () => {
+		const r = record({
+			now: () => NOW,
+			discover: async () => [HANDLE_A],
+			read: async () => [atTime("c1", "claude", T1)],
+		});
+		expect(await runCli([], r.deps)).toBe(EXIT_OK);
+		const scanned = reads(r);
+		await new Promise((resolve) => setTimeout(resolve, 50));
+		servedPayload(r);
+		expect(reads(r)).toBe(scanned);
+	});
+
+	it("runs one rescan for a burst of checks, not one each", async () => {
+		const r = record({
+			now: () => NOW,
+			discover: async () => [HANDLE_A],
+			read: async () => [atTime("c1", "claude", T1)],
+		});
+		expect(await runCli([], r.deps)).toBe(EXIT_OK);
+		const scanned = reads(r);
+		versionOf(r);
+		versionOf(r);
+		versionOf(r);
+		await new Promise((resolve) => setTimeout(resolve, 50));
+		expect(reads(r)).toBe(scanned + 1);
+	});
+
+	it("keeps the last good answer when a later scan fails", async () => {
+		let fail = false;
+		const r = record({
+			now: () => NOW,
+			discover: async () => [HANDLE_A],
+			read: async () => {
+				if (fail) throw new Error("database is locked");
+				return [atTime("c1", "claude", T1)];
+			},
+		});
+		expect(await runCli([], r.deps)).toBe(EXIT_OK);
+		fail = true;
+		versionOf(r);
+		await new Promise((resolve) => setTimeout(resolve, 50));
+		expect(versionOf(r)).toEqual({ claude: T1.toISOString() });
+		expect(servedPayload(r).days.reduce((n, d) => n + d.responses, 0)).toBe(1);
 	});
 });

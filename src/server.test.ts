@@ -18,6 +18,7 @@ import {
 	type Site,
 	startServer,
 } from "./server.js";
+import { VERSION_PATH } from "./usage-version.js";
 import type { DateRange, UsageWindow } from "./usage-window.js";
 
 // Non-ASCII on purpose: content-length must be the byte length, not the character count.
@@ -33,6 +34,8 @@ function dataFor(window: UsageWindow, source: string | null = null): string {
 	return `{"days":[],${named}"window":"${window}","skipped":{"skipped":0,"total":0}}`;
 }
 const DATA = dataFor("30d");
+// The change check's body: the newest timestamp per source (see usage-version.ts).
+const VERSION = '{"claude":"2026-03-15T10:00:00.000Z"}';
 const SITE: Site = {
 	files: new Map([
 		[
@@ -48,6 +51,7 @@ const SITE: Site = {
 		],
 	]),
 	data: dataFor,
+	version: () => VERSION,
 	// A fixed clock: a range is checked against today, and today must not move under a test.
 	now: () => new Date(2026, 2, 15, 22, 30),
 };
@@ -576,6 +580,7 @@ describe("reply: custom date range", () => {
 				asked.push([window, source]);
 				return JSON.stringify({ window, source });
 			},
+			version: SITE.version,
 			now: SITE.now,
 		};
 		return { site, asked };
@@ -657,5 +662,88 @@ describe("reply: custom date range", () => {
 		);
 		// The 403, not the range's own 400: the Host is refused first.
 		expect(r.status).toBe(403);
+	});
+});
+
+// The change check (myusage-gow.28): a route the page polls to learn whether new usage landed,
+// answering with the newest timestamp per source and none of the aggregation the data route does.
+describe("reply: version route", () => {
+	// A site whose data route must never be reached: the check is meant to be cheap.
+	const cheapSite: Site = {
+		...SITE,
+		data: () => {
+			throw new Error("the version route must not build the payload");
+		},
+	};
+
+	it("answers with the site's version as JSON, no-store, without building the payload", () => {
+		const r = reply("GET", VERSION_PATH, OK_HOST, cheapSite);
+		expect(r.status).toBe(200);
+		expect(text(r)).toBe(VERSION);
+		expect(r.headers["content-type"]).toBe("application/json; charset=utf-8");
+		expect(r.headers["cache-control"]).toBe("no-store");
+		expect(r.headers["x-content-type-options"]).toBe("nosniff");
+		expect(r.headers["content-length"]).toBe(
+			String(Buffer.byteLength(VERSION)),
+		);
+		expect(r.headers["content-security-policy"]).toBeUndefined();
+	});
+
+	it("asks the site afresh on every request, never a held answer", () => {
+		let n = 0;
+		const site: Site = { ...SITE, version: () => `{"claude":"t${++n}"}` };
+		expect(text(reply("GET", VERSION_PATH, OK_HOST, site))).toBe(
+			'{"claude":"t1"}',
+		);
+		expect(text(reply("GET", VERSION_PATH, OK_HOST, site))).toBe(
+			'{"claude":"t2"}',
+		);
+	});
+
+	it("a HEAD has the same headers, with the full content-length, and no body", () => {
+		const get = reply("GET", VERSION_PATH, OK_HOST, SITE);
+		const head = reply("HEAD", VERSION_PATH, OK_HOST, SITE);
+		expect(head.status).toBe(200);
+		expect(head.headers).toEqual(get.headers);
+		expect(head.body.length).toBe(0);
+	});
+
+	it("ignores the query string: a window or a bad custom range is the data route's business", () => {
+		const r = reply(
+			"GET",
+			`${VERSION_PATH}?window=custom&from=bad&to=worse&source=claude`,
+			OK_HOST,
+			cheapSite,
+		);
+		expect(r.status).toBe(200);
+		expect(text(r)).toBe(VERSION);
+	});
+
+	it("leaves the data route as it was", () => {
+		const r = reply("GET", `${DATA_PATH}?window=30d`, OK_HOST, SITE);
+		expect(text(r)).toBe(DATA);
+		expect(reply("GET", `${VERSION_PATH}/`, OK_HOST, SITE).status).toBe(404);
+	});
+
+	it("keeps the Host and method checks: 403 off-origin, 405 for a POST", () => {
+		expect(reply("GET", VERSION_PATH, "evil.example", SITE).status).toBe(403);
+		const post = reply("POST", VERSION_PATH, OK_HOST, SITE);
+		expect(post.status).toBe(405);
+		expect(post.headers.allow).toBe("GET, HEAD");
+	});
+
+	it("is served over a real socket", async () => {
+		const server = await startServer(SITE, {
+			host: LOOPBACK_HOST,
+			port: 0,
+			signals: new EventEmitter(),
+		});
+		try {
+			const res = await fetch(`${server.url.slice(0, -1)}${VERSION_PATH}`);
+			expect(res.status).toBe(200);
+			expect(await res.text()).toBe(VERSION);
+		} finally {
+			await server.close();
+		}
 	});
 });

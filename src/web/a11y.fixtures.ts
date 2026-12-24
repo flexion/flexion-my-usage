@@ -3,33 +3,61 @@
 //
 // What axe can't do here: `color-contrast` needs real layout and computed styles, which jsdom
 // doesn't have, so that rule is switched off and text contrast is checked as arithmetic on the
-// CSS tokens instead (lib/contrast.ts and its test).
+// CSS tokens instead (lib/contrast.fixtures.ts and web-theme.test.ts).
 import axe from "axe-core";
 import { expect } from "vitest";
 import type { DayBucket, UsagePayload } from "../usage-payload";
 
 /**
- * Every axe violation under `root`, one readable line each ("rule: what's wrong [selector]"),
- * so a failing test names the element. Empty means clean.
+ * What jsdom lacks that an axe rule needs. Without `elementFromPoint`, `aria-hidden-focus` (a
+ * focusable element inside aria-hidden content, WCAG 4.1.2) throws inside axe and reports
+ * "incomplete" instead of a verdict; a null hit-test is the honest answer in a page with no
+ * layout, and is all that rule's modal check asks for.
  */
-async function axeViolations(
-	root: Element,
-	{ wholePage = false }: { wholePage?: boolean } = {},
-): Promise<string[]> {
+function polyfillForAxe(): void {
+	if (typeof document.elementFromPoint !== "function") {
+		document.elementFromPoint = () => null;
+	}
+}
+
+/**
+ * Every axe violation under `root`, one readable line each ("rule: what's wrong [selector]"), so
+ * a failing test names the element, plus a line for each rule that errored out instead of giving
+ * a verdict (axe files those under `incomplete` with an `error-occurred` check, so a rule that
+ * can't run in jsdom would otherwise pass silently). Empty means clean.
+ */
+async function axeViolations(root: Element): Promise<string[]> {
+	polyfillForAxe();
 	const results = await axe.run(root, {
 		rules: {
+			// Needs real layout and computed styles, which jsdom doesn't have; contrast is checked
+			// as arithmetic on the CSS tokens instead (lib/contrast.fixtures.ts, web-theme.test.ts).
 			"color-contrast": { enabled: false },
-			// A fragment under test is not a whole page: landmarks and the page title are the
-			// whole-page tests' business (see a11y.test.tsx), not each section's.
-			region: { enabled: wholePage },
+			// Detects icon-font ligatures by drawing text on a canvas, which jsdom doesn't have
+			// (getContext is null). The one thing it would check - a control's accessible name
+			// starting with its visible text - has a behavior test (a11y.test.tsx, "keyboard").
+			"label-content-name-mismatch": { enabled: false },
 		},
 	});
-	return results.violations.flatMap((violation) =>
+	const errored = results.incomplete.flatMap((rule) =>
+		rule.nodes
+			.filter((node) =>
+				[...node.any, ...node.all, ...node.none].some(
+					(check) => check.id === "error-occurred",
+				),
+			)
+			.map(
+				(node) =>
+					`${rule.id}: did not run (error-occurred) [${node.target.join(" ")}]`,
+			),
+	);
+	const violations = results.violations.flatMap((violation) =>
 		violation.nodes.map(
 			(node) =>
 				`${violation.id}: ${violation.help} [${node.target.join(" ")}] ${node.html}`,
 		),
 	);
+	return [...violations, ...errored];
 }
 
 const NO_BUCKETS = {
@@ -197,13 +225,10 @@ export const FULL_PAYLOAD: UsagePayload = {
 };
 
 /**
- * Fails, naming each offending element, when axe finds a violation under `root`. Importing
- * vitest here is also what marks this file test-only for the fixtures guard (a `.tsx` test
- * referencing it is not something that guard reads).
+ * Fails, naming each offending element, when axe finds a violation under `root` or a rule could
+ * not run. Importing vitest here is also what marks this file test-only for the fixtures guard (a
+ * `.tsx` test referencing it is not something that guard reads).
  */
-export async function expectNoAxeViolations(
-	root: Element,
-	options: { wholePage?: boolean } = {},
-): Promise<void> {
-	expect(await axeViolations(root, options)).toEqual([]);
+export async function expectNoAxeViolations(root: Element): Promise<void> {
+	expect(await axeViolations(root)).toEqual([]);
 }

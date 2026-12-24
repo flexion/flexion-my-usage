@@ -17,8 +17,8 @@ import type {
 	SourceTotals,
 	TokenBuckets,
 } from "../../usage-payload";
+import { OTHER_COLOR, STACK_COLORS } from "../lib/chartTheme";
 import { modelKey, modelLabeler } from "../lib/modelStacks";
-import { OTHER_COLOR, STACK_COLORS } from "../lib/stackedSeries";
 import { DailyCostSection, RoundedBar } from "./DailyCostSection";
 
 afterEach(cleanup);
@@ -254,12 +254,8 @@ describe("DailyCostSection", () => {
 
 	it("a bar click has no focusable opener, so focus goes to Close and closing puts it on the date input", () => {
 		const { container } = renderSection();
-		// Focus on an SVGElement (the chart's root svg was a tab stop once, and a click on a bar
-		// can leave focus on one) must not count as an opener to return to.
-		const svg = container.querySelector("svg.recharts-surface") as SVGElement;
-		svg.setAttribute("tabindex", "0");
-		svg.focus();
-		expect(document.activeElement).toBe(svg);
+		// Nothing in the chart takes focus, so a click on a bar leaves it on the page body.
+		expect(document.activeElement).toBe(document.body);
 		fireEvent.click(barShapes(container)[0] as Element);
 		expect(document.activeElement).toBe(
 			screen.getByRole("button", { name: "Close" }),

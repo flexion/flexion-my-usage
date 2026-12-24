@@ -1,12 +1,6 @@
-// WCAG 2.x contrast arithmetic, for checking the page's colour tokens against AA without a
+// Test support: WCAG 2.x contrast arithmetic, for checking the page's colour tokens against AA without a
 // browser: axe's own `color-contrast` rule needs real layout, which jsdom doesn't have. Plain data
 // in, plain data out. The page has one theme (dark, see index.css), so this is checked once.
-
-/** AA for normal-size text (WCAG 1.4.3). */
-export const AA_TEXT = 4.5;
-
-/** AA for graphics and UI component boundaries (WCAG 1.4.11). */
-export const AA_GRAPHIC = 3;
 
 export type Rgb = [number, number, number];
 
@@ -37,7 +31,10 @@ export function contrastRatio(foreground: string, background: string): number {
 	return (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
 }
 
-/** The `--name: value;` declarations of the first rule that has any, as name -> value. */
+/**
+ * Every `--name: value;` declaration in the stylesheet, from every rule, as name -> value. A name
+ * declared twice keeps its later value.
+ */
 export function cssTokens(css: string): Record<string, string> {
 	const tokens: Record<string, string> = {};
 	for (const [, name, value] of css.matchAll(/(--[\w-]+)\s*:\s*([^;]+);/g)) {

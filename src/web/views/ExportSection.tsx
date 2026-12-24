@@ -6,6 +6,7 @@ import type { CSSProperties } from "react";
 import type { UsageRow } from "../../usage-payload";
 import { Card } from "../components/Card";
 import { SectionHeader } from "../components/SectionHeader";
+import { ON_ACCENT } from "../lib/chartTheme";
 import { usageCsv } from "../lib/csv";
 import { SECTION_IDS } from "../sections";
 
@@ -49,7 +50,7 @@ export function ExportSection({
 							fontWeight: 500,
 							fontFamily: "var(--font-sans)",
 							background: "var(--color-accent)",
-							color: "#fff",
+							color: ON_ACCENT,
 							border: "none",
 							borderRadius: "var(--radius-md)",
 							cursor: "pointer",

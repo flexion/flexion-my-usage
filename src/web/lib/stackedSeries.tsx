@@ -6,8 +6,7 @@ import { OTHER_COLOR, STACK_COLORS } from "./chartTheme";
 import { OTHER_KEY } from "./modelStacks";
 
 // The palette lives in chartTheme.ts (plain TS, so the contrast test can import it from the Node
-// half of the repo); it stays importable from here.
-export { OTHER_COLOR, STACK_COLORS };
+// half of the repo).
 
 /** OTHER_COLOR for the Other stack, else a hue keyed by rank among the named keys. */
 export function stackColorFor(key: string, namedKeys: string[]): string {

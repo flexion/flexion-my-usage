@@ -10,10 +10,14 @@ import {
 	waitFor,
 	within,
 } from "@testing-library/react";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { UsagePayload } from "../usage-payload";
-import { App } from "./App";
+import { App, announcement } from "./App";
 import { expectNoAxeViolations, FULL_PAYLOAD } from "./a11y.fixtures.js";
+
+// Each case renders the whole page and runs axe over every node of it; under a parallel coverage
+// run that came within a second of the default 5s.
+vi.setConfig({ testTimeout: 20_000 });
 
 beforeEach(() => {
 	window.history.replaceState(null, "", "/");
@@ -56,7 +60,7 @@ async function renderApp(payload: UsagePayload = FULL_PAYLOAD) {
 }
 
 const clean = (view: { container: HTMLElement }) =>
-	expectNoAxeViolations(view.container, { wholePage: true });
+	expectNoAxeViolations(view.container);
 
 const press = (name: string, scope: HTMLElement = document.body) =>
 	fireEvent.click(within(scope).getByRole("button", { name }));
@@ -66,10 +70,48 @@ const section = (name: string) => screen.getByRole("region", { name });
 describe("accessibility (axe)", () => {
 	it("fails on a real violation, so a clean run means something", async () => {
 		const bad = render(<button type="button" />);
-		await expect(expectNoAxeViolations(bad.container)).rejects.toHaveProperty(
+		await expect(clean(bad)).rejects.toHaveProperty(
 			"actual",
-			[expect.stringContaining("button-name")],
+			expect.arrayContaining([expect.stringContaining("button-name")]),
 		);
+	});
+
+	it("checks for a focusable element inside aria-hidden content (the rule jsdom can't run unaided)", async () => {
+		const bad = render(
+			<main>
+				<div aria-hidden="true">
+					<button type="button">hidden but focusable</button>
+				</div>
+			</main>,
+		);
+		await expect(clean(bad)).rejects.toHaveProperty(
+			"actual",
+			expect.arrayContaining([expect.stringContaining("aria-hidden-focus")]),
+		);
+	});
+
+	it("fails, rather than passes, when a rule errors out instead of giving a verdict", async () => {
+		const real = document.elementFromPoint;
+		document.elementFromPoint = () => {
+			throw new Error("no layout here");
+		};
+		try {
+			const view = render(
+				<main>
+					<div aria-hidden="true">
+						<button type="button">x</button>
+					</div>
+				</main>,
+			);
+			await expect(clean(view)).rejects.toHaveProperty(
+				"actual",
+				expect.arrayContaining([
+					expect.stringContaining("aria-hidden-focus: did not run"),
+				]),
+			);
+		} finally {
+			document.elementFromPoint = real;
+		}
 	});
 
 	it("the loading page", async () => {
@@ -234,6 +276,9 @@ describe("text alternatives for the charts", () => {
 			"Input",
 			"Total",
 		]);
+		expect(chartImage(daily).getAttribute("aria-label")).toMatch(
+			/^Daily Tokens by token type, 3 days/,
+		);
 	});
 
 	it("the distribution histogram says what it shows, and its table has every bin", async () => {
@@ -247,17 +292,70 @@ describe("text alternatives for the charts", () => {
 		expect(rows.slice(1).map((row) => row[1])).toEqual(["0", "2"]);
 	});
 
-	it("no chart is a keyboard stop of its own, in any mode", async () => {
+	it("the distribution histogram in Tokens says so, and its table's rows are headed by their range", async () => {
+		await renderApp();
+		press("Tokens", section("Cost distribution by day"));
+		const distribution = section("Tokens distribution by day");
+		expect(
+			within(distribution)
+				.getByRole("img", { name: /^Tokens distribution/ })
+				.getAttribute("aria-label"),
+		).toMatch(
+			/^Tokens distribution by day: a histogram of 2 days with usage, median /,
+		);
+		const rows = tableOf(distribution, "Tokens distribution by day data table");
+		expect(rows[0]).toEqual(["Token range", "Days"]);
+		const details = within(distribution)
+			.getByText("Tokens distribution by day data table")
+			.closest("details") as HTMLElement;
+		const heads = within(details).getAllByRole("rowheader");
+		expect(heads.length).toBe(rows.length - 1);
+		expect(heads.map((head) => head.textContent)).toEqual(
+			rows.slice(1).map((row) => row[0]),
+		);
+	});
+
+	it("no chart is a keyboard stop of its own, in any stack, measure or shape", async () => {
 		const view = await renderApp();
 		const daily = section("Daily Cost");
-		const stops = () =>
-			view.container.querySelectorAll("svg[tabindex], svg[role='application']");
-		expect(stops().length).toBe(0);
-		press("By source", daily);
-		press("Pie", daily);
-		expect(stops().length).toBe(0);
-		press("By model", daily);
-		expect(stops().length).toBe(0);
+		// What a keyboard reaches: natively focusable elements and anything with a tabindex, minus
+		// those taken out of the tab order (tabindex -1) or disabled.
+		const stopsIn = (region: Element) =>
+			[
+				...region.querySelectorAll(
+					"a[href], button, input, select, textarea, [tabindex], [contenteditable]",
+				),
+			].filter(
+				(el) =>
+					!el.hasAttribute("disabled") &&
+					Number(el.getAttribute("tabindex") ?? 0) >= 0,
+			);
+		// A chart is a drawing standing in for a table: an image to assistive tech, or hidden from
+		// it. Neither may hold a tab stop.
+		const drawings = () =>
+			view.container.querySelectorAll("[role='img'], [aria-hidden='true']");
+		let inspected = 0;
+		for (const stack of ["Total", "By source", "By model"]) {
+			press(stack, daily);
+			for (const shape of stack === "Total" ? [null] : ["Bars", "Pie"]) {
+				if (shape) press(shape, daily);
+				for (const measure of ["Tokens", "Cost"]) {
+					press(measure, daily);
+					const found = [...drawings()];
+					// The daily chart (an image) or the pie (hidden), and the distribution histogram.
+					expect(found.length).toBeGreaterThanOrEqual(2);
+					for (const drawing of found) {
+						expect(stopsIn(drawing).map((el) => el.outerHTML)).toEqual([]);
+						inspected++;
+					}
+					expect(view.container.querySelector("svg[role='application']")).toBe(
+						null,
+					);
+				}
+			}
+		}
+		// 3 stacks: Total once, the other two in bars and pie; each in two measures.
+		expect(inspected).toBeGreaterThanOrEqual(5 * 2 * 2);
 	});
 
 	it("the pie is hidden from assistive tech; the share list beside it says the same", async () => {
@@ -273,40 +371,90 @@ describe("text alternatives for the charts", () => {
 });
 
 describe("live regions", () => {
-	it("one polite region announces loading and what loaded; nothing else on the page is live", async () => {
+	/** Everything on the page a screen reader may announce unprompted. */
+	const liveRegions = (container: HTMLElement) => [
+		...container.querySelectorAll(
+			"[aria-live], [role='status'], [role='alert']",
+		),
+	];
+	const announcer = (container: HTMLElement) =>
+		container.querySelector("[aria-live]") as HTMLElement;
+
+	it("one polite region announces loading and what loaded; the skipped-databases note is the only other live element", async () => {
 		let resolve: (payload: UsagePayload) => void = () => {};
 		const pending = new Promise<UsagePayload>((r) => {
 			resolve = r;
 		});
 		const { container } = render(<App save={() => {}} load={() => pending} />);
-		const live = () => container.querySelectorAll("[aria-live]");
-		expect(live().length).toBe(1);
-		expect(live()[0]?.getAttribute("aria-live")).toBe("polite");
-		expect(live()[0]?.textContent).toBe("Loading usage");
-		resolve({ ...FULL_PAYLOAD, skipped: { skipped: 0, total: 1 } });
+		expect(liveRegions(container)).toEqual([announcer(container)]);
+		expect(announcer(container).getAttribute("aria-live")).toBe("polite");
+		expect(announcer(container).textContent).toBe("Loading usage");
+		// The fixture's own data: one of three databases could not be read.
+		resolve(FULL_PAYLOAD);
 		await screen.findByRole("region", { name: "Notional Cost" });
-		expect(live().length).toBe(1);
-		expect(live()[0]?.textContent).toBe("Usage loaded: Last 30 days");
-		expect(
-			container.querySelectorAll("[role='status'], [role='alert']").length,
-		).toBe(0);
+		const note = screen.getByRole("status");
+		expect(note.textContent).toContain("1 of 3 databases could not be read");
+		expect(liveRegions(container)).toEqual([announcer(container), note]);
+		expect(announcer(container).textContent).toBe(
+			"Usage loaded: Last 30 days, all sources",
+		);
 	});
 
 	it("says nothing of its own when loading fails: the error is its own alert", async () => {
 		const { container } = render(
 			<App save={() => {}} load={() => Promise.reject(new Error("down"))} />,
 		);
-		await screen.findByRole("alert");
-		expect(container.querySelector("[aria-live]")?.textContent).toBe("");
+		const alert = await screen.findByRole("alert");
+		expect(announcer(container).textContent).toBe("");
+		expect(liveRegions(container)).toEqual([announcer(container), alert]);
 	});
 
 	it("announces the new window when the window changes", async () => {
 		const { container } = await renderApp();
 		press("7 days");
 		await waitFor(() =>
-			expect(container.querySelector("[aria-live]")?.textContent).toBe(
-				"Usage loaded: Last 7 days",
+			expect(announcer(container).textContent).toBe(
+				"Usage loaded: Last 7 days, all sources",
 			),
+		);
+	});
+
+	it("announces the source when the source changes, and all sources when it is cleared", async () => {
+		const { container } = await renderApp();
+		press("opencode");
+		await waitFor(() =>
+			expect(announcer(container).textContent).toBe(
+				"Usage loaded: Last 30 days, opencode only",
+			),
+		);
+		press("All");
+		await waitFor(() =>
+			expect(announcer(container).textContent).toBe(
+				"Usage loaded: Last 30 days, all sources",
+			),
+		);
+	});
+
+	it("names no source when there is only one to choose from", async () => {
+		const { container } = await renderApp({
+			...FULL_PAYLOAD,
+			sources: ["claude"],
+		});
+		expect(announcer(container).textContent).toBe("Usage loaded: Last 30 days");
+	});
+
+	it("describes the window the payload answers, not the one picked since", () => {
+		const ready = {
+			status: "ready",
+			payload: FULL_PAYLOAD,
+			window: "30d",
+			source: null,
+		} as const;
+		// Picking 7 days re-renders once with the old payload before the load starts; the text
+		// comes from the state, which still says 30 days.
+		expect(announcement(ready)).toBe("Usage loaded: Last 30 days, all sources");
+		expect(announcement({ ...ready, window: "7d", source: "claude" })).toBe(
+			"Usage loaded: Last 7 days, Claude Code only",
 		);
 	});
 });

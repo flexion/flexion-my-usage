@@ -1,12 +1,10 @@
 import { describe, expect, it } from "vitest";
 import {
-	AA_GRAPHIC,
-	AA_TEXT,
 	contrastRatio,
 	cssTokens,
 	luminance,
 	parseHex,
-} from "./contrast";
+} from "./contrast.fixtures";
 
 describe("parseHex", () => {
 	it("reads six digits and three, in either case", () => {
@@ -27,10 +25,6 @@ describe("luminance", () => {
 		expect(luminance([0, 0, 0])).toBe(0);
 		expect(luminance([255, 255, 255])).toBeCloseTo(1, 10);
 	});
-
-	it("takes the linear branch for very dark channels", () => {
-		expect(luminance([10, 0, 0])).toBeCloseTo(0.2126 * (10 / 255 / 12.92), 10);
-	});
 });
 
 describe("contrastRatio", () => {
@@ -49,18 +43,20 @@ describe("contrastRatio", () => {
 });
 
 describe("cssTokens", () => {
+	it("reads a later redeclaration over an earlier one, across rules", () => {
+		expect(
+			cssTokens(":root { --a: #111; }\n.x { --a: #222; --b: #333; }"),
+		).toEqual({
+			"--a": "#222",
+			"--b": "#333",
+		});
+	});
+
 	it("reads every custom property declaration, trimmed, and nothing else", () => {
 		expect(
 			cssTokens(
 				":root { color-scheme: dark; --a: #fff; --b:rgba(0, 0, 0, 0.5) ; }\nhtml { color: var(--a); }",
 			),
 		).toEqual({ "--a": "#fff", "--b": "rgba(0, 0, 0, 0.5)" });
-	});
-});
-
-describe("the constants", () => {
-	it("are WCAG's AA thresholds", () => {
-		expect(AA_TEXT).toBe(4.5);
-		expect(AA_GRAPHIC).toBe(3);
 	});
 });

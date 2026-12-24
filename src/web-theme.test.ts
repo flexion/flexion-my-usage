@@ -8,15 +8,17 @@ import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import {
 	CHART_COLORS,
+	ON_ACCENT,
 	OTHER_COLOR,
+	P90_COLOR,
 	STACK_COLORS,
 } from "./web/lib/chartTheme.js";
-import {
-	AA_GRAPHIC,
-	AA_TEXT,
-	contrastRatio,
-	cssTokens,
-} from "./web/lib/contrast.js";
+import { contrastRatio, cssTokens } from "./web/lib/contrast.fixtures.js";
+
+/** AA for normal-size text (WCAG 1.4.3). */
+const AA_TEXT = 4.5;
+/** AA for graphics and UI component boundaries (WCAG 1.4.11). */
+const AA_GRAPHIC = 3;
 
 // Read here, in the Node half, not under src/web/: that half type-checks against DOM types only,
 // and vitest blanks a CSS import to an empty string.
@@ -48,9 +50,9 @@ describe("text colours against every surface", () => {
 		}
 	}
 
-	it("white on the accent fill (the selected toggle, the Download button) is at least 4.5:1", () => {
+	it("the on-accent text colour (the selected toggle, the Download button) is at least 4.5:1 on the accent fill", () => {
 		expect(
-			contrastRatio("#ffffff", token("--color-accent")),
+			contrastRatio(ON_ACCENT, token("--color-accent")),
 		).toBeGreaterThanOrEqual(AA_TEXT);
 	});
 });
@@ -65,27 +67,37 @@ describe("chart text", () => {
 	});
 
 	it("the selected-day and p90 mark labels are at least 4.5:1 on a card", () => {
-		expect(
-			contrastRatio(CHART_COLORS.selected, token("--color-surface")),
-		).toBeGreaterThanOrEqual(AA_TEXT);
-		expect(
-			contrastRatio(token("--color-warning"), token("--color-surface")),
-		).toBeGreaterThanOrEqual(AA_TEXT);
+		for (const color of [CHART_COLORS.selected, P90_COLOR]) {
+			expect(
+				contrastRatio(color, token("--color-surface")),
+			).toBeGreaterThanOrEqual(AA_TEXT);
+		}
+	});
+
+	it("the p90 mark is the warning colour, so the one amber reads the same everywhere", () => {
+		expect(P90_COLOR).toBe(token("--color-warning"));
 	});
 });
 
 describe("graphics against the card", () => {
-	it("every stack colour, the focus ring and the alert borders are at least 3:1", () => {
+	it("every stack colour and the alert borders are at least 3:1", () => {
 		for (const color of [
 			...STACK_COLORS,
 			OTHER_COLOR,
 			CHART_COLORS.accent,
-			token("--color-accent-light"),
 			token("--color-error"),
 			token("--color-warning"),
 		]) {
 			expect(
 				contrastRatio(color, token("--color-surface")),
+			).toBeGreaterThanOrEqual(AA_GRAPHIC);
+		}
+	});
+
+	it("the focus ring is at least 3:1 on every surface a focused control sits on", () => {
+		for (const surface of SURFACES) {
+			expect(
+				contrastRatio(token("--color-accent-light"), token(surface)),
 			).toBeGreaterThanOrEqual(AA_GRAPHIC);
 		}
 	});

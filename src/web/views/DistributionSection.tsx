@@ -25,7 +25,12 @@ import { MEASURE_OPTIONS, MeasureToggle } from "../components/MeasureToggle";
 import { SectionHeader } from "../components/SectionHeader";
 import { type Metric, metricFormatters } from "../lib/chartMeasure";
 import { binTable, distributionSummary } from "../lib/chartSummary";
-import { AXIS_STYLE, CHART_COLORS, GRID_STYLE } from "../lib/chartTheme";
+import {
+	AXIS_STYLE,
+	CHART_COLORS,
+	GRID_STYLE,
+	P90_COLOR,
+} from "../lib/chartTheme";
 import { type DistributionBin, dayDistribution } from "../lib/distribution";
 import { SECTION_IDS } from "../sections";
 
@@ -43,7 +48,6 @@ const CHART_MARGIN = { top: 36, right: 8, left: 0, bottom: 4 };
 const MARK_LABEL_OFFSET = 20;
 
 /** The p90 mark's colour: the same amber the page uses for "look at this". */
-const P90_COLOR = "#f59e0b";
 
 function Figure({ label, children }: { label: string; children: string }) {
 	return (

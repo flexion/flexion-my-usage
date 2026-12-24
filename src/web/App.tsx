@@ -34,7 +34,13 @@ import { UsageKpis } from "./views/UsageKpis";
 type State =
 	| { status: "loading" }
 	| { status: "error"; message: string }
-	| { status: "ready"; payload: UsagePayload };
+	| {
+			status: "ready";
+			payload: UsagePayload;
+			/** The window and source (null: all) this payload answers, not whatever is picked now. */
+			window: UsageWindow;
+			source: string | null;
+	  };
 
 /** An Error's own message, or anything else as text. */
 export function errorText(error: unknown): string {
@@ -175,10 +181,15 @@ const VISUALLY_HIDDEN: CSSProperties = {
  * replaces every section): the one live region on the page, always mounted so a change to its text
  * is announced. Silent while an error shows - the error is its own alert.
  */
-function announcement(state: State, window: UsageWindow): string {
+export function announcement(state: State): string {
 	if (state.status === "loading") return "Loading usage";
-	if (state.status === "ready") return `Usage loaded: ${windowLabel(window)}`;
-	return "";
+	if (state.status === "error") return "";
+	const which = state.source
+		? `${sourceLabel(state.source)} only`
+		: state.payload.sources.length > 1
+			? "all sources"
+			: "";
+	return `Usage loaded: ${[windowLabel(state.window), which].filter(Boolean).join(", ")}`;
 }
 
 function Body({
@@ -257,7 +268,16 @@ export function App({
 			(payload) => {
 				if (!current) return;
 				setSources(payload.sources);
-				setState({ status: "ready", payload });
+				setState({
+					status: "ready",
+					payload,
+					window: selected,
+					source:
+						requestedSource !== null &&
+						payload.sources.includes(requestedSource)
+							? requestedSource
+							: null,
+				});
 			},
 			(error: unknown) => {
 				if (current) setState({ status: "error", message: errorText(error) });
@@ -329,7 +349,7 @@ export function App({
 				</div>
 			</header>
 			<div aria-live="polite" style={VISUALLY_HIDDEN}>
-				{announcement(state, selected)}
+				{announcement(state)}
 			</div>
 			<Body state={state} window={selected} source={source} save={save} />
 		</main>

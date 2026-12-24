@@ -6,7 +6,7 @@ export const CHART_COLORS = {
 	selected: "#a78bfa", // violet-400 - the day whose detail is open
 	grid: "rgba(148,163,184,0.08)",
 	axis: "#475569", // slate-600
-	tickText: "#7c8ba1", // slate-400 darkened: 4.9:1 on the card, AA for small text
+	tickText: "#7c8ba1", // slate-400 darkened: 5.37:1 on the card, 4.86:1 on surface-2, AA for small text
 };
 
 export const AXIS_STYLE = {
@@ -39,3 +39,9 @@ export const STACK_COLORS = [
 	"#eab308",
 ];
 export const OTHER_COLOR = "#64748b";
+
+/** The p90 reference line and its label on the distribution histogram (the warning amber). */
+export const P90_COLOR = "#f59e0b";
+
+/** Text on an accent fill: the selected toggle option and the Download button. */
+export const ON_ACCENT = "#ffffff";

@@ -57,6 +57,9 @@ export function SharePie({
 						outerRadius={100}
 						stroke="var(--color-surface)"
 						isAnimationActive={false}
+						// Recharts makes the pie group a tab stop by default; the wrapper is aria-hidden, and
+						// the share list beside it is the keyboard-and-reader route.
+						rootTabIndex={-1}
 					>
 						{shares.map((s) => (
 							<Cell key={s.key} fill={colorOf(s.key)} />

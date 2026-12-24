@@ -1,15 +1,15 @@
 // The right-edge drawer the day and session details share: a labeled dialog with a heading and a
 // Close button, closing on Escape, with focus going in on open and back to whatever opened it on
-// close. There's no backdrop and no focus trap: while it's open it reserves its own width as
-// padding on the page (see DRAWER_WIDTH), so nothing sits under it and the controls that open it
-// (the chart, the window picker, the Jump-to-day input, a table's rows) all stay usable.
+// close. Only one is open at a time: opening one closes the other. There's no backdrop and no focus
+// trap: while it's open it reserves its own width as padding on the page (see DRAWER_WIDTH), so
+// nothing sits under it and the controls that open it (the chart, the window picker, the
+// Jump-to-day input, a table's rows) all stay usable.
 import {
 	type ReactNode,
 	type RefObject,
 	useEffect,
 	useLayoutEffect,
 	useRef,
-	useSyncExternalStore,
 } from "react";
 
 /**
@@ -18,35 +18,20 @@ import {
  */
 const DRAWER_WIDTH = "min(26rem, 60vw)";
 
-/** The z-index of the oldest open drawer; each newer one paints one level above. */
-const BASE_Z_INDEX = 20;
-
 /**
- * The drawers open right now, oldest first. A day drawer and a session drawer can be open at once
- * (each is opened from its own section), so what is shared between them lives here: the page
- * padding is reserved by the first to open and released by the last to close, whichever order
- * they close in, and Escape closes only the newest. Every drawer is position: fixed at the same
- * edge, so the stack also sets what paints on top: a drawer's z-index follows its place in it, and
- * a change to the stack re-renders them all through subscribe.
+ * The one open drawer, if any: only one is ever open at a time, so a drawer that opens closes the
+ * one before it (a day opened over a session, or the other way round) and takes over the page
+ * padding the first one reserved.
  */
-const openDrawers: object[] = [];
-let paddingBeforeDrawers = "";
-const listeners = new Set<() => void>();
-const subscribe = (listener: () => void) => {
-	listeners.add(listener);
-	return () => {
-		listeners.delete(listener);
-	};
-};
-const notify = () => {
-	for (const listener of listeners) listener();
-};
+let current: { close: () => void } | null = null;
+let paddingBeforeDrawer = "";
 
 export function Drawer({
 	ariaLabel,
 	heading,
 	onClose,
 	fallbackFocus,
+	keepFocusOnFallback = false,
 	children,
 }: {
 	ariaLabel: string;
@@ -59,33 +44,43 @@ export function Drawer({
 	 * tabindex 0); neither is somewhere to return to, so only an HTMLElement counts as an opener.
 	 */
 	fallbackFocus?: RefObject<HTMLElement | null>;
+	/**
+	 * Leave focus where it is when the fallback itself opened the drawer, rather than moving it
+	 * to Close: for a field the user is typing in (the Jump-to-day input). Without it, a click
+	 * that happened to focus the fallback (a table that is focusable by script only) still
+	 * moves focus into the drawer.
+	 */
+	keepFocusOnFallback?: boolean;
 	children: ReactNode;
 }) {
 	const closeButton = useRef<HTMLButtonElement>(null);
-	const self = useRef({}).current;
+	// What the drawer was last given to call on close, so the shared entry below never goes stale
+	// and a new onClose needs no re-registration.
+	const onCloseRef = useRef(onClose);
+	useLayoutEffect(() => {
+		onCloseRef.current = onClose;
+	}, [onClose]);
 
 	// Reserve the drawer's width beside the page while it is open, so the fixed panel covers
-	// nothing (at 1440px it would otherwise sit over the window picker and the latest bars).
-	// Only the first drawer to open saves the page's own padding and only the last to close puts
-	// it back, so closing out of order can't leave the reservation behind.
-	// A layout effect, so the drawer is in the stack before its first paint and never flashes
-	// beneath an older one.
+	// nothing (at 1440px it would otherwise sit over the window picker and the latest bars). The
+	// first drawer to open saves the page's own padding; a drawer that opens over another closes
+	// it and inherits the reservation, so the padding is put back only by the drawer that is
+	// still the current one when it closes. A layout effect, so a drawer is current before it
+	// first paints and the one it replaces is gone with it.
 	useLayoutEffect(() => {
-		if (openDrawers.length === 0)
-			paddingBeforeDrawers = document.body.style.paddingRight;
-		openDrawers.push(self);
+		const entry = { close: () => onCloseRef.current() };
+		const previous = current;
+		if (previous === null)
+			paddingBeforeDrawer = document.body.style.paddingRight;
+		current = entry;
 		document.body.style.paddingRight = DRAWER_WIDTH;
-		notify();
+		previous?.close();
 		return () => {
-			openDrawers.splice(openDrawers.indexOf(self), 1);
-			if (openDrawers.length === 0)
-				document.body.style.paddingRight = paddingBeforeDrawers;
-			notify();
+			if (current !== entry) return;
+			current = null;
+			document.body.style.paddingRight = paddingBeforeDrawer;
 		};
-	}, [self]);
-	const place = useSyncExternalStore(subscribe, () =>
-		openDrawers.indexOf(self),
-	);
+	}, []);
 
 	// Focus goes in on open and back out on close. The opener is read before focus moves, and only
 	// on the first run: a later run (StrictMode's second pass, or the fallback changing) would find
@@ -102,25 +97,29 @@ export function Drawer({
 		const opener = openerRef.current;
 		// When the opener is the fallback (the Jump-to-day input) focus stays put: moving it to
 		// Close would break typing a date and arrow-stepping after the first valid day.
-		if (opener === null || opener !== fallbackFocus?.current)
+		if (
+			opener === null ||
+			!keepFocusOnFallback ||
+			opener !== fallbackFocus?.current
+		)
 			closeButton.current?.focus();
 		return () => {
 			// Closing from another control (the Tokens toggle, say) must not steal its focus: only
 			// restore when focus has nowhere else to be, as when the focused Close button is removed.
-			const current = document.activeElement;
-			if (current !== null && current !== document.body) return;
+			const focused = document.activeElement;
+			if (focused !== null && focused !== document.body) return;
 			const target = opener?.isConnected ? opener : fallbackFocus?.current;
 			target?.focus();
 		};
-	}, [fallbackFocus]);
+	}, [fallbackFocus, keepFocusOnFallback]);
 
 	useEffect(() => {
 		const onKeyDown = (event: KeyboardEvent) => {
-			if (event.key === "Escape" && openDrawers.at(-1) === self) onClose();
+			if (event.key === "Escape") onClose();
 		};
 		document.addEventListener("keydown", onKeyDown);
 		return () => document.removeEventListener("keydown", onKeyDown);
-	}, [onClose, self]);
+	}, [onClose]);
 
 	return (
 		<div
@@ -131,7 +130,7 @@ export function Drawer({
 				top: 0,
 				right: 0,
 				bottom: 0,
-				zIndex: BASE_Z_INDEX + Math.max(place, 0),
+				zIndex: 20,
 				width: DRAWER_WIDTH,
 				overflowY: "auto",
 				boxSizing: "border-box",

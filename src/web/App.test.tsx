@@ -8,8 +8,9 @@ import {
 	waitFor,
 	within,
 } from "@testing-library/react";
+import { StrictMode } from "react";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import type { DayBucket, UsagePayload } from "../usage-payload";
+import type { DayBucket, SessionTotals, UsagePayload } from "../usage-payload";
 import type { UsageWindow } from "../usage-window";
 import { App, errorText } from "./App";
 
@@ -563,140 +564,171 @@ describe("App", () => {
 		);
 	});
 
-	it("an open day drawer reserves its width beside the page, so the window picker stays reachable", async () => {
-		render(<App save={noSave} load={async () => PAYLOAD} />);
-		await screen.findByRole("region", { name: "Notional Cost" });
-		const input = screen.getByLabelText("Jump to day") as HTMLInputElement;
-		input.focus();
-		fireEvent.change(input, { target: { value: "2026-09-01" } });
-		expect(screen.getByRole("dialog", { name: /Usage on/ })).toBeTruthy();
-		expect(document.body.style.paddingRight).not.toBe("");
-		// Typing into the input must not lose focus to the drawer.
-		expect(document.activeElement).toBe(input);
-		fireEvent.keyDown(document, { key: "Escape" });
-		expect(screen.queryByRole("dialog")).toBeNull();
-		expect(document.body.style.paddingRight).toBe("");
-	});
-
-	describe("a day drawer and a session drawer open together", () => {
-		const openBoth = async (
-			load: (w: UsageWindow) => Promise<UsagePayload>,
-		) => {
-			render(<App save={noSave} load={load} />);
-			await screen.findByRole("region", { name: "Notional Cost" });
-			const input = screen.getByLabelText("Jump to day") as HTMLInputElement;
-			input.focus();
-			fireEvent.change(input, { target: { value: "2026-09-01" } });
-			const sessionTable = within(
-				screen.getByRole("region", { name: "Sessions" }),
-			).getByRole("table");
-			const opener = within(sessionTable).getByRole("button", {
-				name: "2026-09-01 09:05",
-			});
-			opener.focus();
-			fireEvent.click(opener);
-			expect(screen.getAllByRole("dialog")).toHaveLength(2);
-			return { input, opener };
-		};
+	describe("one drawer at a time, a day's or a session's", () => {
+		const reserved = "min(26rem, 60vw)";
 		const dialogNames = () =>
 			screen.queryAllByRole("dialog").map((d) => d.getAttribute("aria-label"));
-		const reserved = "min(26rem, 60vw)";
+		const DAY_DIALOG = "Usage on 2026-09-01";
+		const SESSION_DIALOG = "Session ses_main";
 
-		it("Escape closes only the top drawer, then the one beneath, and the page's padding is released with the last", async () => {
-			const { opener } = await openBoth(async () => PAYLOAD);
-			expect(document.body.style.paddingRight).toBe(reserved);
-			fireEvent.keyDown(document, { key: "Escape" });
-			expect(dialogNames()).toEqual(["Usage on 2026-09-01"]);
-			expect(document.body.style.paddingRight).toBe(reserved);
-			// Focus went back to the row's button, not to the page.
-			expect(document.activeElement).toBe(opener);
-			fireEvent.keyDown(document, { key: "Escape" });
-			expect(dialogNames()).toEqual([]);
-			expect(document.body.style.paddingRight).toBe("");
-		});
-
-		it("closing the day first and the session after leaves no padding behind", async () => {
-			await openBoth(async () => PAYLOAD);
-			fireEvent.click(
-				within(
-					screen.getByRole("dialog", { name: "Usage on 2026-09-01" }),
-				).getByRole("button", { name: "Close" }),
-			);
-			expect(dialogNames()).toEqual(["Session ses_main"]);
-			expect(document.body.style.paddingRight).toBe(reserved);
-			fireEvent.click(
-				within(
-					screen.getByRole("dialog", { name: "Session ses_main" }),
-				).getByRole("button", { name: "Close" }),
-			);
-			expect(dialogNames()).toEqual([]);
-			expect(document.body.style.paddingRight).toBe("");
-		});
-
-		it("closing the session first and the day after leaves no padding behind", async () => {
-			const { input } = await openBoth(async () => PAYLOAD);
-			fireEvent.click(
-				within(
-					screen.getByRole("dialog", { name: "Session ses_main" }),
-				).getByRole("button", { name: "Close" }),
-			);
-			expect(dialogNames()).toEqual(["Usage on 2026-09-01"]);
-			expect(document.body.style.paddingRight).toBe(reserved);
-			fireEvent.click(
-				within(
-					screen.getByRole("dialog", { name: "Usage on 2026-09-01" }),
-				).getByRole("button", { name: "Close" }),
-			);
-			expect(dialogNames()).toEqual([]);
-			expect(document.body.style.paddingRight).toBe("");
-		});
-
-		it("Close on the day drawer, then Escape, leaves no dialogs and no padding", async () => {
-			await openBoth(async () => PAYLOAD);
-			fireEvent.click(
-				within(
-					screen.getByRole("dialog", { name: "Usage on 2026-09-01" }),
-				).getByRole("button", { name: "Close" }),
-			);
-			expect(dialogNames()).toEqual(["Session ses_main"]);
-			fireEvent.keyDown(document, { key: "Escape" });
-			expect(dialogNames()).toEqual([]);
-			expect(document.body.style.paddingRight).toBe("");
-		});
-
-		const zIndexOf = (name: string) =>
-			Number(screen.getByRole("dialog", { name }).style.zIndex);
-
-		it("the newest drawer paints on top whichever kind opened first, and Escape closes it first", async () => {
-			render(<App save={noSave} load={async () => PAYLOAD} />);
+		const renderApp = async (
+			load: (w: UsageWindow) => Promise<UsagePayload> = async () => PAYLOAD,
+			strict = false,
+		) => {
+			const app = <App save={noSave} load={load} />;
+			const view = render(strict ? <StrictMode>{app}</StrictMode> : app);
 			await screen.findByRole("region", { name: "Notional Cost" });
-			const table = within(
-				screen.getByRole("region", { name: "Sessions" }),
-			).getByRole("table");
-			fireEvent.click(
-				within(table).getByRole("button", { name: "2026-09-01 09:05" }),
-			);
+			return view;
+		};
+		const jumpTo = (value: string) => {
 			const input = screen.getByLabelText("Jump to day") as HTMLInputElement;
 			input.focus();
-			fireEvent.change(input, { target: { value: "2026-09-01" } });
-			expect(dialogNames()).toEqual([
-				"Usage on 2026-09-01",
-				"Session ses_main",
-			]);
-			expect(zIndexOf("Usage on 2026-09-01")).toBeGreaterThan(
-				zIndexOf("Session ses_main"),
+			fireEvent.change(input, { target: { value } });
+			return input;
+		};
+		const sessionButton = (name = "2026-09-01 09:05") =>
+			within(
+				within(screen.getByRole("region", { name: "Sessions" })).getByRole(
+					"table",
+				),
+			).getByRole("button", { name });
+		const openSession = (name?: string) => {
+			const opener = sessionButton(name);
+			opener.focus();
+			fireEvent.click(opener);
+			return opener;
+		};
+		const barShapes = (container: HTMLElement) => [
+			...container.querySelectorAll(".recharts-bar-rectangle"),
+		];
+		const close = (name: string) =>
+			fireEvent.click(
+				within(screen.getByRole("dialog", { name })).getByRole("button", {
+					name: "Close",
+				}),
 			);
-			fireEvent.keyDown(document, { key: "Escape" });
-			expect(dialogNames()).toEqual(["Session ses_main"]);
+
+		it("a day drawer reserves its width beside the page, so the window picker stays reachable", async () => {
+			await renderApp();
+			const input = jumpTo("2026-09-01");
+			expect(dialogNames()).toEqual([DAY_DIALOG]);
+			expect(document.body.style.paddingRight).toBe(reserved);
+			// Typing into the input must not lose focus to the drawer.
+			expect(document.activeElement).toBe(input);
 			fireEvent.keyDown(document, { key: "Escape" });
 			expect(dialogNames()).toEqual([]);
+			expect(document.body.style.paddingRight).toBe("");
 		});
 
-		it("a session drawer opened after a day drawer paints above it", async () => {
-			await openBoth(async () => PAYLOAD);
-			expect(zIndexOf("Session ses_main")).toBeGreaterThan(
-				zIndexOf("Usage on 2026-09-01"),
+		it("opening a session over a day closes the day, so only the session drawer is there, with the page's padding still reserved", async () => {
+			await renderApp();
+			jumpTo("2026-09-01");
+			expect(dialogNames()).toEqual([DAY_DIALOG]);
+			openSession();
+			expect(dialogNames()).toEqual([SESSION_DIALOG]);
+			expect(document.body.style.paddingRight).toBe(reserved);
+			// Focus went into the drawer that is left, not back to the day's opener.
+			expect(document.activeElement).toBe(
+				within(screen.getByRole("dialog")).getByRole("button", {
+					name: "Close",
+				}),
 			);
+		});
+
+		it("opening a day from Jump to day over a session closes the session, so only the day drawer is there", async () => {
+			await renderApp();
+			openSession();
+			expect(dialogNames()).toEqual([SESSION_DIALOG]);
+			jumpTo("2026-09-01");
+			expect(dialogNames()).toEqual([DAY_DIALOG]);
+			expect(document.body.style.paddingRight).toBe(reserved);
+			expect(sessionButton().getAttribute("aria-expanded")).toBe("false");
+		});
+
+		it("opening a day from a bar over a session closes the session, so only the day drawer is there", async () => {
+			const { container } = await renderApp();
+			openSession();
+			fireEvent.click(barShapes(container)[0] as Element);
+			expect(dialogNames()).toEqual([DAY_DIALOG]);
+			expect(document.body.style.paddingRight).toBe(reserved);
+			expect(
+				within(screen.getByRole("dialog")).getByRole("button", {
+					name: "Close",
+				}),
+			).toBe(document.activeElement);
+		});
+
+		it("one Escape closes the only drawer and releases the padding, whichever opened last", async () => {
+			await renderApp();
+			jumpTo("2026-09-01");
+			openSession();
+			fireEvent.keyDown(document, { key: "Escape" });
+			expect(dialogNames()).toEqual([]);
+			expect(document.body.style.paddingRight).toBe("");
+			jumpTo("2026-09-02");
+			expect(dialogNames()).toEqual(["Usage on 2026-09-02"]);
+			openSession();
+			jumpTo("2026-09-01");
+			expect(dialogNames()).toEqual([DAY_DIALOG]);
+			fireEvent.keyDown(document, { key: "Escape" });
+			expect(dialogNames()).toEqual([]);
+			expect(document.body.style.paddingRight).toBe("");
+		});
+
+		it("the Close button closes the only drawer and releases the padding, whichever opened last", async () => {
+			await renderApp();
+			jumpTo("2026-09-01");
+			openSession();
+			close(SESSION_DIALOG);
+			expect(dialogNames()).toEqual([]);
+			expect(document.body.style.paddingRight).toBe("");
+			openSession();
+			jumpTo("2026-09-01");
+			close(DAY_DIALOG);
+			expect(dialogNames()).toEqual([]);
+			expect(document.body.style.paddingRight).toBe("");
+		});
+
+		it("puts back the padding the page had before the first drawer, not the drawer's own", async () => {
+			document.body.style.paddingRight = "3px";
+			await renderApp();
+			jumpTo("2026-09-01");
+			openSession();
+			jumpTo("2026-09-01");
+			expect(document.body.style.paddingRight).toBe(reserved);
+			fireEvent.keyDown(document, { key: "Escape" });
+			expect(document.body.style.paddingRight).toBe("3px");
+		});
+
+		it("picking another session row with the session drawer open shows that session, still visible", async () => {
+			const second = {
+				...(PAYLOAD.sessions[0] as SessionTotals),
+				sessionId: "ses_other",
+				start: new Date(2026, 8, 2, 10, 30).toISOString(),
+			};
+			await renderApp(async () => ({
+				...PAYLOAD,
+				sessions: [...PAYLOAD.sessions, second],
+			}));
+			openSession();
+			expect(dialogNames()).toEqual([SESSION_DIALOG]);
+			openSession("2026-09-02 10:30");
+			expect(dialogNames()).toEqual(["Session ses_other"]);
+			expect(document.body.style.paddingRight).toBe(reserved);
+			fireEvent.keyDown(document, { key: "Escape" });
+			expect(dialogNames()).toEqual([]);
+			expect(document.body.style.paddingRight).toBe("");
+		});
+
+		it("picking another day with the day drawer open shows that day, still visible", async () => {
+			await renderApp();
+			jumpTo("2026-09-01");
+			jumpTo("2026-09-02");
+			expect(dialogNames()).toEqual(["Usage on 2026-09-02"]);
+			expect(document.body.style.paddingRight).toBe(reserved);
+			fireEvent.keyDown(document, { key: "Escape" });
+			expect(dialogNames()).toEqual([]);
+			expect(document.body.style.paddingRight).toBe("");
 		});
 
 		it("an open session drawer goes away, with its padding, when another window is picked", async () => {
@@ -704,18 +736,37 @@ describe("App", () => {
 				...payloadFor(window, COSTS[window]),
 				sessions: PAYLOAD.sessions,
 			});
-			render(<App save={noSave} load={load} />);
-			const table = within(
-				await screen.findByRole("region", { name: "Sessions" }),
-			).getByRole("table");
-			fireEvent.click(
-				within(table).getByRole("button", { name: "2026-09-01 09:05" }),
-			);
-			expect(dialogNames()).toEqual(["Session ses_main"]);
+			await renderApp(load);
+			openSession();
+			expect(dialogNames()).toEqual([SESSION_DIALOG]);
 			expect(document.body.style.paddingRight).toBe(reserved);
 			fireEvent.click(screen.getByRole("button", { name: "7 days" }));
 			await kpiCost("$7.00");
 			expect(dialogNames()).toEqual([]);
+			expect(document.body.style.paddingRight).toBe("");
+		});
+
+		it("an open day drawer goes away, with its padding, when another window is picked", async () => {
+			await renderApp(async (window) => payloadFor(window, COSTS[window]));
+			jumpTo("2026-09-01");
+			expect(document.body.style.paddingRight).toBe(reserved);
+			fireEvent.click(screen.getByRole("button", { name: "7 days" }));
+			await kpiCost("$7.00");
+			expect(dialogNames()).toEqual([]);
+			expect(document.body.style.paddingRight).toBe("");
+		});
+
+		it("returns focus to the opener under StrictMode, which runs each effect twice, and still restores the padding", async () => {
+			await renderApp(async () => PAYLOAD, true);
+			const opener = openSession();
+			expect(dialogNames()).toEqual([SESSION_DIALOG]);
+			expect(document.body.style.paddingRight).toBe(reserved);
+			close(SESSION_DIALOG);
+			expect(document.activeElement).toBe(opener);
+			expect(document.body.style.paddingRight).toBe("");
+			fireEvent.click(opener);
+			fireEvent.keyDown(document, { key: "Escape" });
+			expect(document.activeElement).toBe(opener);
 			expect(document.body.style.paddingRight).toBe("");
 		});
 	});

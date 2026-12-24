@@ -173,7 +173,6 @@ describe("SessionsSection", () => {
 			expect(dialog.textContent).toContain(
 				"claude session ses_big in /home/me/deep/code/app",
 			);
-			expect(dialog.textContent).toContain("/home/me/deep/code/app");
 			expect(
 				within(within(dialog).getByRole("list", { name: "Models" }))
 					.getAllByRole("listitem")
@@ -284,6 +283,19 @@ describe("SessionsSection", () => {
 			fireEvent.keyDown(document, { key: "Escape" });
 			expect(screen.queryByRole("dialog")).toBeNull();
 			expect(document.activeElement).toBe(screen.getByRole("table"));
+		});
+
+		it("moves focus to Close when a click focused the table itself, as a browser does for a click on a cell, and returns it to the table on close", () => {
+			renderSection();
+			const table = screen.getByRole("table");
+			table.focus();
+			expect(document.activeElement).toBe(table);
+			fireEvent.click(bodyRows()[1] as HTMLElement);
+			expect(document.activeElement).toBe(
+				screen.getByRole("button", { name: "Close" }),
+			);
+			fireEvent.click(screen.getByRole("button", { name: "Close" }));
+			expect(document.activeElement).toBe(table);
 		});
 
 		it("is not offered for a session that is no longer in the list", () => {

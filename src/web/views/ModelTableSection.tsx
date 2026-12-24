@@ -80,6 +80,29 @@ function NoRateBadge({ tokens }: { tokens: number }) {
 	);
 }
 
+function OverrideBadge() {
+	return (
+		<span
+			title="Priced from your local price-overrides.json"
+			style={{
+				marginLeft: 8,
+				fontSize: "0.62rem",
+				fontFamily: "var(--font-sans)",
+				fontWeight: 600,
+				letterSpacing: "0.05em",
+				textTransform: "uppercase",
+				padding: "1px 6px",
+				borderRadius: 4,
+				border: "1px solid var(--color-accent-light)",
+				color: "var(--color-accent-light)",
+				verticalAlign: "middle",
+			}}
+		>
+			override
+		</span>
+	);
+}
+
 /** The share bar's fill, in percent to a tenth, so the bar and its figure round alike. */
 function barPercent(share: number): number {
 	return Number((share * 100).toFixed(1));
@@ -111,7 +134,7 @@ function FigureRow({
 }: {
 	label: ReactNode;
 	name: string;
-	figures: RankFigures & Pick<ModelRow, "unpricedTokens">;
+	figures: RankFigures & Pick<ModelRow, "unpricedTokens" | "overridden">;
 	measure: RankMeasure;
 	/** The window's total of `measure`, which every row's share divides by. */
 	total: number;
@@ -135,6 +158,7 @@ function FigureRow({
 				{figures.unpricedTokens > 0 && (
 					<NoRateBadge tokens={figures.unpricedTokens} />
 				)}
+				{figures.overridden && <OverrideBadge />}
 			</td>
 			<td style={{ ...TD, color: "var(--color-text-muted)" }}>
 				{formatInt(figures.responses)}
@@ -285,7 +309,8 @@ export function ModelTableSection({
 				>
 					Models ranked over the window, each with its share of the measure
 					picked. Models marked "no rate" have no published price, so their
-					tokens count but their cost reads $0.
+					tokens count but their cost reads $0. Models marked "override" are
+					priced from your own price-overrides.json.
 				</p>
 			</div>
 			{models.length === 0 ? (

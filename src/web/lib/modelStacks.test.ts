@@ -201,6 +201,17 @@ describe("rankModels", () => {
 		]);
 	});
 
+	it("marks a model overridden when any day's totals were, and leaves the others unmarked", () => {
+		const rows = rankModels([
+			day("d1", [totals("p", "a", 1, 1), totals("p", "b", 1, 1)]),
+			day("d2", [{ ...totals("p", "a", 1, 1), overridden: true }]),
+			day("d3", [totals("p", "a", 1, 1)]),
+		]);
+		const byKey = Object.fromEntries(rows.map((row) => [row.key, row]));
+		expect(byKey["p/a"]?.overridden).toBe(true);
+		expect(byKey["p/b"]).not.toHaveProperty("overridden");
+	});
+
 	it("ranks equal-cost (e.g. unpriced) models by tokens, then by key", () => {
 		const rows = rankModels([
 			day("d1", [

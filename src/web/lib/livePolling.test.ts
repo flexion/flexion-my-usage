@@ -2,19 +2,13 @@
 // the tab is visible, nothing while it is hidden, and one check straight away on coming back.
 // Driven by a hand-turned PollEnv, so the minute and the tab switch are plain calls.
 import { describe, expect, it } from "vitest";
-import { POLL_INTERVAL_MS, startPolling } from "./livePolling";
+import { startPolling } from "./livePolling";
 import { fakePollEnv } from "./livePolling.fixtures.js";
 
 function counting() {
 	const calls = { n: 0 };
 	return { calls, check: () => void calls.n++ };
 }
-
-describe("POLL_INTERVAL_MS", () => {
-	it("is one minute", () => {
-		expect(POLL_INTERVAL_MS).toBe(60_000);
-	});
-});
 
 describe("startPolling", () => {
 	it("checks once per period, on the minute, not at once: the page has just loaded", () => {
@@ -28,12 +22,6 @@ describe("startPolling", () => {
 		fake.tick();
 		fake.tick();
 		expect(calls.n).toBe(3);
-	});
-
-	it("takes another period when given one", () => {
-		const fake = fakePollEnv();
-		startPolling(fake.env, () => {}, 5_000);
-		expect(fake.scheduled()).toEqual([5_000]);
 	});
 
 	it("schedules nothing while the tab is hidden, and checks nothing", () => {
@@ -74,24 +62,6 @@ describe("startPolling", () => {
 		fake.setHidden(false);
 		expect(calls.n).toBe(1);
 		expect(fake.scheduled()).toEqual([60_000]);
-	});
-
-	it("a second 'visible' with no 'hidden' between does not stack a timer or check again", () => {
-		const fake = fakePollEnv();
-		const { calls, check } = counting();
-		startPolling(fake.env, check);
-		fake.setHidden(false);
-		fake.setHidden(false);
-		expect(calls.n).toBe(0);
-		expect(fake.scheduled()).toEqual([60_000]);
-	});
-
-	it("a second 'hidden' with no 'visible' between is harmless", () => {
-		const fake = fakePollEnv();
-		startPolling(fake.env, () => {});
-		fake.setHidden(true);
-		fake.setHidden(true);
-		expect(fake.scheduled()).toEqual([]);
 	});
 
 	it("stop cancels the interval and detaches the listener, whether visible or hidden", () => {

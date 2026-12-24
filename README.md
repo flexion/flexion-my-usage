@@ -80,9 +80,11 @@ yarn build
 node dist/index.js        # or `yarn dev`, which builds and runs in one step
 ```
 
-`yarn build` compiles the Node side with `tsc` and bundles the page (React + recharts, under `src/web/`) with vite into `dist/web/`. The server serves that bundle plus one JSON data route; nothing is fetched from anywhere else.
+`yarn build` compiles the Node side with `tsc` and bundles the page (React + recharts, under `src/web/`) with vite into `dist/web/`. The server serves that bundle plus a JSON data route and a small change-check route; nothing is fetched from anywhere else.
 
 That scans your local usage data from each supported agent, works out the notional cost, starts a local server on a free port, prints the URL, and opens it in your default browser. The server binds to `127.0.0.1` only and keeps serving until you press Ctrl+C - reload or reopen the page as often as you like in the meantime.
+
+While the page is open it also keeps itself current: once a minute, and only while its tab is visible, it asks the server whether new usage has landed (the newest response time per source). The server looks at your usage files again to answer that - nothing is watched in between - and the page reloads its numbers only when something changed. An "Updated just now" line under the title says how fresh what you see is. A look that fails (a locked database, say) keeps the numbers already on show. Price rates are not re-fetched by these looks.
 
 ```
 Usage: my-usage [options]

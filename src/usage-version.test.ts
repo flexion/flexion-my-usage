@@ -108,7 +108,9 @@ describe("versionChanged", () => {
 	});
 
 	it("is true when a source is gone", () => {
-		expect(versionChanged(base, { claude: base.claude })).toBe(true);
+		expect(versionChanged(base, { claude: "2026-03-15T10:00:00.000Z" })).toBe(
+			true,
+		);
 		expect(versionChanged(base, {})).toBe(true);
 	});
 

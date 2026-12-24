@@ -26,6 +26,7 @@ import { dedupeRows } from "./sources/dedupe.js";
 import type { NormalizedUsageRow, SourceHandle } from "./sources/types.js";
 import { periodTotals, usagePayloadJson } from "./usage-payload.js";
 import { onlySource, sourcesIn } from "./usage-source.js";
+import { newestBySource } from "./usage-version.js";
 import {
 	DEFAULT_WINDOW,
 	previousWindowEnd,
@@ -121,6 +122,92 @@ type ReadResult =
 	| { ok: true; rows: NormalizedUsageRow[] }
 	| { ok: false; handle: SourceHandle; error: unknown };
 
+/** One look at the sources: what was discovered, how each read went, and the rows that came back. */
+interface Scan {
+	handles: SourceHandle[];
+	reads: ReadResult[];
+	/** Every database's rows, a response copied into a second transcript counted once. */
+	rows: NormalizedUsageRow[];
+}
+
+/**
+ * Discovers the sources and reads each handle, one result per handle (a rejection never leaves
+ * its own entry, see ReadResult). The one scan, used for the first look at startup and for every
+ * look after it (myusage-gow.28), so there is a single path from sources to rows.
+ */
+async function scanSources(deps: CliDeps): Promise<Scan> {
+	const handles = await deps.discover();
+	// Each handle's read is caught right here, not left to reject out of this pool: a promise that
+	// always resolves (to an ok/error result) can never abort the run its sibling reads are part
+	// of.
+	const reads = await mapBounded(
+		handles,
+		READ_CONCURRENCY,
+		async (handle): Promise<ReadResult> => {
+			try {
+				return { ok: true, rows: await deps.read(handle) };
+			} catch (error) {
+				return { ok: false, handle, error };
+			}
+		},
+	);
+	// A response copied into a second transcript (resume, fork) is counted once (myusage-gow.9).
+	const rows = dedupeRows(
+		reads.flatMap((result) => (result.ok ? result.rows : [])),
+	);
+	return { handles, reads, rows };
+}
+
+type ReadFailure = Extract<ReadResult, { ok: false }>;
+
+/** The reads that rejected, one per database that couldn't be read. */
+function failedReads(scan: Scan): ReadFailure[] {
+	return scan.reads.filter((result): result is ReadFailure => !result.ok);
+}
+
+/**
+ * A genuine failure, not "nothing to show": at least one database was discovered and every
+ * single one of them failed to read. Distinct from no database discovered at all (no database
+ * configured), which stays EXIT_OK with NO_DATA_HINT. A partial failure - some handles ok, some
+ * not - still renders what did come back (myusage-4xu.95).
+ */
+function everyReadFailed(scan: Scan): boolean {
+	return (
+		scan.handles.length > 0 && failedReads(scan).length === scan.handles.length
+	);
+}
+
+/** What the data and version routes answer from: the priced rows and what is said about them. */
+interface Snapshot {
+	priced: PricedRow[];
+	/** Which sources were read, whichever one a request asks for: the page offers them all. */
+	sources: string[];
+	/**
+	 * Names the skip count on the rendered page itself (myusage-4xu.98): the per-database warnings
+	 * went to stderr, but once the browser opens, stderr is out of sight. `total` is every
+	 * database this scan discovered, the population its failures were counted from.
+	 */
+	skipped: { skipped: number; total: number };
+}
+
+function snapshotOf(scan: Scan, priced: PricedRow[]): Snapshot {
+	return {
+		priced,
+		sources: sourcesIn(priced),
+		skipped: {
+			skipped: failedReads(scan).length,
+			total: scan.handles.length,
+		},
+	};
+}
+
+/**
+ * How a later look at the sources prices: never a network refresh (the page asks every minute;
+ * a price table is not worth fetching that often), and an old cached table is served as it is.
+ * The first look at startup is the one that honours --refresh-prices and the age check.
+ */
+const RESCAN_PRICE_OPTIONS = { refresh: false, noPriceRefresh: true } as const;
+
 /**
  * Runs the CLI end to end and resolves with the process exit code. Never rejects: every failure
  * is written to `deps.stderr` and reported as EXIT_FAILURE (or EXIT_USAGE for a bad command
@@ -179,73 +266,38 @@ export async function runCli(
 		// missing build (a source checkout that skipped `yarn build`) should fail in milliseconds,
 		// not after a full scan and price-table fetch.
 		const files = await deps.loadAssets();
-		const handles = await deps.discover();
-		if (handles.length === 0) deps.stderr(NO_DATA_HINT);
-		// Each handle's read is caught right here, not left to reject out of this pool: a
-		// promise that always resolves (to an ok/error result) can never abort the run its sibling
-		// reads are part of. If every handle fails, that's the EXIT_FAILURE case checked for below
-		// (myusage-4xu.97) - distinct from handles.length === 0 above, which means no database was
-		// ever found. The per-handle warnings already say why each one failed, so nothing further
-		// is needed here.
-		const reads = await mapBounded(
-			handles,
-			READ_CONCURRENCY,
-			async (handle): Promise<ReadResult> => {
-				try {
-					return { ok: true, rows: await deps.read(handle) };
-				} catch (error) {
-					return { ok: false, handle, error };
-				}
-			},
-		);
-		// A genuine failure, not "nothing to show": at least one database was discovered and every
-		// single one of them failed to read. Distinct from handles.length === 0 (no database
-		// configured at all), which stays EXIT_OK with NO_DATA_HINT above. A partial failure - some
-		// handles ok, some not - still falls through to render what did come back (myusage-4xu.95).
+		const scan = await scanSources(deps);
+		if (scan.handles.length === 0) deps.stderr(NO_DATA_HINT);
 		// Computed before the per-database warnings below so their wording can say the true thing:
 		// "continuing with what's left" is only accurate when something actually is left
 		// (myusage-4xu.102) - when every database failed, the run is about to exit 1, not continue.
-		const allFailed = handles.length > 0 && reads.every((result) => !result.ok);
-		// A response
-		// copied into a second transcript (resume, fork) is counted once (myusage-gow.9).
-		const rows = dedupeRows(
-			reads.flatMap((result) => {
-				if (result.ok) return result.rows;
-				deps.stderr(
-					`my-usage: couldn't read ${result.handle.path} (${errorMessage(result.error)}) - ` +
-						(allFailed
-							? "skipping it.\n"
-							: "skipping it, continuing with what's left.\n"),
-				);
-				return [];
-			}),
-		);
+		const allFailed = everyReadFailed(scan);
+		for (const result of failedReads(scan)) {
+			deps.stderr(
+				`my-usage: couldn't read ${result.handle.path} (${errorMessage(result.error)}) - ` +
+					(allFailed
+						? "skipping it.\n"
+						: "skipping it, continuing with what's left.\n"),
+			);
+		}
 		if (allFailed) {
 			deps.stderr(
 				"my-usage: every discovered database failed to read - nothing to show.\n",
 			);
 			return EXIT_FAILURE;
 		}
+		const { rows } = scan;
 		const priced = await deps.price(rows, {
 			refresh: options.refreshPrices,
 			noPriceRefresh: options.noPriceRefresh,
 		});
-		// Which sources were read, whichever one a request asks for: the page offers them all.
-		const sources = sourcesIn(priced);
+		let snapshot = snapshotOf(scan, priced);
 		const startedAt = deps.now();
 		const days = aggregateDaily(
 			priced,
 			windowDayCount(DEFAULT_WINDOW, startedAt),
 			startedAt,
 		);
-		// Names the skip count on the rendered page itself (myusage-4xu.98): the per-database
-		// warnings above already went to stderr, but once the browser opens, stderr is out of
-		// sight - without this, a partial dashboard renders with zero on-page sign anything was
-		// skipped. `handles.length` (not `rows.length` or `reads.length`) is the right
-		// denominator: it's every database this run discovered, the same population `reads` -
-		// and its failures - was built from.
-		const skippedCount = reads.filter((result) => !result.ok).length;
-		const skipped = { skipped: skippedCount, total: handles.length };
 		// One scan and one pricing pass serve every window: the data route asks for a window per
 		// request (myusage-gow.2), and each answer is the already-priced rows rolled into that
 		// window's days. The window is measured from the moment of the request (`deps.now()` is
@@ -259,7 +311,8 @@ export async function runCli(
 			// A custom range (myusage-gow.27) ends on its last day, whatever today is; the server has
 			// already checked it, and the one before it is the same number of days back from there.
 			const { dayCount, end: now } = windowSpan(window, deps.now());
-			const chosen = onlySource(priced, sources, source);
+			const { sources, skipped } = snapshot;
+			const chosen = onlySource(snapshot.priced, sources, source);
 			return usagePayloadJson({
 				days: aggregateDaily(chosen, dayCount, now),
 				// The window just before it, of the same length, for the tiles' change badges
@@ -279,8 +332,49 @@ export async function runCli(
 			});
 		};
 
+		// Live refresh (myusage-gow.28): nothing is watched and nothing runs on a timer here. The
+		// page polls the version route; each poll looks at the sources again (every poll in flight
+		// at once shares the one scan) and answers with what that found, and by then `data` already
+		// holds the same rows, so a page that sees the version move and refetches gets them. A look
+		// that fails - a source that can't be read, a price table that throws - leaves the last
+		// good snapshot in place and is told on stderr once per distinct reason, never repeated
+		// every minute and never fatal to the server.
+		let rescanning: Promise<void> | undefined;
+		let lastFailure: string | undefined;
+		const rescan = async (): Promise<void> => {
+			try {
+				const again = await scanSources(deps);
+				if (everyReadFailed(again)) {
+					const reasons = failedReads(again).map((f) => errorMessage(f.error));
+					throw new Error(
+						`every discovered database failed to read: ${reasons.join("; ")}`,
+					);
+				}
+				snapshot = snapshotOf(
+					again,
+					await deps.price(again.rows, RESCAN_PRICE_OPTIONS),
+				);
+				lastFailure = undefined;
+			} catch (error) {
+				const message = errorMessage(error);
+				if (message !== lastFailure) {
+					deps.stderr(
+						`my-usage: couldn't look at your usage again (${message}) - still showing what was read before.\n`,
+					);
+				}
+				lastFailure = message;
+			}
+		};
+		const version = async (): Promise<string> => {
+			rescanning ??= rescan().finally(() => {
+				rescanning = undefined;
+			});
+			await rescanning;
+			return JSON.stringify(newestBySource(snapshot.priced));
+		};
+
 		const server = await deps.serve(
-			{ files, data, now: deps.now },
+			{ files, data, version, now: deps.now },
 			options.port,
 		);
 		// Report what the page shows (the window's responses), and separately how many rows were

@@ -4,7 +4,14 @@
 // when the check says something changed, and says how fresh what it shows is. The minute and the
 // tab are a hand-turned PollEnv (see livePolling.fixtures.ts); the check and the data are fakes
 // behind App's own props.
-import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
+import {
+	act,
+	cleanup,
+	fireEvent,
+	render,
+	screen,
+	waitFor,
+} from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { UsagePayload } from "../usage-payload";
 import type { UsageVersion } from "../usage-version";
@@ -75,16 +82,32 @@ const START = new Date(2026, 2, 15, 12, 0, 0);
 const MINUTE = 60_000;
 
 /** A page with a fake server behind it: `server.version` is what a check will see next. */
-function setup(startHidden = false) {
+function setup(startHidden = false, failing = false) {
 	const fake = fakePollEnv(startHidden);
-	const server = { version: { claude: "t1" } as UsageVersion, generation: 1 };
+	const server = {
+		version: { claude: "t1" } as UsageVersion,
+		generation: 1,
+		/** The change check throws while this is set. */
+		failing,
+		/** A check that has read the version waits for this before answering. */
+		hold: undefined as Promise<void> | undefined,
+	};
 	const clock = { now: START };
 	const loads: [WindowSelection, string | null][] = [];
+	/** Which request was made when: "version" for a check, "load" for a full payload. */
+	const order: string[] = [];
 	const load = vi.fn(async (window: WindowSelection, source: string | null) => {
+		order.push("load");
 		loads.push([window, source]);
 		return payload(server.generation);
 	});
-	const loadVersion = vi.fn(async () => ({ ...server.version }));
+	const loadVersion = vi.fn(async () => {
+		order.push("version");
+		if (server.failing) throw new Error("server went away");
+		const seen = { ...server.version };
+		await server.hold;
+		return seen;
+	});
 	const view = render(
 		<App
 			save={noSave}
@@ -105,7 +128,18 @@ function setup(startHidden = false) {
 			fake.tick();
 		});
 	};
-	return { fake, server, clock, load, loads, loadVersion, view, land, minute };
+	return {
+		fake,
+		server,
+		clock,
+		load,
+		loads,
+		order,
+		loadVersion,
+		view,
+		land,
+		minute,
+	};
 }
 
 /** The page has taken in its first answer and had its baseline check. */
@@ -143,7 +177,6 @@ describe("App: live refresh", () => {
 	it("does not refetch the payload when the check finds nothing new, and the line ages", async () => {
 		const t = await ready(setup());
 		await t.minute();
-		expect(t.loadVersion.mock.calls.length).toBeGreaterThan(1);
 		expect(t.load).toHaveBeenCalledTimes(1);
 		expect(screen.getByText("Updated 1 minute ago")).toBeTruthy();
 		await t.minute();
@@ -300,6 +333,7 @@ describe("App: live refresh", () => {
 
 	it("pauses while the tab is hidden: no check is scheduled, and nothing is fetched", async () => {
 		const t = await ready(setup());
+		expect(t.fake.scheduled()).toEqual([60_000]);
 		t.fake.setHidden(true);
 		expect(t.fake.scheduled()).toEqual([]);
 		const checks = t.loadVersion.mock.calls.length;
@@ -332,6 +366,8 @@ describe("App: live refresh", () => {
 
 	it("stops polling and drops its listener when the page goes away", async () => {
 		const t = await ready(setup());
+		expect(t.fake.scheduled()).toEqual([60_000]);
+		expect(t.fake.listeners()).toBe(1);
 		t.view.unmount();
 		expect(t.fake.scheduled()).toEqual([]);
 		expect(t.fake.listeners()).toBe(0);
@@ -348,11 +384,194 @@ describe("App: live refresh", () => {
 		expect(t.load).not.toHaveBeenCalled();
 		expect(t.fake.scheduled()).toEqual([]);
 		expect(screen.queryByText(/^Updated /)).toBeNull();
+		// Fixed with a range it can show: the page loads it, and only then starts polling.
+		fireEvent.change(screen.getByLabelText("Start date"), {
+			target: { value: "2026-03-01" },
+		});
+		fireEvent.change(screen.getByLabelText("End date"), {
+			target: { value: "2026-03-10" },
+		});
+		fireEvent.click(screen.getByRole("button", { name: "Apply" }));
+		await screen.findByText(onPage(1));
+		await act(async () => {});
+		expect(t.loads).toEqual([[{ from: "2026-03-01", to: "2026-03-10" }, null]]);
+		expect(t.fake.scheduled()).toEqual([60_000]);
+		expect(screen.getByText("Updated just now")).toBeTruthy();
 	});
 
-	it("does not poll, and shows no freshness line, when no live check is given", async () => {
+	it("shows no freshness line when no live check is given", async () => {
 		render(<App save={noSave} load={async () => payload(1)} />);
 		await screen.findByText(onPage(1));
 		expect(screen.queryByText(/^Updated /)).toBeNull();
+	});
+
+	it("keeps ageing while checks fail: the line says how stale it is, with no alert", async () => {
+		const t = await ready(setup());
+		t.server.failing = true;
+		await t.minute();
+		expect(t.loadVersion).toHaveBeenCalledTimes(2);
+		expect(screen.getByText("Updated 1 minute ago")).toBeTruthy();
+		await t.minute();
+		expect(screen.getByText("Updated 2 minutes ago")).toBeTruthy();
+		expect(screen.queryByRole("alert")).toBeNull();
+		expect(t.load).toHaveBeenCalledTimes(1);
+	});
+
+	it("takes the baseline reading before the payload, so usage landing in between is not lost", async () => {
+		const t = await ready(setup());
+		expect(t.order).toEqual(["version", "load"]);
+	});
+
+	it("refetches at the next check when usage landed between the baseline and the payload", async () => {
+		const fake = fakePollEnv();
+		let version: UsageVersion = { claude: "t1" };
+		let generation = 1;
+		const load = vi.fn(async () => {
+			// Usage lands while the first payload is on its way: the payload may or may not hold it.
+			version = { claude: "t2" };
+			generation = 2;
+			return payload(generation);
+		});
+		render(
+			<App
+				save={noSave}
+				load={load}
+				live={{ loadVersion: async () => ({ ...version }), env: fake.env }}
+			/>,
+		);
+		await screen.findByText(onPage(2));
+		await act(async () => {});
+		expect(load).toHaveBeenCalledTimes(1);
+		await act(async () => {
+			fake.tick();
+		});
+		await waitFor(() => expect(load).toHaveBeenCalledTimes(2));
+	});
+
+	it("still loads the page when the baseline check fails, and the first check then refetches once", async () => {
+		const t = setup(false, true);
+		await screen.findByText(onPage(1));
+		await act(async () => {});
+		expect(t.load).toHaveBeenCalledTimes(1);
+		t.server.failing = false;
+		await t.minute();
+		await waitFor(() => expect(t.load).toHaveBeenCalledTimes(2));
+		await t.minute();
+		expect(t.load).toHaveBeenCalledTimes(2);
+	});
+
+	it("refetches what is being shown now: a refetch under an old window never replaces the new answer, and the next check asks for the new window", async () => {
+		const fake = fakePollEnv();
+		let generation = 1;
+		let version: UsageVersion = { claude: "t1" };
+		const asked: WindowSelection[] = [];
+		const held: (() => void)[] = [];
+		const load = vi.fn(async (window: WindowSelection) => {
+			asked.push(window);
+			const answer = payload(generation);
+			// The refetch of the 30-day window, once usage has landed, is slow.
+			if (window === "30d" && generation === 2) {
+				await new Promise<void>((resolve) => held.push(resolve));
+			}
+			return answer;
+		});
+		render(
+			<App
+				save={noSave}
+				load={load}
+				live={{ loadVersion: async () => ({ ...version }), env: fake.env }}
+			/>,
+		);
+		await screen.findByText(onPage(1));
+		await act(async () => {});
+		generation = 2;
+		version = { claude: "t2" };
+		await act(async () => {
+			fake.tick();
+		});
+		await waitFor(() => expect(asked).toEqual(["30d", "30d"]));
+		// The reader moves to 7 days while that refetch is still on its way.
+		generation = 3;
+		fireEvent.click(screen.getByRole("button", { name: "7 days" }));
+		await screen.findByText(onPage(3));
+		await act(async () => {
+			held.map((release) => release());
+		});
+		expect(screen.getByText(onPage(3))).toBeTruthy();
+		expect(screen.queryByText(onPage(2))).toBeNull();
+		expect(fake.scheduled()).toEqual([60_000]);
+		// And the next landing is fetched for 7 days, not the 30 the page started on.
+		generation = 4;
+		version = { claude: "t3" };
+		await act(async () => {
+			fake.tick();
+		});
+		await screen.findByText(onPage(4));
+		expect(asked).toEqual(["30d", "30d", "7d", "7d"]);
+	});
+
+	it("runs one check at a time: a resume right after a tick refetches once", async () => {
+		const t = await ready(setup());
+		t.land({ claude: "t2" });
+		let release: () => void = () => {};
+		t.server.hold = new Promise<void>((resolve) => {
+			release = resolve;
+		});
+		await act(async () => {
+			t.fake.tick();
+		});
+		await act(async () => {
+			t.fake.setHidden(true);
+			t.fake.setHidden(false);
+		});
+		expect(t.loadVersion).toHaveBeenCalledTimes(2);
+		await act(async () => {
+			release();
+		});
+		await screen.findByText(onPage(2));
+		expect(t.load).toHaveBeenCalledTimes(2);
+		expect(t.loadVersion).toHaveBeenCalledTimes(2);
+	});
+
+	it("does not refetch for a check that resolves after the tab was hidden, and picks it up on return", async () => {
+		const t = await ready(setup());
+		t.land({ claude: "t2" });
+		let release: () => void = () => {};
+		t.server.hold = new Promise<void>((resolve) => {
+			release = resolve;
+		});
+		await act(async () => {
+			t.fake.tick();
+		});
+		await act(async () => {
+			t.fake.setHidden(true);
+		});
+		await act(async () => {
+			release();
+		});
+		expect(t.load).toHaveBeenCalledTimes(1);
+		t.server.hold = undefined;
+		await act(async () => {
+			t.fake.setHidden(false);
+		});
+		await screen.findByText(onPage(2));
+		expect(t.load).toHaveBeenCalledTimes(2);
+	});
+
+	it("does not refetch for a check that resolves after the page went away", async () => {
+		const t = await ready(setup());
+		t.land({ claude: "t2" });
+		let release: () => void = () => {};
+		t.server.hold = new Promise<void>((resolve) => {
+			release = resolve;
+		});
+		await act(async () => {
+			t.fake.tick();
+		});
+		t.view.unmount();
+		await act(async () => {
+			release();
+		});
+		expect(t.load).toHaveBeenCalledTimes(1);
 	});
 });

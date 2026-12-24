@@ -9,6 +9,9 @@
 //   and `window=custom` with `from` and `to` days is a date range, refused with a 400 and the
 //   reason when it can't be read),
 //   and, with a `source` parameter, for one usage source only (see usage-source.ts).
+// - VERSION_PATH - the change check the page polls (see usage-version.ts): the newest usage
+//   timestamp per source, as a small JSON object, from `Site.version` (which looks at the sources
+//   again, so the answer is fresh). It builds no payload.
 //
 // Two halves, like browser.ts: `reply` is the pure routing decision (method, path and Host header
 // in; status, headers and body out), specified with plain values, and `startServer` is the
@@ -36,6 +39,7 @@ import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { DATA_PATH } from "./usage-payload.js";
 import { sourceFromSearch } from "./usage-source.js";
+import { VERSION_PATH } from "./usage-version.js";
 import { selectionFromSearch, type WindowSelection } from "./usage-window.js";
 
 export { DATA_PATH };
@@ -63,6 +67,12 @@ export interface Site {
 	 * source, or all of them when null (see usage-payload.ts, usage-window.ts, usage-source.ts).
 	 */
 	data(window: WindowSelection, source: string | null): string;
+	/**
+	 * The version route's body (see usage-version.ts): the newest usage timestamp per source as
+	 * JSON, after looking at the sources again, so `data` already holds whatever it reports.
+	 * Resolves, never rejects, in the real wiring; a rejection is answered with a 500.
+	 */
+	version(): Promise<string>;
 	/** The clock a custom range is checked against (its end can't be after today). */
 	now(): Date;
 }
@@ -99,6 +109,7 @@ const NOT_FOUND = "Not found\n";
 const FORBIDDEN =
 	"Forbidden: this server only answers requests addressed to localhost\n";
 const METHOD_NOT_ALLOWED = "Method not allowed\n";
+const INTERNAL_ERROR = "Internal server error\n";
 
 function textReply(
 	status: number,
@@ -118,24 +129,31 @@ function textReply(
 	};
 }
 
+const JSON_CONTENT_TYPE = "application/json; charset=utf-8";
+
+/** A HEAD carries the same headers as the GET, with the full content-length, and no body. */
+function withoutBodyForHead(method: string, r: Reply): Reply {
+	return method === "HEAD" ? { ...r, body: Buffer.alloc(0) } : r;
+}
+
 /**
  * The response for one request. Checks run in the order a client would want to hear about
  * them: an off-origin Host is refused outright (403) before anything else is looked at, then
  * the method (405, with the allowed ones named), then the path (404 for anything that isn't
- * DATA_PATH or a built file; "/" means INDEX_PATH; the query string is ignored, except that
- * DATA_PATH reads its `window` (with `from` and `to` for a custom range, 400 when they
- * can't be read) and `source` parameters). A HEAD carries
+ * DATA_PATH, VERSION_PATH or a built file; "/" means INDEX_PATH; the query string is ignored,
+ * except that DATA_PATH reads its `window` (with `from` and `to` for a custom range, 400 when
+ * they can't be read) and `source` parameters). A HEAD carries
  * the same headers as the GET - including the full content-length - and an empty body.
  *
  * Everything is `no-store`: the data changes every run, and the whole site is a few hundred
  * kilobytes read from memory over loopback, so there is nothing a cache would save.
  */
-export function reply(
+export async function reply(
 	method: string,
 	url: string,
 	host: string | undefined,
 	site: Site,
-): Reply {
+): Promise<Reply> {
 	if (!isLoopbackHost(host)) return textReply(403, FORBIDDEN, {});
 	if (method !== "GET" && method !== "HEAD") {
 		return textReply(405, METHOD_NOT_ALLOWED, { allow: "GET, HEAD" });
@@ -156,15 +174,26 @@ export function reply(
 		const read = selectionFromSearch(search, site.now());
 		// A custom range that can't be read is told why (400), never shown as some other window.
 		if (!read.ok) {
-			const refusal = textReply(400, `${read.message}\n`, {});
-			return method === "HEAD"
-				? { ...refusal, body: Buffer.alloc(0) }
-				: refusal;
+			return withoutBodyForHead(
+				method,
+				textReply(400, `${read.message}\n`, {}),
+			);
 		}
 		file = {
-			contentType: "application/json; charset=utf-8",
+			contentType: JSON_CONTENT_TYPE,
 			body: Buffer.from(site.data(read.selection, sourceFromSearch(search))),
 		};
+	} else if (path === VERSION_PATH) {
+		// Looks at the sources again before answering, so this waits on a scan. A failure of that
+		// is a 500, never a throw out of the request handler.
+		try {
+			file = {
+				contentType: JSON_CONTENT_TYPE,
+				body: Buffer.from(await site.version()),
+			};
+		} catch {
+			return withoutBodyForHead(method, textReply(500, INTERNAL_ERROR, {}));
+		}
 	} else file = site.files.get(path === "/" ? INDEX_PATH : path);
 	if (file === undefined) return textReply(404, NOT_FOUND, {});
 	const csp: Record<string, string> = file.contentType.startsWith("text/html")
@@ -246,14 +275,15 @@ export function startServer(
 			// optional only because the same class is the client-side response object, where
 			// neither exists. The casts state that instead of adding a fallback no request can
 			// ever take.
-			const r = reply(
+			void reply(
 				req.method as string,
 				req.url as string,
 				req.headers.host,
 				site,
-			);
-			res.writeHead(r.status, r.headers);
-			res.end(r.body);
+			).then((r) => {
+				res.writeHead(r.status, r.headers);
+				res.end(r.body);
+			});
 		});
 
 		// `on`, not `once`: before listen succeeds this rejects; after it, `reject` is a no-op,

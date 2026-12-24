@@ -51,7 +51,7 @@ const SITE: Site = {
 		],
 	]),
 	data: dataFor,
-	version: () => VERSION,
+	version: async () => VERSION,
 	// A fixed clock: a range is checked against today, and today must not move under a test.
 	now: () => new Date(2026, 2, 15, 22, 30),
 };
@@ -87,8 +87,8 @@ describe("isLoopbackHost", () => {
 });
 
 describe("reply", () => {
-	it("GET / from a loopback Host -> 200, index.html, no-store, nosniff and the CSP", () => {
-		const r = reply("GET", "/", OK_HOST, SITE);
+	it("GET / from a loopback Host -> 200, index.html, no-store, nosniff and the CSP", async () => {
+		const r = await reply("GET", "/", OK_HOST, SITE);
 		expect(r.status).toBe(200);
 		expect(r.headers).toEqual({
 			"content-type": "text/html; charset=utf-8",
@@ -106,14 +106,14 @@ describe("reply", () => {
 		expect(CONTENT_SECURITY_POLICY).not.toMatch(/https?:|\*/);
 	});
 
-	it("GET /index.html is the same file as /", () => {
-		expect(reply("GET", INDEX_PATH, OK_HOST, SITE)).toEqual(
-			reply("GET", "/", OK_HOST, SITE),
+	it("GET /index.html is the same file as /", async () => {
+		expect(await reply("GET", INDEX_PATH, OK_HOST, SITE)).toEqual(
+			await reply("GET", "/", OK_HOST, SITE),
 		);
 	});
 
-	it("a built asset -> 200 with its own content type, byte length, and no CSP", () => {
-		const r = reply("GET", "/assets/index-abc123.js", OK_HOST, SITE);
+	it("a built asset -> 200 with its own content type, byte length, and no CSP", async () => {
+		const r = await reply("GET", "/assets/index-abc123.js", OK_HOST, SITE);
 		expect(r.status).toBe(200);
 		expect(r.headers).toEqual({
 			"content-type": "text/javascript; charset=utf-8",
@@ -124,8 +124,8 @@ describe("reply", () => {
 		expect(text(r)).toBe(SCRIPT);
 	});
 
-	it("the data route -> 200 JSON, the payload verbatim", () => {
-		const r = reply("GET", DATA_PATH, OK_HOST, SITE);
+	it("the data route -> 200 JSON, the payload verbatim", async () => {
+		const r = await reply("GET", DATA_PATH, OK_HOST, SITE);
 		expect(DATA_PATH).toBe("/api/usage.json");
 		expect(r.status).toBe(200);
 		expect(r.headers["content-type"]).toBe("application/json; charset=utf-8");
@@ -135,36 +135,45 @@ describe("reply", () => {
 		expect(text(r)).toBe(DATA);
 	});
 
-	it("the data route takes the window from the query string", () => {
+	it("the data route takes the window from the query string", async () => {
 		for (const window of ["7d", "30d", "90d", "mtd"] as const) {
 			expect(
-				text(reply("GET", `${DATA_PATH}?window=${window}`, OK_HOST, SITE)),
+				text(
+					await reply("GET", `${DATA_PATH}?window=${window}`, OK_HOST, SITE),
+				),
 			).toBe(dataFor(window));
 		}
 		expect(
-			text(reply("GET", `${DATA_PATH}?x=1&window=7d&y=2`, OK_HOST, SITE)),
+			text(await reply("GET", `${DATA_PATH}?x=1&window=7d&y=2`, OK_HOST, SITE)),
 		).toBe(dataFor("7d"));
 	});
 
-	it("the data route hands the source from the query string to the payload, with the window", () => {
+	it("the data route hands the source from the query string to the payload, with the window", async () => {
 		expect(
-			text(reply("GET", `${DATA_PATH}?source=claude`, OK_HOST, SITE)),
+			text(await reply("GET", `${DATA_PATH}?source=claude`, OK_HOST, SITE)),
 		).toBe(dataFor("30d", "claude"));
 		expect(
-			text(reply("GET", `${DATA_PATH}?window=7d&source=codex`, OK_HOST, SITE)),
+			text(
+				await reply(
+					"GET",
+					`${DATA_PATH}?window=7d&source=codex`,
+					OK_HOST,
+					SITE,
+				),
+			),
 		).toBe(dataFor("7d", "codex"));
 	});
 
 	it.each([[""], ["?source="], ["?source=%20"]])(
 		"a missing or empty source (%j) is all of them",
-		(query) => {
-			expect(text(reply("GET", `${DATA_PATH}${query}`, OK_HOST, SITE))).toBe(
-				dataFor("30d"),
-			);
+		async (query) => {
+			expect(
+				text(await reply("GET", `${DATA_PATH}${query}`, OK_HOST, SITE)),
+			).toBe(dataFor("30d"));
 		},
 	);
 
-	it("a missing, empty or unknown window falls back to the default rather than failing", () => {
+	it("a missing, empty or unknown window falls back to the default rather than failing", async () => {
 		for (const query of [
 			"",
 			"?",
@@ -174,46 +183,52 @@ describe("reply", () => {
 			"?other=7d",
 			"?window=__proto__",
 		]) {
-			const r = reply("GET", `${DATA_PATH}${query}`, OK_HOST, SITE);
+			const r = await reply("GET", `${DATA_PATH}${query}`, OK_HOST, SITE);
 			expect(r.status, query).toBe(200);
 			expect(text(r), query).toBe(DATA);
 		}
 	});
 
-	it("when the window is repeated, the first one wins", () => {
+	it("when the window is repeated, the first one wins", async () => {
 		expect(
-			text(reply("GET", `${DATA_PATH}?window=7d&window=90d`, OK_HOST, SITE)),
+			text(
+				await reply("GET", `${DATA_PATH}?window=7d&window=90d`, OK_HOST, SITE),
+			),
 		).toBe(dataFor("7d"));
 	});
 
-	it("HEAD on the data route carries the content-length of the chosen window's body", () => {
+	it("HEAD on the data route carries the content-length of the chosen window's body", async () => {
 		// "7d" is one byte shorter than the default "30d", so a HEAD answered with the default
 		// window's body would carry the wrong length.
 		const body = dataFor("7d");
 		expect(Buffer.byteLength(body)).not.toBe(Buffer.byteLength(DATA));
-		const head = reply("HEAD", `${DATA_PATH}?window=7d`, OK_HOST, SITE);
+		const head = await reply("HEAD", `${DATA_PATH}?window=7d`, OK_HOST, SITE);
 		expect(head.headers["content-length"]).toBe(
 			String(Buffer.byteLength(body)),
 		);
 		expect(head.body.length).toBe(0);
 	});
 
-	it("HEAD -> the GET's headers (full content-length) and an empty body, on every route", () => {
+	it("HEAD -> the GET's headers (full content-length) and an empty body, on every route", async () => {
 		for (const path of ["/", "/assets/index-abc123.js", DATA_PATH]) {
-			const head = reply("HEAD", path, OK_HOST, SITE);
+			const head = await reply("HEAD", path, OK_HOST, SITE);
 			expect(head.status, path).toBe(200);
 			expect(head.headers, path).toEqual(
-				reply("GET", path, OK_HOST, SITE).headers,
+				(await reply("GET", path, OK_HOST, SITE)).headers,
 			);
 			expect(head.body.length, path).toBe(0);
 		}
 	});
 
-	it("a query string is ignored on every route", () => {
-		expect(text(reply("GET", "/?measure=tokens", OK_HOST, SITE))).toBe(HTML);
-		expect(text(reply("GET", `${DATA_PATH}?t=1`, OK_HOST, SITE))).toBe(DATA);
+	it("a query string is ignored on every route", async () => {
+		expect(text(await reply("GET", "/?measure=tokens", OK_HOST, SITE))).toBe(
+			HTML,
+		);
+		expect(text(await reply("GET", `${DATA_PATH}?t=1`, OK_HOST, SITE))).toBe(
+			DATA,
+		);
 		expect(
-			reply("GET", "/assets/index-abc123.js?v=2", OK_HOST, SITE).status,
+			(await reply("GET", "/assets/index-abc123.js?v=2", OK_HOST, SITE)).status,
 		).toBe(200);
 	});
 
@@ -238,9 +253,9 @@ describe("reply", () => {
 		"/./",
 		"/x/../",
 		"",
-	])("GET %s -> 404 text, never a throw", (url) => {
+	])("GET %s -> 404 text, never a throw", async (url) => {
 		const notFound = Buffer.from("Not found\n");
-		expect(reply("GET", url, OK_HOST, SITE)).toEqual({
+		expect(await reply("GET", url, OK_HOST, SITE)).toEqual({
 			status: 404,
 			headers: {
 				"content-type": "text/plain; charset=utf-8",
@@ -253,8 +268,8 @@ describe("reply", () => {
 
 	it.each(["POST", "PUT", "DELETE", "OPTIONS", "PATCH"])(
 		"%s / -> 405 with the allowed methods named",
-		(method) => {
-			const r = reply(method, "/", OK_HOST, SITE);
+		async (method) => {
+			const r = await reply(method, "/", OK_HOST, SITE);
 			expect(r.status).toBe(405);
 			expect(r.headers.allow).toBe("GET, HEAD");
 			expect(r.headers["content-type"]).toBe("text/plain; charset=utf-8");
@@ -262,20 +277,22 @@ describe("reply", () => {
 		},
 	);
 
-	it("an off-origin Host -> 403, before the method or path is even looked at", () => {
-		const r = reply("POST", "/nowhere", "evil.example:54321", SITE);
+	it("an off-origin Host -> 403, before the method or path is even looked at", async () => {
+		const r = await reply("POST", "/nowhere", "evil.example:54321", SITE);
 		expect(r.status).toBe(403);
 		expect(r.headers["content-type"]).toBe("text/plain; charset=utf-8");
 		expect(r.headers.allow).toBeUndefined();
 		expect(text(r)).toContain("localhost");
 	});
 
-	it("an off-origin Host can't read the data route either", () => {
-		expect(reply("GET", DATA_PATH, "evil.example", SITE).status).toBe(403);
+	it("an off-origin Host can't read the data route either", async () => {
+		expect((await reply("GET", DATA_PATH, "evil.example", SITE)).status).toBe(
+			403,
+		);
 	});
 
-	it("a missing Host -> 403", () => {
-		expect(reply("GET", "/", undefined, SITE).status).toBe(403);
+	it("a missing Host -> 403", async () => {
+		expect((await reply("GET", "/", undefined, SITE)).status).toBe(403);
 	});
 });
 
@@ -587,9 +604,9 @@ describe("reply: custom date range", () => {
 	}
 	const range = (query: string) => `${DATA_PATH}?${query}`;
 
-	it("hands a good range to the payload, with the source", () => {
+	it("hands a good range to the payload, with the source", async () => {
 		const { site, asked } = recordingSite();
-		const r = reply(
+		const r = await reply(
 			"GET",
 			range("window=custom&from=2026-03-01&to=2026-03-10"),
 			OK_HOST,
@@ -598,7 +615,7 @@ describe("reply: custom date range", () => {
 		expect(r.status).toBe(200);
 		expect(r.headers["content-type"]).toBe("application/json; charset=utf-8");
 		expect(asked).toEqual([[{ from: "2026-03-01", to: "2026-03-10" }, null]]);
-		reply(
+		await reply(
 			"GET",
 			range("source=claude&window=custom&from=2026-03-01&to=2026-03-01"),
 			OK_HOST,
@@ -620,41 +637,44 @@ describe("reply: custom date range", () => {
 		["no start", "to=2026-03-10", /start/i],
 		["no end", "from=2026-03-01", /end/i],
 		["neither date", "", /YYYY-MM-DD/],
-	])("%s is a 400 that says why, and reads no data", (_name, dates, why) => {
-		const { site, asked } = recordingSite();
-		const r = reply(
-			"GET",
-			range(`window=custom${dates ? `&${dates}` : ""}`),
-			OK_HOST,
-			site,
-		);
-		expect(r.status).toBe(400);
-		expect(r.headers["content-type"]).toBe("text/plain; charset=utf-8");
-		expect(r.headers["cache-control"]).toBe("no-store");
-		expect(r.headers["content-length"]).toBe(String(r.body.length));
-		expect(text(r)).toMatch(why);
-		expect(asked).toEqual([]);
-	});
+	])(
+		"%s is a 400 that says why, and reads no data",
+		async (_name, dates, why) => {
+			const { site, asked } = recordingSite();
+			const r = await reply(
+				"GET",
+				range(`window=custom${dates ? `&${dates}` : ""}`),
+				OK_HOST,
+				site,
+			);
+			expect(r.status).toBe(400);
+			expect(r.headers["content-type"]).toBe("text/plain; charset=utf-8");
+			expect(r.headers["cache-control"]).toBe("no-store");
+			expect(r.headers["content-length"]).toBe(String(r.body.length));
+			expect(text(r)).toMatch(why);
+			expect(asked).toEqual([]);
+		},
+	);
 
-	it("a HEAD of a bad range is the same 400 with no body", () => {
+	it("a HEAD of a bad range is the same 400 with no body", async () => {
 		const { site } = recordingSite();
 		const url = range("window=custom&from=2026-03-10&to=2026-03-01");
-		const get = reply("GET", url, OK_HOST, site);
-		const head = reply("HEAD", url, OK_HOST, site);
+		const get = await reply("GET", url, OK_HOST, site);
+		const head = await reply("HEAD", url, OK_HOST, site);
 		expect(head.status).toBe(400);
 		expect(head.headers["content-length"]).toBe(get.headers["content-length"]);
 		expect(head.body.length).toBe(0);
 	});
 
-	it("ignores from and to unless the window is custom", () => {
+	it("ignores from and to unless the window is custom", async () => {
 		const { site, asked } = recordingSite();
-		reply("GET", range("from=2026-03-01&to=2026-03-10"), OK_HOST, site);
+		await reply("GET", range("from=2026-03-01&to=2026-03-10"), OK_HOST, site);
 		expect(asked).toEqual([["30d", null]]);
 	});
 
-	it("a bad range from an off-origin Host is still the 403, before the range is read", () => {
+	it("a bad range from an off-origin Host is still the 403, before the range is read", async () => {
 		const { site } = recordingSite();
-		const r = reply(
+		const r = await reply(
 			"GET",
 			range("window=custom&from=bad&to=bad"),
 			"evil.example",
@@ -676,8 +696,8 @@ describe("reply: version route", () => {
 		},
 	};
 
-	it("answers with the site's version as JSON, no-store, without building the payload", () => {
-		const r = reply("GET", VERSION_PATH, OK_HOST, cheapSite);
+	it("answers with the site's version as JSON, no-store, without building the payload", async () => {
+		const r = await reply("GET", VERSION_PATH, OK_HOST, cheapSite);
 		expect(r.status).toBe(200);
 		expect(text(r)).toBe(VERSION);
 		expect(r.headers["content-type"]).toBe("application/json; charset=utf-8");
@@ -689,27 +709,27 @@ describe("reply: version route", () => {
 		expect(r.headers["content-security-policy"]).toBeUndefined();
 	});
 
-	it("asks the site afresh on every request, never a held answer", () => {
+	it("asks the site afresh on every request, never a held answer", async () => {
 		let n = 0;
-		const site: Site = { ...SITE, version: () => `{"claude":"t${++n}"}` };
-		expect(text(reply("GET", VERSION_PATH, OK_HOST, site))).toBe(
+		const site: Site = { ...SITE, version: async () => `{"claude":"t${++n}"}` };
+		expect(text(await reply("GET", VERSION_PATH, OK_HOST, site))).toBe(
 			'{"claude":"t1"}',
 		);
-		expect(text(reply("GET", VERSION_PATH, OK_HOST, site))).toBe(
+		expect(text(await reply("GET", VERSION_PATH, OK_HOST, site))).toBe(
 			'{"claude":"t2"}',
 		);
 	});
 
-	it("a HEAD has the same headers, with the full content-length, and no body", () => {
-		const get = reply("GET", VERSION_PATH, OK_HOST, SITE);
-		const head = reply("HEAD", VERSION_PATH, OK_HOST, SITE);
+	it("a HEAD has the same headers, with the full content-length, and no body", async () => {
+		const get = await reply("GET", VERSION_PATH, OK_HOST, SITE);
+		const head = await reply("HEAD", VERSION_PATH, OK_HOST, SITE);
 		expect(head.status).toBe(200);
 		expect(head.headers).toEqual(get.headers);
 		expect(head.body.length).toBe(0);
 	});
 
-	it("ignores the query string: a window or a bad custom range is the data route's business", () => {
-		const r = reply(
+	it("ignores the query string: a window or a bad custom range is the data route's business", async () => {
+		const r = await reply(
 			"GET",
 			`${VERSION_PATH}?window=custom&from=bad&to=worse&source=claude`,
 			OK_HOST,
@@ -719,15 +739,56 @@ describe("reply: version route", () => {
 		expect(text(r)).toBe(VERSION);
 	});
 
-	it("leaves the data route as it was", () => {
-		const r = reply("GET", `${DATA_PATH}?window=30d`, OK_HOST, SITE);
+	it("leaves the data route as it was", async () => {
+		const r = await reply("GET", `${DATA_PATH}?window=30d`, OK_HOST, SITE);
 		expect(text(r)).toBe(DATA);
-		expect(reply("GET", `${VERSION_PATH}/`, OK_HOST, SITE).status).toBe(404);
+		expect((await reply("GET", `${VERSION_PATH}/`, OK_HOST, SITE)).status).toBe(
+			404,
+		);
 	});
 
-	it("keeps the Host and method checks: 403 off-origin, 405 for a POST", () => {
-		expect(reply("GET", VERSION_PATH, "evil.example", SITE).status).toBe(403);
-		const post = reply("POST", VERSION_PATH, OK_HOST, SITE);
+	it("waits for the site's answer, which looks at the sources again, before replying", async () => {
+		let release: () => void = () => {};
+		const site: Site = {
+			...SITE,
+			version: () =>
+				new Promise((resolve) => {
+					release = () => resolve(VERSION);
+				}),
+		};
+		let settled = false;
+		const pending = reply("GET", VERSION_PATH, OK_HOST, site).then((r) => {
+			settled = true;
+			return r;
+		});
+		await new Promise((resolve) => setTimeout(resolve, 10));
+		expect(settled).toBe(false);
+		release();
+		expect(text(await pending)).toBe(VERSION);
+	});
+
+	it("answers 500, not a crash, when the site cannot say; a HEAD of that has no body", async () => {
+		const site: Site = {
+			...SITE,
+			version: async () => {
+				throw new Error("the scan fell over");
+			},
+		};
+		const get = await reply("GET", VERSION_PATH, OK_HOST, site);
+		expect(get.status).toBe(500);
+		expect(text(get)).toBe("Internal server error\n");
+		expect(get.headers["cache-control"]).toBe("no-store");
+		const head = await reply("HEAD", VERSION_PATH, OK_HOST, site);
+		expect(head.status).toBe(500);
+		expect(head.headers["content-length"]).toBe(get.headers["content-length"]);
+		expect(head.body.length).toBe(0);
+	});
+
+	it("keeps the Host and method checks: 403 off-origin, 405 for a POST", async () => {
+		expect(
+			(await reply("GET", VERSION_PATH, "evil.example", SITE)).status,
+		).toBe(403);
+		const post = await reply("POST", VERSION_PATH, OK_HOST, SITE);
 		expect(post.status).toBe(405);
 		expect(post.headers.allow).toBe("GET, HEAD");
 	});

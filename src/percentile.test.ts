@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { percentile } from "./percentile";
+import { percentile } from "./percentile.js";
 
 describe("percentile", () => {
 	it("interpolates linearly between the two nearest ranks of a sorted list", () => {

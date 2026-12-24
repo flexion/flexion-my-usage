@@ -973,9 +973,9 @@ describe("claudeSource through runCli: one response in two transcripts", () => {
 		expect(latency.sources).toEqual([
 			{ source: "claude", responses: 2, timed: 2 },
 		]);
-		expect(latency.byModel.map((m: { responses: number }) => m.responses)).toEqual(
-			[2],
-		);
+		expect(
+			latency.byModel.map((m: { responses: number }) => m.responses),
+		).toEqual([2]);
 	});
 
 	it("serves each skill's invocations, responses and cost, counting a copied response once", async () => {

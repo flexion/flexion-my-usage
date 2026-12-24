@@ -869,9 +869,9 @@ describe("aggregateLatency", () => {
 			timed(1_000, { source: "opencode" }),
 			timed(3_000, { source: "claude" }),
 		]);
-		expect(byModel.map((m) => [m.provider, m.model, m.responses, m.p50])).toEqual(
-			[["anthropic", "claude-sonnet-4-5", 2, 2_000]],
-		);
+		expect(
+			byModel.map((m) => [m.provider, m.model, m.responses, m.p50]),
+		).toEqual([["anthropic", "claude-sonnet-4-5", 2, 2_000]]);
 	});
 
 	it("lists the model with the most timed responses first, then by provider and model", () => {

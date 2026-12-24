@@ -3,6 +3,7 @@
 // person: a histogram of days, with the median and p90 day marked so a heavy day stands out from
 // a typical one. Plain data in, plain data out: no React, so the section only draws what this
 // returns.
+import { percentile } from "../../percentile";
 import type { DayBucket } from "../../usage-payload";
 import type { Metric } from "./chartMeasure";
 
@@ -27,20 +28,6 @@ export interface Distribution {
 	medianBin: number;
 	p90Bin: number;
 	heaviest: { day: string; value: number };
-}
-
-/**
- * The `p` quantile (0-1) of an ascending, non-empty list, interpolating linearly between the two
- * nearest ranks. Interpolating means p90 of ten days sits between the ninth and tenth heaviest
- * rather than snapping to one of them.
- */
-export function percentile(sorted: number[], p: number): number {
-	const rank = p * (sorted.length - 1);
-	const low = Math.floor(rank);
-	const high = Math.ceil(rank);
-	const lower = sorted[low] as number;
-	const upper = sorted[high] as number;
-	return lower + (upper - lower) * (rank - low);
 }
 
 /**

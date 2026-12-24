@@ -1251,6 +1251,86 @@ describe("codexSource.read: tools", () => {
 		).toEqual([[expect.stringContaining("legacy:"), ["shell"]]]);
 	});
 
+	it("keeps the calls of a record that made no row through a repeated token_count, for the legacy one after it", async () => {
+		const old = usage({ input_tokens: 900 });
+		expect(
+			await toolsOf([
+				sessionMeta(),
+				turnContext(),
+				tokenCount(old, old),
+				toolCall("function_call", { name: "shell" }),
+				record({ id: "" }),
+				// The same total again is a stale repeat, not the response the calls belong to.
+				tokenCount(old, old),
+				tokenCount(usage(), usage()),
+			]),
+		).toEqual([
+			[expect.stringContaining("legacy:"), undefined],
+			[expect.stringContaining("legacy:"), ["shell"]],
+		]);
+	});
+
+	it("does not hand the calls of a record that made a row to the legacy token_count after it", async () => {
+		const first = usage();
+		const second = usage({ input_tokens: 2000 });
+		expect(
+			await toolsOf([
+				sessionMeta(),
+				turnContext(),
+				toolCall("function_call", { name: "shell" }),
+				record({ id: "resp_1", usage: first, thread: first }),
+				tokenCount(first, first),
+				tokenCount(usage({ total_tokens: 950 }), second),
+			]),
+		).toEqual([
+			["resp_1", ["shell"]],
+			[expect.stringContaining("legacy:"), undefined],
+		]);
+	});
+
+	it("hands the calls of a record that made no row to one legacy token_count only", async () => {
+		const later = usage({ input_tokens: 2000 });
+		expect(
+			await toolsOf([
+				sessionMeta(),
+				turnContext(),
+				toolCall("function_call", { name: "shell" }),
+				record({ id: "" }),
+				tokenCount(usage(), usage()),
+				tokenCount(usage({ total_tokens: 950 }), later),
+			]),
+		).toEqual([
+			[expect.stringContaining("legacy:"), ["shell"]],
+			[expect.stringContaining("legacy:"), undefined],
+		]);
+	});
+
+	it("does not hand the calls of a record that made no row to a legacy token_count after a turn_context", async () => {
+		expect(
+			await toolsOf([
+				sessionMeta(),
+				turnContext(),
+				toolCall("function_call", { name: "shell" }),
+				record({ id: "" }),
+				turnContext(),
+				tokenCount(usage()),
+			]),
+		).toEqual([[expect.stringContaining("legacy:"), undefined]]);
+	});
+
+	it("does not hand the calls of a record that made no row to a legacy token_count after a session_meta", async () => {
+		expect(
+			await toolsOf([
+				sessionMeta(),
+				turnContext(),
+				toolCall("function_call", { name: "shell" }),
+				record({ id: "" }),
+				sessionMeta({ id: "x" }),
+				tokenCount(usage()),
+			]),
+		).toEqual([[expect.stringContaining("legacy:"), undefined]]);
+	});
+
 	it("does not hand calls left without a usage record to the response after the next turn begins", async () => {
 		expect(
 			await toolsOf([
@@ -1264,7 +1344,7 @@ describe("codexSource.read: tools", () => {
 		).toEqual([["resp_2", undefined]]);
 	});
 
-	it("does not hand calls left without a usage record to the first response of a forked session", async () => {
+	it("does not hand calls left without a usage record to the first response after a later session_meta", async () => {
 		expect(
 			await toolsOf([
 				sessionMeta({ id: "parent" }),

@@ -29,7 +29,9 @@ import type { NormalizedUsageRow, SourceHandle, UsageSource } from "./types.js";
 //   response_item       only to name a tool call: payload.type "function_call" or
 //                       "custom_tool_call" (payload.name), "local_shell_call" ("local_shell") or
 //                       "web_search_call" ("web_search"). A call belongs to the response whose usage
-//                       record or token_count comes next; the arguments or input the model sent, and
+//                       record comes next, or, for a rollout with only token_count lines, whose
+//                       row-making token_count does; a session_meta or turn_context drops the
+//                       calls still waiting; the arguments or input the model sent, and
 //                       every other response_item (the message text), are never read.
 //   event_msg           with payload.type "token_count": payload.info.last_token_usage is the
 //                       latest response's usage and info.total_token_usage the running total.
@@ -272,7 +274,7 @@ export const codexSource = {
 		// The tool calls named since the last response's usage, for the response that comes next.
 		let calls: string[] = [];
 		// The calls a token_usage_record that made no row took, for the legacy token_count that
-		// reads as that response. The next record or token_count drops them.
+		// reads as that response. The next record, the legacy row, a session_meta or a turn_context drops them.
 		let held: string[] = [];
 		for (const record of records) {
 			const payload = asRecord(record.payload);
@@ -321,8 +323,6 @@ export const codexSource = {
 				const total = asRecord(info?.total_token_usage);
 				const last = asRecord(info?.last_token_usage);
 				if (!total || !last) continue;
-				const carried = held;
-				held = [];
 				const key = totalKey(total);
 				// A total already seen is the same response written again. It is the count a pending
 				// record is waiting for only when it repeats that record's own thread total; any
@@ -336,6 +336,8 @@ export const codexSource = {
 					awaitingCount = false;
 					continue;
 				}
+				const carried = held;
+				held = [];
 				keep(
 					parseRow(
 						context,

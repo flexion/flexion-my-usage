@@ -623,11 +623,7 @@ describe("App: live refresh of the unreadable-databases note", () => {
 			reading({ ...NEWEST }, server.skipped, server.total),
 		);
 		render(
-			<App
-				save={noSave}
-				load={load}
-				live={{ loadVersion, env: fake.env }}
-			/>,
+			<App save={noSave} load={load} live={{ loadVersion, env: fake.env }} />,
 		);
 		const minute = async () => {
 			await act(async () => {

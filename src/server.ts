@@ -10,8 +10,8 @@
 //   reason when it can't be read),
 //   and, with a `source` parameter, for one usage source only (see usage-source.ts).
 // - VERSION_PATH - the change check the page polls (see usage-version.ts): the newest usage
-//   timestamp per source, as a small JSON object, from `Site.version` (which looks at the sources
-//   again, so the answer is fresh). It builds no payload.
+//   timestamp per source and the unreadable-database counts, as a small JSON object, from
+//   `Site.version` (which looks at the sources again, so the answer is fresh). It builds no payload.
 //
 // Two halves, like browser.ts: `reply` is the pure routing decision (method, path and Host header
 // in; status, headers and body out), specified with plain values, and `startServer` is the
@@ -68,8 +68,9 @@ export interface Site {
 	 */
 	data(window: WindowSelection, source: string | null): string;
 	/**
-	 * The version route's body (see usage-version.ts): the newest usage timestamp per source as
-	 * JSON, after looking at the sources again, so `data` already holds whatever it reports.
+	 * The version route's body (see usage-version.ts): the newest usage timestamp per source and
+	 * the unreadable-database counts, as JSON, after looking at the sources again, so `data`
+	 * already holds whatever it reports.
 	 */
 	version(): Promise<string>;
 	/** The clock a custom range is checked against (its end can't be after today). */

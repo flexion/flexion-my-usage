@@ -49,7 +49,8 @@ export async function loadUsage(
 }
 
 /**
- * The change check: the newest usage timestamp per source, from the version route. Cheap on the
+ * The change check: the newest usage timestamp per source and the unreadable-database counts,
+ * from the version route. Cheap on the
  * page's side, and the server answers it from a rescan, not from building a payload. Rejects on a
  * non-2xx status rather than parsing an error page.
  */

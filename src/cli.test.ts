@@ -1996,7 +1996,8 @@ describe("runCli: the change check", () => {
 				now: () => NOW,
 				discover: async () => [HANDLE_A, HANDLE_B],
 				read: async (handle) => {
-					if (handle === HANDLE_B && locked) throw new Error("database is locked");
+					if (handle === HANDLE_B && locked)
+						throw new Error("database is locked");
 					return handle === HANDLE_A
 						? [atTime("a1", "claude", T2)]
 						: [atTime("b1", "claude", T1)];

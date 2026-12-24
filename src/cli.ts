@@ -30,7 +30,7 @@ import type {
 } from "./sources/types.js";
 import { periodTotals, usagePayloadJson } from "./usage-payload.js";
 import { onlySource, sourcesIn } from "./usage-source.js";
-import { newestBySource } from "./usage-version.js";
+import { newestBySource, type UsageVersion } from "./usage-version.js";
 import {
 	DEFAULT_WINDOW,
 	previousWindowEnd,
@@ -401,7 +401,14 @@ export async function runCli(
 				rescanning = undefined;
 			});
 			await rescanning;
-			return JSON.stringify(newestBySource(snapshot.priced));
+			// The skipped counts are part of the reading: a database failing or reading again moves
+			// no source's newest time when another database holds it, yet the page's note on
+			// unreadable databases has to follow (myusage-8z8).
+			const reading: UsageVersion = {
+				newest: newestBySource(snapshot.priced),
+				...snapshot.skipped,
+			};
+			return JSON.stringify(reading);
 		};
 
 		const server = await deps.serve(

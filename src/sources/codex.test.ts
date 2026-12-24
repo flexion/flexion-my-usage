@@ -1500,7 +1500,7 @@ describe("codexSource through runCli", () => {
 				}));
 			},
 			serve: async (site) => {
-				data = site.data("30d");
+				data = site.data("30d", null);
 				return {
 					url: "http://127.0.0.1:1/",
 					port: 1,

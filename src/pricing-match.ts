@@ -134,6 +134,8 @@ export type Resolution =
 			rates: ModelRates;
 			/** True when the row's provider has no rule and a first-party price was used. */
 			fallback: boolean;
+			/** True when a local override (pricing-overrides.ts) supplied some of the rates. */
+			overridden?: true;
 	  }
 	| { ok: false };
 

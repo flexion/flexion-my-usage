@@ -8,8 +8,9 @@ import {
 	waitFor,
 	within,
 } from "@testing-library/react";
+import { StrictMode } from "react";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import type { DayBucket, UsagePayload } from "../usage-payload";
+import type { DayBucket, SessionTotals, UsagePayload } from "../usage-payload";
 import type { UsageWindow } from "../usage-window";
 import { App, errorText } from "./App";
 
@@ -17,6 +18,10 @@ beforeEach(() => {
 	window.history.replaceState(null, "", "/");
 });
 afterEach(cleanup);
+// A failing test must not leave a drawer's reserved padding on the body for the next one.
+afterEach(() => {
+	document.body.style.paddingRight = "";
+});
 
 const noSave = () => {};
 
@@ -34,6 +39,7 @@ const PAYLOAD: UsagePayload = {
 					responses: 2,
 				},
 			},
+			bySource: {},
 			notionalCost: 1.25,
 			tokens: 400,
 			responses: 2,
@@ -48,6 +54,7 @@ const PAYLOAD: UsagePayload = {
 		{
 			day: "2026-09-02",
 			byModel: {},
+			bySource: {},
 			notionalCost: 0,
 			tokens: 0,
 			responses: 0,
@@ -104,6 +111,27 @@ const PAYLOAD: UsagePayload = {
 			notionalCost: 1.25,
 		},
 	],
+	sessions: [
+		{
+			sessionId: "ses_main",
+			source: "claude",
+			project: "/home/me/code/app",
+			start: new Date(2026, 8, 1, 9, 5).toISOString(),
+			responses: 2,
+			tokens: 400,
+			notionalCost: 1.25,
+			models: [
+				{
+					provider: "p",
+					model: "alpha",
+					responses: 2,
+					tokens: 400,
+					unpricedTokens: 0,
+					notionalCost: 1.25,
+				},
+			],
+		},
+	],
 	breakdown: [
 		{
 			day: "2026-09-01",
@@ -119,6 +147,7 @@ const PAYLOAD: UsagePayload = {
 			notionalCost: 1.25,
 		},
 	],
+	sources: [],
 	planMonthlyPrice: null,
 	skipped: { skipped: 0, total: 1 },
 };
@@ -199,6 +228,12 @@ describe("App", () => {
 				"table",
 			).textContent,
 		).toContain("code/app");
+		// The sessions table is fed this window's sessions.
+		const sessions = within(screen.getByRole("region", { name: "Sessions" }));
+		expect(sessions.getByRole("table").textContent).toContain(
+			"2026-09-01 09:05",
+		);
+		expect(sessions.getByRole("table").textContent).toContain("code/app");
 		// Nothing skipped, so no callout.
 		expect(screen.queryByRole("status")).toBeNull();
 	});
@@ -213,6 +248,7 @@ describe("App", () => {
 		"needs-pricing": (t) =>
 			within(t).getByRole("heading", { name: "Needs pricing" }),
 		projects: (t) => within(t).getByRole("heading", { name: "Projects" }),
+		sessions: (t) => within(t).getByRole("heading", { name: "Sessions" }),
 		efficiency: (t) => within(t).getByRole("heading", { name: "Efficiency" }),
 		skills: (t) => within(t).getByRole("heading", { name: "Skills" }),
 		latency: (t) =>
@@ -244,6 +280,7 @@ describe("App", () => {
 			"By model",
 			"Needs pricing",
 			"Projects",
+			"Sessions",
 			"Efficiency",
 			"Skills",
 			"Response latency",
@@ -530,19 +567,211 @@ describe("App", () => {
 		);
 	});
 
-	it("an open day drawer reserves its width beside the page, so the window picker stays reachable", async () => {
-		render(<App save={noSave} load={async () => PAYLOAD} />);
-		await screen.findByRole("region", { name: "Notional Cost" });
-		const input = screen.getByLabelText("Jump to day") as HTMLInputElement;
-		input.focus();
-		fireEvent.change(input, { target: { value: "2026-09-01" } });
-		expect(screen.getByRole("dialog", { name: /Usage on/ })).toBeTruthy();
-		expect(document.body.style.paddingRight).not.toBe("");
-		// Typing into the input must not lose focus to the drawer.
-		expect(document.activeElement).toBe(input);
-		fireEvent.keyDown(document, { key: "Escape" });
-		expect(screen.queryByRole("dialog")).toBeNull();
-		expect(document.body.style.paddingRight).toBe("");
+	describe("one drawer at a time, a day's or a session's", () => {
+		const reserved = "min(26rem, 60vw)";
+		const dialogNames = () =>
+			screen.queryAllByRole("dialog").map((d) => d.getAttribute("aria-label"));
+		const DAY_DIALOG = "Usage on 2026-09-01";
+		const SESSION_DIALOG = "Session ses_main";
+
+		const renderApp = async (
+			load: (w: UsageWindow) => Promise<UsagePayload> = async () => PAYLOAD,
+			strict = false,
+		) => {
+			const app = <App save={noSave} load={load} />;
+			const view = render(strict ? <StrictMode>{app}</StrictMode> : app);
+			await screen.findByRole("region", { name: "Notional Cost" });
+			return view;
+		};
+		const jumpTo = (value: string) => {
+			const input = screen.getByLabelText("Jump to day") as HTMLInputElement;
+			input.focus();
+			fireEvent.change(input, { target: { value } });
+			return input;
+		};
+		const sessionButton = (name = "2026-09-01 09:05, show session details") =>
+			within(
+				within(screen.getByRole("region", { name: "Sessions" })).getByRole(
+					"table",
+				),
+			).getByRole("button", { name });
+		const openSession = (name?: string) => {
+			const opener = sessionButton(name);
+			opener.focus();
+			fireEvent.click(opener);
+			return opener;
+		};
+		const barShapes = (container: HTMLElement) => [
+			...container.querySelectorAll(".recharts-bar-rectangle"),
+		];
+		const close = (name: string) =>
+			fireEvent.click(
+				within(screen.getByRole("dialog", { name })).getByRole("button", {
+					name: "Close",
+				}),
+			);
+
+		it("a day drawer reserves its width beside the page, so the window picker stays reachable", async () => {
+			await renderApp();
+			const input = jumpTo("2026-09-01");
+			expect(dialogNames()).toEqual([DAY_DIALOG]);
+			expect(document.body.style.paddingRight).toBe(reserved);
+			// Typing into the input must not lose focus to the drawer.
+			expect(document.activeElement).toBe(input);
+			fireEvent.keyDown(document, { key: "Escape" });
+			expect(dialogNames()).toEqual([]);
+			expect(document.body.style.paddingRight).toBe("");
+		});
+
+		it("opening a session over a day closes the day, so only the session drawer is there, with the page's padding still reserved", async () => {
+			await renderApp();
+			jumpTo("2026-09-01");
+			expect(dialogNames()).toEqual([DAY_DIALOG]);
+			openSession();
+			expect(dialogNames()).toEqual([SESSION_DIALOG]);
+			expect(document.body.style.paddingRight).toBe(reserved);
+			// Focus went into the drawer that is left, not back to the day's opener.
+			expect(document.activeElement).toBe(
+				within(screen.getByRole("dialog")).getByRole("button", {
+					name: "Close",
+				}),
+			);
+		});
+
+		it("opening a day from Jump to day over a session closes the session, so only the day drawer is there", async () => {
+			await renderApp();
+			openSession();
+			expect(dialogNames()).toEqual([SESSION_DIALOG]);
+			jumpTo("2026-09-01");
+			expect(dialogNames()).toEqual([DAY_DIALOG]);
+			expect(document.body.style.paddingRight).toBe(reserved);
+			expect(sessionButton().getAttribute("aria-expanded")).toBe("false");
+		});
+
+		it("opening a day from a bar over a session closes the session, so only the day drawer is there", async () => {
+			const { container } = await renderApp();
+			openSession();
+			fireEvent.click(barShapes(container)[0] as Element);
+			expect(dialogNames()).toEqual([DAY_DIALOG]);
+			expect(document.body.style.paddingRight).toBe(reserved);
+			expect(
+				within(screen.getByRole("dialog")).getByRole("button", {
+					name: "Close",
+				}),
+			).toBe(document.activeElement);
+		});
+
+		it("one Escape closes the only drawer and releases the padding, whichever opened last", async () => {
+			await renderApp();
+			jumpTo("2026-09-01");
+			openSession();
+			fireEvent.keyDown(document, { key: "Escape" });
+			expect(dialogNames()).toEqual([]);
+			expect(document.body.style.paddingRight).toBe("");
+			jumpTo("2026-09-02");
+			expect(dialogNames()).toEqual(["Usage on 2026-09-02"]);
+			openSession();
+			jumpTo("2026-09-01");
+			expect(dialogNames()).toEqual([DAY_DIALOG]);
+			fireEvent.keyDown(document, { key: "Escape" });
+			expect(dialogNames()).toEqual([]);
+			expect(document.body.style.paddingRight).toBe("");
+		});
+
+		it("the Close button closes the only drawer and releases the padding, whichever opened last", async () => {
+			await renderApp();
+			jumpTo("2026-09-01");
+			openSession();
+			close(SESSION_DIALOG);
+			expect(dialogNames()).toEqual([]);
+			expect(document.body.style.paddingRight).toBe("");
+			openSession();
+			jumpTo("2026-09-01");
+			close(DAY_DIALOG);
+			expect(dialogNames()).toEqual([]);
+			expect(document.body.style.paddingRight).toBe("");
+		});
+
+		it("puts back the padding the page had before the first drawer, not the drawer's own", async () => {
+			document.body.style.paddingRight = "3px";
+			await renderApp();
+			jumpTo("2026-09-01");
+			openSession();
+			jumpTo("2026-09-01");
+			expect(document.body.style.paddingRight).toBe(reserved);
+			fireEvent.keyDown(document, { key: "Escape" });
+			expect(document.body.style.paddingRight).toBe("3px");
+		});
+
+		it("picking another session row with the session drawer open shows that session, still visible", async () => {
+			const second = {
+				...(PAYLOAD.sessions[0] as SessionTotals),
+				sessionId: "ses_other",
+				start: new Date(2026, 8, 2, 10, 30).toISOString(),
+			};
+			await renderApp(async () => ({
+				...PAYLOAD,
+				sessions: [...PAYLOAD.sessions, second],
+			}));
+			openSession();
+			expect(dialogNames()).toEqual([SESSION_DIALOG]);
+			openSession("2026-09-02 10:30, show session details");
+			expect(dialogNames()).toEqual(["Session ses_other"]);
+			expect(document.body.style.paddingRight).toBe(reserved);
+			fireEvent.keyDown(document, { key: "Escape" });
+			expect(dialogNames()).toEqual([]);
+			expect(document.body.style.paddingRight).toBe("");
+		});
+
+		it("picking another day with the day drawer open shows that day, still visible", async () => {
+			await renderApp();
+			jumpTo("2026-09-01");
+			jumpTo("2026-09-02");
+			expect(dialogNames()).toEqual(["Usage on 2026-09-02"]);
+			expect(document.body.style.paddingRight).toBe(reserved);
+			fireEvent.keyDown(document, { key: "Escape" });
+			expect(dialogNames()).toEqual([]);
+			expect(document.body.style.paddingRight).toBe("");
+		});
+
+		it("an open session drawer goes away, with its padding, when another window is picked", async () => {
+			const load = async (window: UsageWindow) => ({
+				...payloadFor(window, COSTS[window]),
+				sessions: PAYLOAD.sessions,
+			});
+			await renderApp(load);
+			openSession();
+			expect(dialogNames()).toEqual([SESSION_DIALOG]);
+			expect(document.body.style.paddingRight).toBe(reserved);
+			fireEvent.click(screen.getByRole("button", { name: "7 days" }));
+			await kpiCost("$7.00");
+			expect(dialogNames()).toEqual([]);
+			expect(document.body.style.paddingRight).toBe("");
+		});
+
+		it("an open day drawer goes away, with its padding, when another window is picked", async () => {
+			await renderApp(async (window) => payloadFor(window, COSTS[window]));
+			jumpTo("2026-09-01");
+			expect(document.body.style.paddingRight).toBe(reserved);
+			fireEvent.click(screen.getByRole("button", { name: "7 days" }));
+			await kpiCost("$7.00");
+			expect(dialogNames()).toEqual([]);
+			expect(document.body.style.paddingRight).toBe("");
+		});
+
+		it("returns focus to the opener under StrictMode, which runs each effect twice, and still restores the padding", async () => {
+			await renderApp(async () => PAYLOAD, true);
+			const opener = openSession();
+			expect(dialogNames()).toEqual([SESSION_DIALOG]);
+			expect(document.body.style.paddingRight).toBe(reserved);
+			close(SESSION_DIALOG);
+			expect(document.activeElement).toBe(opener);
+			expect(document.body.style.paddingRight).toBe("");
+			fireEvent.click(opener);
+			fireEvent.keyDown(document, { key: "Escape" });
+			expect(document.activeElement).toBe(opener);
+			expect(document.body.style.paddingRight).toBe("");
+		});
 	});
 
 	it("downloads the window's usage as a CSV when Download CSV is clicked, named for the window and its days", async () => {
@@ -628,6 +857,7 @@ function payloadFor(window: UsageWindow, cost: number): UsagePayload {
 						responses: 1,
 					},
 				},
+				bySource: {},
 				notionalCost: cost,
 				tokens: 10,
 				responses: 1,
@@ -656,8 +886,10 @@ function payloadFor(window: UsageWindow, cost: number): UsagePayload {
 		},
 		skills: { reportingResponses: 0, bySkill: [] },
 		projects: [],
+		sessions: [],
 		breakdown: [],
 		latency: { sources: [], byModel: [] },
+		sources: [],
 		planMonthlyPrice: null,
 		skipped: { skipped: 0, total: 1 },
 	};
@@ -869,5 +1101,318 @@ describe("App: the time-window picker", () => {
 		await waitFor(() => expect(pressed("30 days")).toBe("true"));
 		await kpiCost("$30.00");
 		expect(requested).toEqual(["30d", "7d", "30d"]);
+	});
+});
+
+const SOURCE_COSTS: Record<string, number> = {
+	all: 10,
+	opencode: 1,
+	claude: 6,
+	codex: 3,
+};
+
+/**
+ * The payload for one source (or all of them: null) in one window: the cost says which source it
+ * is for, and every source is listed whichever one was asked for, as the data route does.
+ */
+function payloadForSource(
+	window: UsageWindow,
+	source: string | null,
+	sources = ["opencode", "claude", "codex"],
+): UsagePayload {
+	const known = source !== null && sources.includes(source);
+	const cost = SOURCE_COSTS[known ? source : "all"] as number;
+	const base = payloadFor(window, cost);
+	const [day] = base.days as [DayBucket];
+	return {
+		...base,
+		breakdown: [
+			{
+				day: "2026-09-01",
+				source: known ? source : "claude",
+				provider: "p",
+				model: `${window}-model`,
+				responses: 1,
+				input: 10,
+				output: 0,
+				cacheRead: 0,
+				cacheWrite: 0,
+				reasoning: 0,
+				notionalCost: cost,
+			},
+		],
+		days: [
+			{
+				...day,
+				bySource: known
+					? { [source]: { notionalCost: cost, tokens: 10, responses: 1 } }
+					: {
+							claude: { notionalCost: 6, tokens: 6, responses: 1 },
+							codex: { notionalCost: 4, tokens: 4, responses: 1 },
+						},
+			},
+		],
+		sources,
+	};
+}
+
+/** A load that records the window and source of every request and answers for that source. */
+function sourceLoad(sources?: string[]) {
+	const requested: [UsageWindow, string | null][] = [];
+	const load = async (window: UsageWindow, source: string | null) => {
+		requested.push([window, source]);
+		return payloadForSource(window, source, sources);
+	};
+	return { requested, load };
+}
+
+function sourceButtons(): string[] {
+	return within(screen.getByRole("group", { name: "Source" }))
+		.getAllByRole("button")
+		.map((b) => b.textContent ?? "");
+}
+
+describe("App: the source filter", () => {
+	it("offers All and each source present, in the page's order, with All selected by default", async () => {
+		const { requested, load } = sourceLoad();
+		render(<App save={noSave} load={load} />);
+		await kpiCost("$10.00");
+		expect(sourceButtons()).toEqual([
+			"All",
+			"opencode",
+			"Claude Code",
+			"Codex",
+		]);
+		expect(pressed("All")).toBe("true");
+		expect(pressed("Claude Code")).toBe("false");
+		expect(requested).toEqual([["30d", null]]);
+	});
+
+	it("offers nothing to choose between when there is one source, or none", async () => {
+		for (const sources of [["claude"], []]) {
+			const { load } = sourceLoad(sources);
+			const { unmount } = render(<App save={noSave} load={load} />);
+			await kpiCost("$10.00");
+			expect(screen.queryByRole("group", { name: "Source" })).toBeNull();
+			unmount();
+		}
+	});
+
+	it("has no source picker while the first load is still out, and the window picker is there", async () => {
+		render(<App save={noSave} load={() => new Promise(() => {})} />);
+		expect(screen.queryByRole("group", { name: "Source" })).toBeNull();
+		expect(screen.getByRole("group", { name: "Time window" })).toBeTruthy();
+	});
+
+	it("starts on the source named in the URL, so a reload keeps it", async () => {
+		window.history.replaceState(null, "", "/?source=claude");
+		const { requested, load } = sourceLoad();
+		render(<App save={noSave} load={load} />);
+		await kpiCost("$6.00");
+		expect(requested).toEqual([["30d", "claude"]]);
+		expect(pressed("Claude Code")).toBe("true");
+		expect(pressed("All")).toBe("false");
+	});
+
+	it("a source that isn't there falls back to All in the picker", async () => {
+		window.history.replaceState(null, "", "/?source=nonesuch");
+		const { requested, load } = sourceLoad();
+		render(<App save={noSave} load={load} />);
+		// The picker is there once the payload (and so the list of sources) has arrived.
+		await screen.findByRole("group", { name: "Source" });
+		expect(requested).toEqual([["30d", "nonesuch"]]);
+		expect(pressed("All")).toBe("true");
+		expect(pressed("Claude Code")).toBe("false");
+		expect(sourceButtons()).toEqual([
+			"All",
+			"opencode",
+			"Claude Code",
+			"Codex",
+		]);
+	});
+
+	it("a source far longer than any name is All, and is never sent to the server", async () => {
+		window.history.replaceState(null, "", `/?source=${"x".repeat(20000)}`);
+		const { requested, load } = sourceLoad();
+		render(<App save={noSave} load={load} />);
+		await kpiCost("$10.00");
+		expect(requested).toEqual([["30d", null]]);
+		expect(pressed("All")).toBe("true");
+		expect(sourceButtons()).toEqual([
+			"All",
+			"opencode",
+			"Claude Code",
+			"Codex",
+		]);
+	});
+
+	it("choosing a source refetches it, updates the URL, and every section follows", async () => {
+		const { requested, load } = sourceLoad();
+		render(<App save={noSave} load={load} />);
+		await kpiCost("$10.00");
+
+		fireEvent.click(screen.getByRole("button", { name: "Codex" }));
+		await kpiCost("$3.00");
+		expect(requested).toEqual([
+			["30d", null],
+			["30d", "codex"],
+		]);
+		expect(window.location.search).toBe("?source=codex");
+		expect(pressed("Codex")).toBe("true");
+		expect(pressed("All")).toBe("false");
+		// The picker still offers the others, though the payload is Codex's alone.
+		expect(sourceButtons()).toEqual([
+			"All",
+			"opencode",
+			"Claude Code",
+			"Codex",
+		]);
+		const chart = screen.getByRole("region", { name: "Daily Cost" });
+		expect(chart.textContent).toContain("$3.00");
+		const table = within(
+			screen.getByRole("region", { name: "By model" }),
+		).getByRole("table");
+		expect(table.textContent).toContain("$3.00");
+	});
+
+	it("All puts the parameter away again, and keeps the other ones", async () => {
+		window.history.replaceState(null, "", "/?window=7d&source=claude&keep=1");
+		const { requested, load } = sourceLoad();
+		render(<App save={noSave} load={load} />);
+		await kpiCost("$6.00");
+		fireEvent.click(screen.getByRole("button", { name: "All" }));
+		await kpiCost("$10.00");
+		expect(requested).toEqual([
+			["7d", "claude"],
+			["7d", null],
+		]);
+		expect(window.location.search).toBe("?window=7d&keep=1");
+	});
+
+	it("keeps the source when the window changes, and the window when the source does", async () => {
+		const { requested, load } = sourceLoad();
+		render(<App save={noSave} load={load} />);
+		await kpiCost("$10.00");
+		fireEvent.click(screen.getByRole("button", { name: "Claude Code" }));
+		await kpiCost("$6.00");
+		fireEvent.click(screen.getByRole("button", { name: "7 days" }));
+		await waitFor(() => expect(requested).toHaveLength(3));
+		await kpiCost("$6.00");
+		expect(requested).toEqual([
+			["30d", null],
+			["30d", "claude"],
+			["7d", "claude"],
+		]);
+		expect(window.location.search).toBe("?source=claude&window=7d");
+		fireEvent.click(screen.getByRole("button", { name: "opencode" }));
+		await kpiCost("$1.00");
+		expect(window.location.search).toBe("?source=opencode&window=7d");
+		expect(requested.at(-1)).toEqual(["7d", "opencode"]);
+	});
+
+	it("clicking the source that is already selected neither refetches nor adds a history entry", async () => {
+		const { requested, load } = sourceLoad();
+		render(<App save={noSave} load={load} />);
+		await kpiCost("$10.00");
+		const entries = window.history.length;
+		fireEvent.click(screen.getByRole("button", { name: "All" }));
+		expect(window.history.length).toBe(entries);
+		expect(requested).toEqual([["30d", null]]);
+	});
+
+	it("keeps the picker on screen while another source loads", async () => {
+		let release: (p: UsagePayload) => void = () => {};
+		const load = (window: UsageWindow, source: string | null) =>
+			source === "codex"
+				? new Promise<UsagePayload>((r) => {
+						release = r;
+					})
+				: Promise.resolve(payloadForSource(window, source));
+		render(<App save={noSave} load={load} />);
+		await kpiCost("$10.00");
+		fireEvent.click(screen.getByRole("button", { name: "Codex" }));
+		expect(await screen.findByLabelText("Loading usage")).toBeTruthy();
+		expect(pressed("Codex")).toBe("true");
+		await act(async () => release(payloadForSource("30d", "codex")));
+		await kpiCost("$3.00");
+	});
+
+	it("follows the browser's back button between sources", async () => {
+		const { requested, load } = sourceLoad();
+		render(<App save={noSave} load={load} />);
+		await kpiCost("$10.00");
+		fireEvent.click(screen.getByRole("button", { name: "Claude Code" }));
+		await kpiCost("$6.00");
+		await act(async () => {
+			window.history.back();
+		});
+		await waitFor(() => expect(pressed("All")).toBe("true"));
+		await kpiCost("$10.00");
+		expect(requested).toEqual([
+			["30d", null],
+			["30d", "claude"],
+			["30d", null],
+		]);
+	});
+
+	it("an open day drawer goes away when another source is picked", async () => {
+		const { load } = sourceLoad();
+		render(<App save={noSave} load={load} />);
+		await kpiCost("$10.00");
+		fireEvent.change(screen.getByLabelText("Jump to day"), {
+			target: { value: "2026-09-01" },
+		});
+		expect(
+			screen.getByRole("dialog", { name: "Usage on 2026-09-01" }),
+		).toBeTruthy();
+		fireEvent.click(screen.getByRole("button", { name: "Codex" }));
+		await kpiCost("$3.00");
+		expect(screen.queryByRole("dialog")).toBeNull();
+		expect(document.body.style.paddingRight).toBe("");
+	});
+
+	it("By source on the Daily Cost chart stacks the payload's sources", async () => {
+		const { load } = sourceLoad();
+		render(<App save={noSave} load={load} />);
+		await kpiCost("$10.00");
+		const chart = screen.getByRole("region", { name: "Daily Cost" });
+		fireEvent.click(within(chart).getByRole("button", { name: "By source" }));
+		const legend = within(chart).getByRole("list", { name: "Legend" });
+		expect(
+			within(legend)
+				.getAllByRole("listitem")
+				.map((li) => li.textContent),
+		).toEqual(["Claude Code", "Codex"]);
+	});
+
+	it("names the source in the CSV download when one is chosen", async () => {
+		const saved: string[] = [];
+		const { load } = sourceLoad();
+		render(<App save={(filename) => saved.push(filename)} load={load} />);
+		await kpiCost("$10.00");
+		fireEvent.click(screen.getByRole("button", { name: "Download CSV" }));
+		fireEvent.click(screen.getByRole("button", { name: "Claude Code" }));
+		await kpiCost("$6.00");
+		fireEvent.click(screen.getByRole("button", { name: "Download CSV" }));
+		expect(saved).toEqual([
+			"my-usage-30d-2026-09-01-to-2026-09-01.csv",
+			"my-usage-30d-claude-2026-09-01-to-2026-09-01.csv",
+		]);
+	});
+
+	it("a failed load for a source shows the error, and All can be picked again", async () => {
+		const load = (window: UsageWindow, source: string | null) =>
+			source === "codex"
+				? Promise.reject(new Error("couldn't load (HTTP 500)"))
+				: Promise.resolve(payloadForSource(window, source));
+		render(<App save={noSave} load={load} />);
+		await kpiCost("$10.00");
+		fireEvent.click(screen.getByRole("button", { name: "Codex" }));
+		expect((await screen.findByRole("alert")).textContent).toContain(
+			"HTTP 500",
+		);
+		fireEvent.click(screen.getByRole("button", { name: "All" }));
+		await kpiCost("$10.00");
+		expect(screen.queryByRole("alert")).toBeNull();
 	});
 });

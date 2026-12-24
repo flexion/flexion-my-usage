@@ -22,7 +22,9 @@ const PAYLOAD: UsagePayload = {
 	skills: { reportingResponses: 0, bySkill: [] },
 	latency: { sources: [], byModel: [] },
 	projects: [],
+	sessions: [],
 	breakdown: [],
+	sources: [],
 	planMonthlyPrice: null,
 	skipped: { skipped: 0, total: 1 },
 };
@@ -49,6 +51,22 @@ describe("loadUsage", () => {
 			expect(requested).toEqual([`/api/usage.json?window=${window}`]);
 		},
 	);
+
+	it("asks for one source's usage by name, after the window", async () => {
+		const requested: string[] = [];
+		const fetchImpl = async (url: string) => {
+			requested.push(url);
+			return new Response(JSON.stringify(PAYLOAD));
+		};
+		await loadUsage(fetchImpl, "7d", "claude");
+		await loadUsage(fetchImpl, "mtd", "a&b c");
+		await loadUsage(fetchImpl, "7d", null);
+		expect(requested).toEqual([
+			"/api/usage.json?window=7d&source=claude",
+			"/api/usage.json?window=mtd&source=a%26b%20c",
+			"/api/usage.json?window=7d",
+		]);
+	});
 
 	it("rejects on a non-2xx status, naming it", async () => {
 		await expect(

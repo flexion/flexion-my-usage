@@ -5,9 +5,12 @@ import {
 	type LatencySource,
 	type LatencyUsage,
 	type ModelLatency,
+	type ModelTotals,
 	type ProjectTotals,
+	type SessionTotals,
 	type SkillsUsage,
 	type SkillTotals,
+	TOP_SESSIONS,
 	type TokenMix,
 	type ToolCount,
 	UNKNOWN_PROJECT,
@@ -19,6 +22,7 @@ import {
 export type {
 	DayBucket,
 	ModelTotals,
+	SourceTotals,
 	TokenBuckets,
 	TokenMix,
 } from "./usage-payload.js";
@@ -82,6 +86,8 @@ export function aggregateDaily(
 		days.set(day, {
 			day: dayLabel(day),
 			byModel: {},
+			// No prototype, so any name is safe as a key: "__proto__" or "constructor" is just a key here.
+			bySource: Object.create(null),
 			notionalCost: 0,
 			tokens: 0,
 			responses: 0,
@@ -109,6 +115,15 @@ export function aggregateDaily(
 		bucket.tokenBuckets.cacheRead += row.tokens.cacheRead;
 		bucket.tokenBuckets.cacheWrite += row.tokens.cacheWrite;
 
+		let source = bucket.bySource[row.source];
+		if (!source) {
+			source = { notionalCost: 0, tokens: 0, responses: 0 };
+			bucket.bySource[row.source] = source;
+		}
+		source.responses += 1;
+		source.notionalCost += row.notionalCost;
+		source.tokens += tokens;
+
 		const key = seriesKey(row.provider, row.model);
 		let series = bucket.byModel[key];
 		if (!series) {
@@ -126,6 +141,7 @@ export function aggregateDaily(
 		series.notionalCost += row.notionalCost;
 		series.tokens += tokens;
 		if (row.unpriced) series.unpricedTokens += tokens;
+		if (row.overridden) series.overridden = true;
 	}
 
 	return [...days.values()];
@@ -327,6 +343,94 @@ export function aggregateProjects(
 			b.tokens - a.tokens ||
 			a.project.localeCompare(b.project),
 	);
+}
+
+/**
+ * The window's costliest sessions over the same rolling window `aggregateDaily` covers, for the
+ * Sessions section (myusage-gow.22): each is one source's session id, summed over only its
+ * responses inside the window, so one that began earlier starts at its first response within it.
+ * Its project is the folder of its earliest response that has one. Ordered by cost, then tokens,
+ * then start, then id, then source, and cut to TOP_SESSIONS. Its models rank like the day drawer's
+ * (cost, tokens, responses, then provider/model). Only ids, times, folders and counts are read.
+ */
+export function aggregateSessions(
+	rows: PricedRow[],
+	windowDays: number,
+	now: Date,
+): SessionTotals[] {
+	const lastDay = dayNumber(now);
+	const firstDay = lastDay - (windowDays - 1);
+	const inWindow = rows
+		.filter((row) => {
+			const day = dayNumber(row.timestamp);
+			return day >= firstDay && day <= lastDay;
+		})
+		.sort((a, b) => a.timestamp.getTime() - b.timestamp.getTime());
+	const bySession = new Map<
+		string,
+		SessionTotals & { byModel: Map<string, ModelTotals> }
+	>();
+	for (const row of inWindow) {
+		const key = `${row.source}\u0000${row.sessionId}`;
+		let session = bySession.get(key);
+		if (!session) {
+			session = {
+				sessionId: row.sessionId,
+				source: row.source,
+				project: UNKNOWN_PROJECT,
+				start: row.timestamp.toISOString(),
+				responses: 0,
+				tokens: 0,
+				notionalCost: 0,
+				models: [],
+				byModel: new Map(),
+			};
+			bySession.set(key, session);
+		}
+		if (session.project === UNKNOWN_PROJECT && row.project !== undefined)
+			session.project = row.project;
+		const tokens = tokenTotal(row.tokens);
+		session.responses += 1;
+		session.tokens += tokens;
+		session.notionalCost += row.notionalCost;
+		const modelKey = seriesKey(row.provider, row.model);
+		let model = session.byModel.get(modelKey);
+		if (!model) {
+			model = {
+				provider: row.provider,
+				model: row.model,
+				notionalCost: 0,
+				tokens: 0,
+				unpricedTokens: 0,
+				responses: 0,
+			};
+			session.byModel.set(modelKey, model);
+		}
+		model.responses += 1;
+		model.notionalCost += row.notionalCost;
+		model.tokens += tokens;
+		if (row.unpriced) model.unpricedTokens += tokens;
+	}
+	return [...bySession.values()]
+		.sort(
+			(a, b) =>
+				b.notionalCost - a.notionalCost ||
+				b.tokens - a.tokens ||
+				a.start.localeCompare(b.start) ||
+				a.sessionId.localeCompare(b.sessionId) ||
+				a.source.localeCompare(b.source),
+		)
+		.slice(0, TOP_SESSIONS)
+		.map(({ byModel, ...session }) => ({
+			...session,
+			models: [...byModel.values()].sort(
+				(a, b) =>
+					b.notionalCost - a.notionalCost ||
+					b.tokens - a.tokens ||
+					b.responses - a.responses ||
+					`${a.provider}/${a.model}`.localeCompare(`${b.provider}/${b.model}`),
+			),
+		}));
 }
 
 /**

@@ -17,6 +17,8 @@ export interface ModelTotals {
 	unpricedTokens: number;
 	/** Responses from this model on the day. */
 	responses: number;
+	/** True when a local price override priced some of these responses; absent otherwise. */
+	overridden?: true;
 }
 
 /**
@@ -31,10 +33,19 @@ export interface TokenBuckets {
 	cacheWrite: number;
 }
 
+/** One source's share of a day (myusage-gow.24): what the By source chart stacks. */
+export interface SourceTotals {
+	notionalCost: number;
+	tokens: number;
+	responses: number;
+}
+
 export interface DayBucket {
 	/** Local calendar day, YYYY-MM-DD. */
 	day: string;
 	byModel: Record<string, ModelTotals>;
+	/** The day's usage by source name, only the sources with a response that day (myusage-gow.24). */
+	bySource: Record<string, SourceTotals>;
 	notionalCost: number;
 	tokens: number;
 	responses: number;
@@ -278,6 +289,27 @@ export interface ProjectTotals {
 	notionalCost: number;
 }
 
+/** How many sessions the Sessions section lists: the window's costliest. */
+export const TOP_SESSIONS = 10;
+
+/**
+ * One session's use in the window (myusage-gow.22): the responses it made inside the window,
+ * never its messages. A session is one source's session id.
+ */
+export interface SessionTotals {
+	sessionId: string;
+	source: string;
+	/** The folder of its earliest response that has one, or UNKNOWN_PROJECT. */
+	project: string;
+	/** When its earliest response in the window completed, as an ISO 8601 timestamp. */
+	start: string;
+	responses: number;
+	tokens: number;
+	notionalCost: number;
+	/** Each model it used, with that model's share of the figures above; costliest first. */
+	models: ModelTotals[];
+}
+
 /**
  * One day's usage of one model from one source (myusage-gow.18): a row of the CSV export. The
  * five token buckets are kept apart (they are disjoint, see pricing.ts); `notionalCost` is the
@@ -326,11 +358,19 @@ export interface UsagePayload {
 	latency: LatencyUsage;
 	/** Where the window's usage came from, largest notional cost first (myusage-gow.17). */
 	projects: ProjectTotals[];
+	/** The window's costliest sessions, at most TOP_SESSIONS, costliest first (myusage-gow.22). */
+	sessions: SessionTotals[];
 	/**
 	 * The window's usage per day, source, provider and model, oldest day first, for the CSV export
 	 * (myusage-gow.18). Quiet days have no row, unlike `days`.
 	 */
 	breakdown: UsageRow[];
+	/**
+	 * Every source with usage anywhere in what was scanned, in the page's order (see
+	 * usage-source.ts), whichever one this payload is filtered to (myusage-gow.24): the page's source
+	 * picker offers these, and a window with none of a source still lists it.
+	 */
+	sources: string[];
 	/**
 	 * What the person's subscriptions cost per month in dollars (`--plan`, myusage-gow.23), or
 	 * null when none was given: the page then shows no Plan Value tile.

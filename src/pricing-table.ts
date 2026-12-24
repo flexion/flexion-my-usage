@@ -191,6 +191,16 @@ export function resolveCacheDir(
 	return join(base, CACHE_DIR_NAME);
 }
 
+/** The folder holding the cached table (and the local price overrides file) for `options`. */
+export function resolveOptionsCacheDir(
+	options: Pick<LoadOptions, "cacheDir" | "env" | "homeDir">,
+): string {
+	return (
+		options.cacheDir ??
+		resolveCacheDir(options.env ?? process.env, options.homeDir ?? homedir())
+	);
+}
+
 /**
  * Whether a cache this old should trigger a refresh attempt on the next run. A pure decision
  * over plain numbers - exercised directly in tests, so nothing about its truth table depends
@@ -415,8 +425,7 @@ export async function loadPriceTable(
 	warn: Warn,
 ): Promise<PriceTable | undefined> {
 	const env = options.env ?? process.env;
-	const cacheDir =
-		options.cacheDir ?? resolveCacheDir(env, options.homeDir ?? homedir());
+	const cacheDir = resolveOptionsCacheDir(options);
 	const cachePath = join(cacheDir, CACHE_FILE_NAME);
 
 	const cached = await readCache(

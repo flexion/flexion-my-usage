@@ -7,12 +7,18 @@ import {
 	fireEvent,
 	render,
 	screen,
+	waitFor,
 	within,
 } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
-import type { DayBucket, ModelTotals, TokenBuckets } from "../../usage-payload";
+import type {
+	DayBucket,
+	ModelTotals,
+	SourceTotals,
+	TokenBuckets,
+} from "../../usage-payload";
+import { OTHER_COLOR, STACK_COLORS } from "../lib/chartTheme";
 import { modelKey, modelLabeler } from "../lib/modelStacks";
-import { OTHER_COLOR } from "../lib/stackedSeries";
 import { DailyCostSection, RoundedBar } from "./DailyCostSection";
 
 afterEach(cleanup);
@@ -36,11 +42,13 @@ function day(
 	date: string,
 	models: ModelTotals[],
 	tokenBuckets?: Partial<TokenBuckets>,
+	bySource: Record<string, SourceTotals> = {},
 ): DayBucket {
 	const tokens = models.reduce((sum, m) => sum + m.tokens, 0);
 	return {
 		day: date,
 		byModel: Object.fromEntries(models.map((m) => [modelKey(m), m])),
+		bySource,
 		notionalCost: models.reduce((sum, m) => sum + m.notionalCost, 0),
 		tokens,
 		responses: models.length,
@@ -70,10 +78,15 @@ const DAYS = [
 	day("2026-09-03", []),
 ];
 
-function renderSection(days: DayBucket[] = DAYS, windowLabel = "Last 3 days") {
+function renderSection(
+	days: DayBucket[] = DAYS,
+	windowLabel = "Last 3 days",
+	sources: string[] = [],
+) {
 	return render(
 		<DailyCostSection
 			days={days}
+			sources={sources}
 			labelFor={modelLabeler(days)}
 			windowLabel={windowLabel}
 		/>,
@@ -241,11 +254,8 @@ describe("DailyCostSection", () => {
 
 	it("a bar click has no focusable opener, so focus goes to Close and closing puts it on the date input", () => {
 		const { container } = renderSection();
-		// Recharts makes the chart's root svg a tab stop, so in a browser a bar click leaves
-		// focus on an SVGElement - which must not count as an opener to return to.
-		const svg = container.querySelector("svg.recharts-surface") as SVGElement;
-		svg.focus();
-		expect(document.activeElement).toBe(svg);
+		// Nothing in the chart takes focus, so a click on a bar leaves it on the page body.
+		expect(document.activeElement).toBe(document.body);
 		fireEvent.click(barShapes(container)[0] as Element);
 		expect(document.activeElement).toBe(
 			screen.getByRole("button", { name: "Close" }),
@@ -614,5 +624,174 @@ describe("RoundedBar", () => {
 			</svg>,
 		);
 		expect(container.querySelector("path")).toBeNull();
+	});
+});
+
+describe("DailyCostSection: By source", () => {
+	const ALL_SOURCES = ["opencode", "claude", "codex"];
+	const src = (notionalCost: number, tokens: number): SourceTotals => ({
+		notionalCost,
+		tokens,
+		responses: 1,
+	});
+	// Claude Code and Codex in the window; opencode is present on the machine but quiet here.
+	const BY_SOURCE_DAYS = [
+		day(
+			"2026-09-01",
+			[totals("alpha", 3, 100), totals("beta", 1, 900)],
+			undefined,
+			{ claude: src(3, 100), codex: src(1, 900) },
+		),
+		day("2026-09-02", [totals("alpha", 2, 50)], undefined, {
+			claude: src(2, 50),
+		}),
+		day("2026-09-03", []),
+	];
+
+	function renderBySource(tokens = false) {
+		const view = renderSection(BY_SOURCE_DAYS, "Last 3 days", ALL_SOURCES);
+		fireEvent.click(screen.getByRole("button", { name: "By source" }));
+		if (tokens) fireEvent.click(screen.getByRole("button", { name: "Tokens" }));
+		return view;
+	}
+
+	function legendItems(): string[] {
+		return within(screen.getByRole("list", { name: "Legend" }))
+			.getAllByRole("listitem")
+			.map((li) => li.textContent ?? "");
+	}
+
+	it("offers By source beside Total and By model, and opens on By model", () => {
+		renderSection(BY_SOURCE_DAYS, "Last 3 days", ALL_SOURCES);
+		const group = screen.getByRole("group", { name: "Stack" });
+		expect(
+			within(group)
+				.getAllByRole("button")
+				.map((b) => b.textContent),
+		).toEqual(["Total", "By model", "By source"]);
+		expect(pressed("By model")).toBe("true");
+		expect(pressed("By source")).toBe("false");
+	});
+
+	it("By source stacks by source: a legend of the sources in use, named as people say them", () => {
+		const { container } = renderBySource();
+		expect(pressed("By source")).toBe("true");
+		expect(legendItems()).toEqual(["Claude Code", "Codex"]);
+		// Two series drawn, one layer per source; the models are gone from the chart.
+		expect(container.querySelectorAll(".recharts-bar").length).toBe(2);
+		expect(screen.queryByText("alpha")).toBeNull();
+	});
+
+	it("keeps each source's color whatever else is in the window: its rank among all the sources", () => {
+		const { container } = renderBySource();
+		const legend = screen.getByRole("list", { name: "Legend" });
+		// opencode is first of the three, so Claude Code and Codex take the second and third hues even
+		// though opencode has nothing here.
+		expect(swatchesOf(legend)).toEqual([STACK_COLORS[1], STACK_COLORS[2]]);
+		expect(layerFills(container)).toEqual(swatchesOf(legend));
+	});
+
+	it("Tokens mode stacks the same sources by their token counts", () => {
+		const { container } = renderBySource(true);
+		expect(screen.getByRole("heading", { name: "Daily Tokens" })).toBeTruthy();
+		expect(legendItems()).toEqual(["Claude Code", "Codex"]);
+		expect(container.querySelectorAll(".recharts-bar").length).toBe(2);
+		// The pie ranks by tokens here, not cost: Codex (900) leads Claude Code (150), the reverse
+		// of Cost mode.
+		fireEvent.click(screen.getByRole("button", { name: "Pie" }));
+		const list = screen.getByRole("list", {
+			name: "Share of tokens by source",
+		});
+		expect(
+			within(list)
+				.getAllByRole("listitem")
+				.map((li) => li.textContent),
+		).toEqual(["Codex90085.7%", "Claude Code15014.3%"]);
+	});
+
+	it("hovering a source's bar names the source as people say it in the tooltip", async () => {
+		const { container } = renderBySource();
+		fireEvent.mouseEnter(barShapes(container)[0] as Element);
+		fireEvent.mouseMove(
+			container.querySelector(".recharts-wrapper") as Element,
+			{ clientX: 150, clientY: 100 },
+		);
+		await waitFor(() =>
+			expect(
+				container.querySelector(".recharts-tooltip-wrapper")?.textContent,
+			).toContain("Claude Code"),
+		);
+	});
+
+	it("Pie leaves out a source with no cost, as the bars and legend do", () => {
+		// Codex answered, but none of it is priced: $0.00 in Cost mode, 5 tokens in Tokens mode.
+		renderSection(
+			[
+				day("2026-09-01", [totals("alpha", 3, 100)], undefined, {
+					claude: src(3, 100),
+					codex: src(0, 5),
+				}),
+			],
+			"Last 1 days",
+			ALL_SOURCES,
+		);
+		fireEvent.click(screen.getByRole("button", { name: "By source" }));
+		expect(legendItems()).toEqual(["Claude Code"]);
+		fireEvent.click(screen.getByRole("button", { name: "Pie" }));
+		const list = screen.getByRole("list", { name: "Share of cost by source" });
+		expect(
+			within(list)
+				.getAllByRole("listitem")
+				.map((li) => li.textContent),
+		).toEqual(["Claude Code$3.00100.0%"]);
+	});
+
+	it("clicking a source's bar opens that day's detail", () => {
+		const { container } = renderBySource();
+		fireEvent.click(barShapes(container)[0] as Element);
+		expect(
+			screen.getByRole("dialog", { name: "Usage on 2026-09-01" }),
+		).toBeTruthy();
+	});
+
+	it("the Bars | Pie toggle is there, and Pie lists each source's cost and share in the bars' colors", () => {
+		const { container } = renderBySource();
+		const legend = screen.getByRole("list", { name: "Legend" });
+		const bars = swatchesOf(legend);
+		fireEvent.click(screen.getByRole("button", { name: "Pie" }));
+		expect(screen.queryByRole("list", { name: "Legend" })).toBeNull();
+		// Claude Code: 3 + 2 = $5.00 of $6.00; Codex: $1.00.
+		const list = screen.getByRole("list", { name: "Share of cost by source" });
+		expect(
+			within(list)
+				.getAllByRole("listitem")
+				.map((li) => li.textContent),
+		).toEqual(["Claude Code$5.0083.3%", "Codex$1.0016.7%"]);
+		expect(
+			[...list.querySelectorAll("[data-swatch]")].map((el) =>
+				el.getAttribute("data-swatch"),
+			),
+		).toEqual(bars);
+		expect(
+			[...container.querySelectorAll(".recharts-pie-sector path")].map((p) =>
+				p.getAttribute("fill"),
+			),
+		).toEqual(bars);
+	});
+
+	it("Total drops the source stack and its toggle, and By model brings the models back", () => {
+		const { container } = renderBySource();
+		fireEvent.click(screen.getByRole("button", { name: "Total" }));
+		expect(screen.queryByRole("button", { name: "Pie" })).toBeNull();
+		expect(screen.queryByRole("list", { name: "Legend" })).toBeNull();
+		fireEvent.click(screen.getByRole("button", { name: "By model" }));
+		expect(legendItems()).toEqual(["alpha", "beta"]);
+		expect(container.querySelectorAll(".recharts-bar").length).toBe(2);
+	});
+
+	it("a window with no usage still says so under By source", () => {
+		renderSection([day("2026-09-01", [])], "Last 1 days", ALL_SOURCES);
+		fireEvent.click(screen.getByRole("button", { name: "By source" }));
+		expect(screen.getByText("No usage recorded in this window.")).toBeTruthy();
 	});
 });

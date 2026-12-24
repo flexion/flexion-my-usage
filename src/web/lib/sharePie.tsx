@@ -18,6 +18,7 @@ export function SharePie({
 	displayKey,
 	formatValue,
 	label,
+	colorKeys,
 }: {
 	/** From toPercentShares: largest first, Other last. Never empty here. */
 	shares: PercentShare[];
@@ -25,8 +26,14 @@ export function SharePie({
 	formatValue: (value: number) => string;
 	/** The share list's accessible name, e.g. "Share of cost by model". */
 	label: string;
+	/**
+	 * The keys whose order sets the colors, when the bars color by something other than each
+	 * slice's rank (the By source stack keeps a source's color from window to window).
+	 */
+	colorKeys?: string[];
 }) {
-	const namedKeys = shares.filter((s) => s.key !== OTHER_KEY).map((s) => s.key);
+	const namedKeys =
+		colorKeys ?? shares.filter((s) => s.key !== OTHER_KEY).map((s) => s.key);
 	const colorOf = (key: string) => stackColorFor(key, namedKeys);
 
 	return (
@@ -39,21 +46,27 @@ export function SharePie({
 				padding: "0.5rem 0",
 			}}
 		>
-			<PieChart width={PIE_SIZE} height={PIE_SIZE}>
-				<Pie
-					data={shares}
-					dataKey="value"
-					nameKey="key"
-					innerRadius={55}
-					outerRadius={100}
-					stroke="var(--color-surface)"
-					isAnimationActive={false}
-				>
-					{shares.map((s) => (
-						<Cell key={s.key} fill={colorOf(s.key)} />
-					))}
-				</Pie>
-			</PieChart>
+			{/* The drawing repeats the list beside it, so assistive tech skips it. */}
+			<div aria-hidden="true">
+				<PieChart accessibilityLayer={false} width={PIE_SIZE} height={PIE_SIZE}>
+					<Pie
+						data={shares}
+						dataKey="value"
+						nameKey="key"
+						innerRadius={55}
+						outerRadius={100}
+						stroke="var(--color-surface)"
+						isAnimationActive={false}
+						// Recharts makes the pie group a tab stop by default; the wrapper is aria-hidden, and
+						// the share list beside it is the keyboard-and-reader route.
+						rootTabIndex={-1}
+					>
+						{shares.map((s) => (
+							<Cell key={s.key} fill={colorOf(s.key)} />
+						))}
+					</Pie>
+				</PieChart>
+			</div>
 			<ul
 				aria-label={label}
 				style={{

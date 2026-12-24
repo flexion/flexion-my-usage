@@ -21,6 +21,7 @@ describe("SectionNav", () => {
 			["By model", "#by-model"],
 			["Needs pricing", "#needs-pricing"],
 			["Projects", "#projects"],
+			["Sessions", "#sessions"],
 			["Efficiency", "#efficiency"],
 			["Skills", "#skills"],
 			["Response latency", "#latency"],
@@ -32,5 +33,11 @@ describe("SectionNav", () => {
 		render(<SectionNav />);
 		expect(bar().style.position).toBe("sticky");
 		expect(bar().style.top).toBe("0px");
+	});
+
+	it("leaves room around the links so a focus ring at either end isn't cut off by the scroll area", () => {
+		render(<SectionNav />);
+		expect(bar().style.paddingLeft).not.toBe("0px");
+		expect(bar().style.paddingRight).not.toBe("0px");
 	});
 });

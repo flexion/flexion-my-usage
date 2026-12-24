@@ -34,6 +34,7 @@ function day(date: string, models: ModelTotals[], responses = 1): DayBucket {
 	return {
 		day: date,
 		byModel: Object.fromEntries(models.map((m) => [modelKey(m), m])),
+		bySource: {},
 		notionalCost: models.reduce((sum, m) => sum + m.notionalCost, 0),
 		tokens: models.reduce((sum, m) => sum + m.tokens, 0),
 		responses,
@@ -198,6 +199,17 @@ describe("rankModels", () => {
 				responses: 3,
 			},
 		]);
+	});
+
+	it("marks a model overridden when any day's totals were, and leaves the others unmarked", () => {
+		const rows = rankModels([
+			day("d1", [totals("p", "a", 1, 1), totals("p", "b", 1, 1)]),
+			day("d2", [{ ...totals("p", "a", 1, 1), overridden: true }]),
+			day("d3", [totals("p", "a", 1, 1)]),
+		]);
+		const byKey = Object.fromEntries(rows.map((row) => [row.key, row]));
+		expect(byKey["p/a"]?.overridden).toBe(true);
+		expect(byKey["p/b"]).not.toHaveProperty("overridden");
 	});
 
 	it("ranks equal-cost (e.g. unpriced) models by tokens, then by key", () => {

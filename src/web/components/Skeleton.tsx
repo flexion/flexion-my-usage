@@ -13,12 +13,12 @@ export function Skeleton({
 }) {
 	return (
 		<div
+			className="skeleton-pulse"
 			style={{
 				width,
 				height,
 				borderRadius: "var(--radius-md)",
 				background: "var(--color-surface-2)",
-				animation: "pulse 1.5s ease-in-out infinite",
 				...style,
 			}}
 		/>

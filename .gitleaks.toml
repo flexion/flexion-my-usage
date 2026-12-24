@@ -28,6 +28,14 @@
 # path-based form (`paths = ['''src/pricing\.fixtures\.ts$''']`), the whole file - including a
 # swapped-in real key - would be silently allowlisted again, and snapshot mode's in-place-PEM-
 # swap detection would silently stop working with no test or CI signal that it had regressed.
+#
+# myusage-gwl: the third regex allows the captured secret `anthropic/opus`, the fixture model key
+# (`key: "anthropic/opus"`) in sessions.test.ts, commit cf2c5bcc, that generic-api-key mistakes for
+# a secret. gitleaks matches regexes against the secret, and this is anchored to that exact text.
+#
+# myusage-gow.25: the fourth regex does the same for `anthropic/claude`, the model key in the
+# newline-key test of pricing-overrides.test.ts. gitleaks scans every ref, so every open branch
+# needs it, not only the one holding that test.
 
 [extend]
 useDefault = true
@@ -40,4 +48,6 @@ paths = [
 regexes = [
   '''MIIEvwIBADANBgkqhkiG9w0BAQEFAASCBKkwggSlAgEAAoIBAQCZYNwCxVkl0dOR''',
   '''MIIEvgIBADANBgkqhkiG9w0BAQEFAASCBKgwggSkAgEAAoIBAQC42fLxI/WJOcrU''',
+  '''^anthropic/opus$''',
+  '''^anthropic/claude$''',
 ]

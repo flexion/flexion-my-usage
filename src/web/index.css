@@ -11,9 +11,12 @@
 	--color-border-strong: rgba(148, 163, 184, 0.2);
 	--color-text: #e2e8f0;
 	--color-text-muted: #94a3b8;
-	--color-text-subtle: #64748b;
+	--color-text-subtle: #7c8ba1;
 	--color-accent: #7c3aed;
 	--color-accent-light: #8b5cf6;
+	/* The accent as text: --color-accent-light is 4.4:1 on a card, short of AA for small text, so
+	   text uses this lighter violet and the fills, borders and focus ring keep the brighter one. */
+	--color-accent-text: #a78bfa;
 	--color-accent-muted: rgba(124, 58, 237, 0.15);
 	--color-error: #ef4444;
 	--color-error-bg: rgba(239, 68, 68, 0.1);
@@ -71,6 +74,14 @@ body {
 	}
 	50% {
 		opacity: 0.4;
+	}
+}
+
+/* The loading skeleton pulses, unless the reader asked their system for less motion: then it just
+   sits. A class, not an inline style, so the media query can switch the animation off. */
+@media (prefers-reduced-motion: no-preference) {
+	.skeleton-pulse {
+		animation: pulse 1.5s ease-in-out infinite;
 	}
 }
 

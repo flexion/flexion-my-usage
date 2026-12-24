@@ -11,6 +11,8 @@ export interface ModelFamily {
 	notionalCost: number;
 	unpricedTokens: number;
 	responses: number;
+	/** True when any version in the family was priced from a local override. */
+	overridden?: true;
 }
 
 const OTHER = "Other";
@@ -55,6 +57,7 @@ export function groupModelFamilies(
 		family.notionalCost += row.notionalCost;
 		family.unpricedTokens += row.unpricedTokens;
 		family.responses += row.responses;
+		if (row.overridden) family.overridden = true;
 		families.set(name, family);
 	}
 	const compare = compareByMeasure(measure);

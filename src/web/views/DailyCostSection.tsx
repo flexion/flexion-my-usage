@@ -1,7 +1,8 @@
 // The daily chart card, ported from the forked dashboard's per-person Daily Cost section: the
-// Total | By model and Cost | Tokens toggles, the stacked-by-model bars with their hover
+// Total | By model | By source and Cost | Tokens toggles, the stacked-by-model bars with their hover
 // tooltip and legend, the rounded single-series bars, the Bars | Pie toggle (By model only: a
-// pie of each model's share of the window, with a list of values and percents beside it), and
+// pie of each model's share of the window, with a list of values and percents beside it - By
+// source has one too, of each source's share), and
 // the click-a-day drill-down (plus the keyboard-operable date input that mirrors it).
 //
 // Two more things from the dashboard: the calendar-aware date axis (lib/dateAxis.ts: month
@@ -35,7 +36,9 @@ import {
 	YAxis,
 } from "recharts";
 import type { DayBucket } from "../../usage-payload";
+import { sourceLabel } from "../../usage-source";
 import { Card, CardHeader } from "../components/Card";
+import { ChartTable } from "../components/ChartTable";
 import {
 	MEASURE_OPTIONS,
 	MeasureToggle,
@@ -43,6 +46,7 @@ import {
 } from "../components/MeasureToggle";
 import { SectionHeader } from "../components/SectionHeader";
 import { type Metric, metricFormatters } from "../lib/chartMeasure";
+import { dailySummary, dayPoints, seriesTable } from "../lib/chartSummary";
 import {
 	AXIS_STYLE,
 	CHART_COLORS,
@@ -59,6 +63,7 @@ import {
 } from "../lib/modelStacks";
 import { sumByKey, toPercentShares } from "../lib/percentShare";
 import { SharePie } from "../lib/sharePie";
+import { activeSources, sourceRows } from "../lib/sourceStacks";
 import {
 	StackedSeriesLegend,
 	StackedTooltip,
@@ -72,12 +77,13 @@ import {
 import { SECTION_IDS } from "../sections";
 import { DayDetail } from "./DayDetail";
 
-type StackBy = "none" | "model";
+type StackBy = "none" | "model" | "source";
 type ChartShape = "bars" | "pie";
 
 const STACK_OPTIONS: ToggleOption<StackBy>[] = [
 	{ value: "none", label: "Total" },
 	{ value: "model", label: "By model" },
+	{ value: "source", label: "By source" },
 ];
 
 const SHAPE_OPTIONS: ToggleOption<ChartShape>[] = [
@@ -185,7 +191,7 @@ function DrillDownHint({ selectedDay }: { selectedDay: string | null }) {
 				color: "var(--color-text-subtle)",
 			}}
 		>
-			Click a bar to see that day's models.
+			Click a bar, or pick a day with Jump to day, to see that day's models.
 			{selectedDay && (
 				<>
 					{" "}
@@ -202,12 +208,18 @@ export function DailyCostSection({
 	days,
 	labelFor,
 	windowLabel,
+	sources,
 }: {
 	/** The window, oldest first - never empty (aggregateDaily always returns the full window). */
 	days: DayBucket[];
 	labelFor: (key: string) => string;
 	/** The window's name as the caption says it ("Last 7 days", "Month to date"). */
 	windowLabel: string;
+	/**
+	 * Every source with usage anywhere, in the page's order, not just those in this window: a
+	 * source's color is its place in this list, so it keeps it from one window to the next.
+	 */
+	sources: string[];
 }) {
 	const [stackBy, setStackBy] = useState<StackBy>("model");
 	const [shape, setShape] = useState<ChartShape>("bars");
@@ -231,9 +243,30 @@ export function DailyCostSection({
 
 	const stacks = buildModelStacks(seriesRows(days, metric));
 	const hasAny = stacks.totals.length > 0;
-	// Pie mode only exists under By model; Total always draws bars.
-	const showPie = stackBy === "model" && shape === "pie";
-	const shares = toPercentShares(sumByKey(stacks.rows));
+	// By source stacks the same days by the source that produced them, with no Other fold.
+	// One description of the stack, so the bars, their tooltip, the legend and the pie all name and
+	// color a source the same way.
+	const sourceStackRows = sourceRows(days, metric);
+	const sourceStack = {
+		rows: sourceStackRows,
+		keys: activeSources(sourceStackRows),
+		colorKeys: sources,
+		displayKey: sourceLabel,
+	};
+	const bySource = stackBy === "source";
+	// Pie mode only exists under a stack (By model, By source); Total always draws bars.
+	const showPie = stackBy !== "none" && shape === "pie";
+	// By source, only the sources the bars and legend draw: one whose responses are all unpriced
+	// sums to zero in Cost mode and is left out everywhere, like a model with no cost.
+	const shares = toPercentShares(
+		bySource
+			? new Map(
+					[...sumByKey(sourceStack.rows)].filter(([key]) =>
+						sourceStack.keys.includes(key),
+					),
+				)
+			: sumByKey(stacks.rows),
+	);
 	const axis = dateAxis(days.map((d) => d.day));
 	// Total in Tokens mode splits each day into its token buckets; Total in Cost mode has no split.
 	const bucketRows = tokenBucketRows(days);
@@ -246,6 +279,44 @@ export function DailyCostSection({
 	const renderKeys = stacks.hasOther
 		? [OTHER_KEY, ...stacks.keys]
 		: stacks.keys;
+
+	// The chart's text alternative: a sentence for its accessible name and the same figures as a
+	// table, in the stack the chart is drawn in. The drawing itself is an image to assistive tech
+	// and not a keyboard stop (accessibilityLayer={false} on each chart): its click-a-bar drill-down
+	// has the Jump to day input as its keyboard route.
+	const title = fmt.title("Daily");
+	const stackName = bySource
+		? "source"
+		: stackBy === "model"
+			? "model"
+			: byBucket
+				? "token type"
+				: null;
+	const summary = dailySummary(
+		title,
+		stackName,
+		dayPoints(days, metric),
+		fmt.value,
+	);
+	const table = bySource
+		? seriesTable(
+				sourceStack.rows,
+				sourceStack.keys,
+				sourceStack.displayKey,
+				fmt.value,
+				true,
+			)
+		: stackBy === "model"
+			? seriesTable(stacks.rows, legendKeys, labelFor, fmt.value, true)
+			: byBucket
+				? seriesTable(bucketRows, bucketKeys, tokenBucketLabel, fmt.value, true)
+				: seriesTable(
+						totalRows(days, metric, TOTAL_KEY),
+						[TOTAL_KEY],
+						labelFor,
+						fmt.value,
+						false,
+					);
 
 	/** The grid, both axes and the tooltip every daily chart shares. */
 	const chartFrame = (tooltip: ReactElement) => (
@@ -271,6 +342,7 @@ export function DailyCostSection({
 		displayKey: (key: string) => string,
 	) => (
 		<BarChart
+			accessibilityLayer={false}
 			data={rows}
 			margin={CHART_MARGIN}
 			onMouseLeave={() => setHoveredKey(null)}
@@ -299,10 +371,10 @@ export function DailyCostSection({
 	);
 
 	return (
-		<Card label={fmt.title("Daily")} id={SECTION_IDS.dailyCost}>
+		<Card label={title} id={SECTION_IDS.dailyCost}>
 			<CardHeader>
 				<SectionHeader
-					title={fmt.title("Daily")}
+					title={title}
 					caption={
 						<span
 							style={{
@@ -331,7 +403,7 @@ export function DailyCostSection({
 						onChange={setStackBy}
 						options={STACK_OPTIONS}
 					/>
-					{stackBy === "model" && (
+					{stackBy !== "none" && (
 						<MeasureToggle
 							label="Chart"
 							value={shape}
@@ -372,57 +444,80 @@ export function DailyCostSection({
 			) : showPie ? (
 				<SharePie
 					shares={shares}
-					displayKey={labelFor}
+					displayKey={bySource ? sourceStack.displayKey : labelFor}
 					formatValue={fmt.value}
-					label={`Share of ${metric} by model`}
+					label={`Share of ${metric} by ${bySource ? "source" : "model"}`}
+					colorKeys={bySource ? sourceStack.colorKeys : undefined}
 				/>
 			) : (
 				<>
 					<DrillDownHint selectedDay={selectedDay} />
-					<ResponsiveContainer
-						width="100%"
-						height={CHART_HEIGHT}
-						initialDimension={INITIAL_DIMENSION}
-					>
-						{stackBy === "model" ? (
-							stackedChart(stacks.rows, renderKeys, stacks.keys, labelFor)
-						) : byBucket ? (
-							stackedChart(bucketRows, bucketKeys, bucketKeys, tokenBucketLabel)
-						) : (
-							<BarChart
-								data={totalRows(days, metric, TOTAL_KEY)}
-								margin={CHART_MARGIN}
-								style={{ cursor: "pointer" }}
-							>
-								{chartFrame(
-									<StackedTooltip
-										displayKey={labelFor}
-										hoveredKey={TOTAL_KEY}
-										formatValue={fmt.value}
-									/>,
-								)}
-								<Bar
-									dataKey={TOTAL_KEY}
-									shape={<RoundedBar />}
-									onClick={onBarClick}
-									isAnimationActive={false}
+					<div role="img" aria-label={summary}>
+						<ResponsiveContainer
+							width="100%"
+							height={CHART_HEIGHT}
+							initialDimension={INITIAL_DIMENSION}
+						>
+							{stackBy === "model" ? (
+								stackedChart(stacks.rows, renderKeys, stacks.keys, labelFor)
+							) : bySource ? (
+								stackedChart(
+									sourceStack.rows,
+									sourceStack.keys,
+									sourceStack.colorKeys,
+									sourceStack.displayKey,
+								)
+							) : byBucket ? (
+								stackedChart(
+									bucketRows,
+									bucketKeys,
+									bucketKeys,
+									tokenBucketLabel,
+								)
+							) : (
+								<BarChart
+									accessibilityLayer={false}
+									data={totalRows(days, metric, TOTAL_KEY)}
+									margin={CHART_MARGIN}
+									style={{ cursor: "pointer" }}
 								>
-									{days.map((day) => (
-										<Cell
-											key={day.day}
-											fill={
-												day.day === selectedDay
-													? CHART_COLORS.selected
-													: CHART_COLORS.accent
-											}
-										/>
-									))}
-								</Bar>
-							</BarChart>
-						)}
-					</ResponsiveContainer>
+									{chartFrame(
+										<StackedTooltip
+											displayKey={labelFor}
+											hoveredKey={TOTAL_KEY}
+											formatValue={fmt.value}
+										/>,
+									)}
+									<Bar
+										dataKey={TOTAL_KEY}
+										shape={<RoundedBar />}
+										onClick={onBarClick}
+										isAnimationActive={false}
+									>
+										{days.map((day) => (
+											<Cell
+												key={day.day}
+												fill={
+													day.day === selectedDay
+														? CHART_COLORS.selected
+														: CHART_COLORS.accent
+												}
+											/>
+										))}
+									</Bar>
+								</BarChart>
+							)}
+						</ResponsiveContainer>
+					</div>
 					{stackBy === "model" && (
 						<StackedSeriesLegend stackKeys={legendKeys} displayKey={labelFor} />
+					)}
+					{bySource && (
+						<StackedSeriesLegend
+							stackKeys={sourceStack.keys}
+							displayKey={sourceStack.displayKey}
+							colorKeys={sourceStack.colorKeys}
+						/>
 					)}
 					{byBucket && (
 						<StackedSeriesLegend
@@ -430,6 +525,7 @@ export function DailyCostSection({
 							displayKey={tokenBucketLabel}
 						/>
 					)}
+					<ChartTable title={`${title} data table`} table={table} />
 				</>
 			)}
 			{detail && (
@@ -438,6 +534,7 @@ export function DailyCostSection({
 					labelFor={labelFor}
 					onClose={closeDetail}
 					fallbackFocus={dayInput}
+					keepFocusOnFallback
 				/>
 			)}
 		</Card>

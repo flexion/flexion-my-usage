@@ -38,6 +38,7 @@ function day(date: string, models: ModelTotals[]): DayBucket {
 	return {
 		day: date,
 		byModel: Object.fromEntries(models.map((m) => [modelKey(m), m])),
+		bySource: {},
 		notionalCost: models.reduce((sum, m) => sum + m.notionalCost, 0),
 		tokens: models.reduce((sum, m) => sum + m.tokens, 0),
 		responses: 7,
@@ -243,6 +244,7 @@ describe("DayDetail", () => {
 				labelFor={modelLabeler([DAY])}
 				onClose={() => {}}
 				fallbackFocus={{ current: input }}
+				keepFocusOnFallback
 			/>,
 		);
 		expect(document.activeElement).toBe(input);

@@ -51,7 +51,7 @@ export function KpiCard({
 					letterSpacing: "0.08em",
 					textTransform: "uppercase",
 					color: accent
-						? "var(--color-accent-light)"
+						? "var(--color-accent-text)"
 						: "var(--color-text-subtle)",
 					marginBottom: "0.5rem",
 				}}

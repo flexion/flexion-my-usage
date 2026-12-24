@@ -137,6 +137,7 @@ export function rankModels(days: DayBucket[]): ModelRow[] {
 			row.tokens += totals.tokens;
 			row.unpricedTokens += totals.unpricedTokens;
 			row.responses += totals.responses;
+			if (totals.overridden) row.overridden = true;
 			rows.set(key, row);
 		}
 	}

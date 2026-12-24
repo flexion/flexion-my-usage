@@ -13,6 +13,7 @@ import {
 	aggregateDaily,
 	aggregateLatency,
 	aggregateProjects,
+	aggregateSessions,
 	aggregateSkills,
 	aggregateTokenMix,
 } from "./aggregate.js";
@@ -24,6 +25,7 @@ import type { RunningServer, Site, StaticFile } from "./server.js";
 import { dedupeRows } from "./sources/dedupe.js";
 import type { NormalizedUsageRow, SourceHandle } from "./sources/types.js";
 import { periodTotals, usagePayloadJson } from "./usage-payload.js";
+import { onlySource, sourcesIn } from "./usage-source.js";
 import {
 	DEFAULT_WINDOW,
 	previousWindowEnd,
@@ -227,22 +229,14 @@ export async function runCli(
 			refresh: options.refreshPrices,
 			noPriceRefresh: options.noPriceRefresh,
 		});
-		// One scan and one pricing pass serve every window: the data route asks for a window per
-		// request (myusage-gow.2), and each answer is the already-priced rows rolled into that
-		// window's days. The window is measured from the moment of the request (`deps.now()` is
-		// asked every time), so a server left running past midnight doesn't keep showing
-		// yesterday's "today". A request reads the clock once and hands that moment to both its
-		// window and the previous one, so a request at midnight can't straddle two days.
-		const daysFor = (window: UsageWindow, now: Date) =>
-			aggregateDaily(priced, windowDayCount(window, now), now);
-		// The window just before it, of the same length, for the tiles' change badges (myusage-gow.3).
-		const previousFor = (window: UsageWindow, now: Date) => {
-			const dayCount = windowDayCount(window, now);
-			return periodTotals(
-				aggregateDaily(priced, dayCount, previousWindowEnd(now, dayCount)),
-			);
-		};
-		const days = daysFor(DEFAULT_WINDOW, deps.now());
+		// Which sources were read, whichever one a request asks for: the page offers them all.
+		const sources = sourcesIn(priced);
+		const startedAt = deps.now();
+		const days = aggregateDaily(
+			priced,
+			windowDayCount(DEFAULT_WINDOW, startedAt),
+			startedAt,
+		);
 		// Names the skip count on the rendered page itself (myusage-4xu.98): the per-database
 		// warnings above already went to stderr, but once the browser opens, stderr is out of
 		// sight - without this, a partial dashboard renders with zero on-page sign anything was
@@ -251,16 +245,33 @@ export async function runCli(
 		// and its failures - was built from.
 		const skippedCount = reads.filter((result) => !result.ok).length;
 		const skipped = { skipped: skippedCount, total: handles.length };
-		const data = (window: UsageWindow) => {
+		// One scan and one pricing pass serve every window: the data route asks for a window per
+		// request (myusage-gow.2), and each answer is the already-priced rows rolled into that
+		// window's days. The window is measured from the moment of the request (`deps.now()` is
+		// asked every time), so a server left running past midnight doesn't keep showing
+		// yesterday's "today". A request reads the clock once and hands that moment to both its
+		// window and the previous one, so a request at midnight can't straddle two days.
+		// One source's usage, or all of it (myusage-gow.24): the choice filters the priced rows once,
+		// before any section aggregates, so every section follows it - including the previous
+		// window the tiles compare against. A source that wasn't read is all of them.
+		const data = (window: UsageWindow, source: string | null) => {
 			const now = deps.now();
+			const chosen = onlySource(priced, sources, source);
+			const dayCount = windowDayCount(window, now);
 			return usagePayloadJson({
-				days: daysFor(window, now),
-				previous: previousFor(window, now),
-				efficiency: aggregateTokenMix(priced, windowDayCount(window, now), now),
-				skills: aggregateSkills(priced, windowDayCount(window, now), now),
-				latency: aggregateLatency(priced, windowDayCount(window, now), now),
-				projects: aggregateProjects(priced, windowDayCount(window, now), now),
-				breakdown: aggregateBreakdown(priced, windowDayCount(window, now), now),
+				days: aggregateDaily(chosen, dayCount, now),
+				// The window just before it, of the same length, for the tiles' change badges
+				// (myusage-gow.3).
+				previous: periodTotals(
+					aggregateDaily(chosen, dayCount, previousWindowEnd(now, dayCount)),
+				),
+				efficiency: aggregateTokenMix(chosen, dayCount, now),
+				skills: aggregateSkills(chosen, dayCount, now),
+				latency: aggregateLatency(chosen, dayCount, now),
+				projects: aggregateProjects(chosen, dayCount, now),
+				sessions: aggregateSessions(chosen, dayCount, now),
+				breakdown: aggregateBreakdown(chosen, dayCount, now),
+				sources,
 				planMonthlyPrice: options.plan,
 				skipped,
 			});

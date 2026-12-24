@@ -3,13 +3,16 @@
 // left as it is. Used by src/index.integration.test.ts to check that the entry point still starts,
 // and so can still print the Node upgrade message, on such a Node.
 //
-// Two things are needed, because the two module systems see node:zlib differently:
+// Two mechanisms are used:
 // - require("node:zlib") and process.getBuiltinModule("node:zlib") hand back the real exports
 //   object. Deleting the zstd keys from it makes `const { createZstdDecompress } = require(...)`
 //   yield undefined, as on an older Node (undici's decompress interceptor does exactly that).
-// - ESM named exports are fixed when Node starts, so a static `import { zstdX } from "node:zlib"`
-//   would still link whatever the object holds now. The module customization hook (see
-//   without-zstd-hooks.mjs) swaps in a node:zlib for `import` that lacks the zstd names.
+//   Verified on Node 22.24: this alone also makes a static `import { zstdX } from "node:zlib"`
+//   fail to link, so it is what reproduces both failure modes there.
+// - A module customization hook (see without-zstd-hooks.mjs) swaps in a node:zlib for `import`
+//   that lacks the zstd names. Kept as a belt-and-braces for newer Node (26), where it is not
+//   verified that deleting the keys still affects the named exports of a static import: the
+//   hook makes the result independent of that.
 //
 // Not covered: the hook thread keeps the real node:zlib, and anything that grabbed zlib before
 // this file ran (nothing does under `node --import`).

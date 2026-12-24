@@ -26,6 +26,7 @@ import {
 } from "./server.js";
 import type { NormalizedUsageRow, SourceHandle } from "./sources/types.js";
 import type { UsagePayload } from "./usage-payload.js";
+import { type UsageVersion, versionChanged } from "./usage-version.js";
 import type { DateRange, UsageWindow } from "./usage-window.js";
 
 type TokenBuckets = NormalizedUsageRow["tokens"];
@@ -1666,8 +1667,11 @@ describe("runCli: the change check", () => {
 	): NormalizedUsageRow => ({ ...row(name, 10), source, timestamp });
 	const askVersion = async (r: Recorded): Promise<string> =>
 		(await r.served?.site.version()) ?? "null";
+	const readingOf = async (r: Recorded): Promise<UsageVersion> =>
+		JSON.parse(await askVersion(r)) as UsageVersion;
+	/** The newest response time per source, the part of the reading usage landing moves. */
 	const versionOf = async (r: Recorded): Promise<Record<string, string>> =>
-		JSON.parse(await askVersion(r)) as Record<string, string>;
+		(await readingOf(r)).newest;
 	const responses = (r: Recorded) =>
 		servedPayload(r).days.reduce((n, day) => n + day.responses, 0);
 	const priceAll: CliDeps["priceAgain"] = async (rows) =>
@@ -1980,5 +1984,121 @@ describe("runCli: the change check", () => {
 		const told = r.stderr;
 		await versionOf(r);
 		expect(r.stderr).toBe(told);
+	});
+
+	// The page refetches only when two readings differ (versionChanged), so what a database's
+	// failing or recovering has to do is move the reading, whatever it does to the newest times
+	// (myusage-8z8): with a newer database A and an older one B, B going and coming back moves none.
+	describe("a database that fails or recovers", () => {
+		const twoDatabases = () => {
+			let locked: boolean;
+			const r = record({
+				now: () => NOW,
+				discover: async () => [HANDLE_A, HANDLE_B],
+				read: async (handle) => {
+					if (handle === HANDLE_B && locked) throw new Error("database is locked");
+					return handle === HANDLE_A
+						? [atTime("a1", "claude", T2)]
+						: [atTime("b1", "claude", T1)];
+				},
+			});
+			return {
+				r,
+				lock: (value: boolean) => {
+					locked = value;
+				},
+			};
+		};
+
+		it("moves the reading the page holds when the older database reads again after failing at startup", async () => {
+			const { r, lock } = twoDatabases();
+			lock(true);
+			expect(await runCli([], r.deps)).toBe(EXIT_OK);
+			expect(servedPayload(r).skipped).toEqual({ skipped: 1, total: 2 });
+			// What a page opened now holds: the note, one of two databases skipped.
+			const held = JSON.parse(
+				(await r.served?.site.version()) ?? "null",
+			) as UsageVersion;
+			expect(held.newest).toEqual({ claude: T2.toISOString() });
+			lock(false);
+			const after = await readingOf(r);
+			expect(servedPayload(r).skipped).toEqual({ skipped: 0, total: 2 });
+			expect(after.newest).toEqual(held.newest);
+			expect(versionChanged(held, after)).toBe(true);
+		});
+
+		it("moves the reading the page holds when the older database starts failing after a clean start", async () => {
+			const { r, lock } = twoDatabases();
+			lock(false);
+			expect(await runCli([], r.deps)).toBe(EXIT_OK);
+			const held = await readingOf(r);
+			expect(servedPayload(r).skipped).toEqual({ skipped: 0, total: 2 });
+			lock(true);
+			const after = await readingOf(r);
+			expect(servedPayload(r).skipped).toEqual({ skipped: 1, total: 2 });
+			expect(after.newest).toEqual(held.newest);
+			expect(versionChanged(held, after)).toBe(true);
+		});
+
+		it("leaves the reading alone while nothing about the databases changed, so a quiet minute refetches nothing", async () => {
+			const { r, lock } = twoDatabases();
+			lock(true);
+			expect(await runCli([], r.deps)).toBe(EXIT_OK);
+			const held = await readingOf(r);
+			expect(versionChanged(held, await readingOf(r))).toBe(false);
+		});
+
+		it("leaves the reading alone while every database fails: the last good answer, counts included, stays", async () => {
+			let mode: "ok" | "all" = "ok";
+			const r = record({
+				now: () => NOW,
+				discover: async () => [HANDLE_A, HANDLE_B],
+				read: async () => {
+					if (mode === "all") throw new Error("database is locked");
+					return [atTime("a1", "claude", T2)];
+				},
+			});
+			expect(await runCli([], r.deps)).toBe(EXIT_OK);
+			const held = await readingOf(r);
+			mode = "all";
+			const after = await readingOf(r);
+			expect(versionChanged(held, after)).toBe(false);
+			expect(servedPayload(r).skipped).toEqual({ skipped: 0, total: 2 });
+		});
+	});
+
+	// A rescan that finds no database at all is not a failure and is not said on stderr (the hint
+	// is the first look's): it takes the empty answer, like a database that reads nothing. The page
+	// is emptied - no sources, no responses, no skipped note - and the reading moves so it refetches;
+	// when a database is found again, usage comes back.
+	it("takes a rescan that finds no database at all as an empty page, quietly, and recovers when one is found again", async () => {
+		let found = true;
+		const r = record({
+			now: () => NOW,
+			discover: async () => (found ? [HANDLE_A, HANDLE_B] : []),
+			read: async (handle) => [
+				atTime(handle === HANDLE_A ? "a1" : "b1", "claude", T1),
+			],
+		});
+		expect(await runCli([], r.deps)).toBe(EXIT_OK);
+		const held = await readingOf(r);
+		expect(held).toEqual({
+			newest: { claude: T1.toISOString() },
+			skipped: 0,
+			total: 2,
+		});
+		const quiet = r.stderr;
+		found = false;
+		const empty = await readingOf(r);
+		expect(empty).toEqual({ newest: {}, skipped: 0, total: 0 });
+		expect(versionChanged(held, empty)).toBe(true);
+		expect(responses(r)).toBe(0);
+		expect(servedPayload(r).sources).toEqual([]);
+		expect(servedPayload(r).skipped).toEqual({ skipped: 0, total: 0 });
+		expect(r.stderr).toBe(quiet);
+		found = true;
+		expect(await readingOf(r)).toEqual(held);
+		expect(responses(r)).toBe(2);
+		expect(r.stderr).toBe(quiet);
 	});
 });

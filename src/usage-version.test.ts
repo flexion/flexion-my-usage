@@ -1,5 +1,5 @@
-// The change check behind live refresh (myusage-gow.28): the newest usage timestamp per source,
-// and whether two such readings differ. Plain values in, plain values out - the page compares
+// The change check behind live refresh (myusage-gow.28): the newest usage timestamp per source
+// and how many databases could not be read (myusage-8z8), and whether two such readings differ. Plain values in, plain values out - the page compares
 // the reading it polls against the one it last loaded, and refetches the full payload only when
 // they differ.
 import { describe, expect, it } from "vitest";
@@ -63,48 +63,78 @@ describe("newestBySource", () => {
 });
 
 describe("versionChanged", () => {
-	const base: UsageVersion = {
+	const newest = {
 		claude: "2026-03-15T10:00:00.000Z",
 		codex: "2026-03-14T10:00:00.000Z",
 	};
+	const base: UsageVersion = { newest, skipped: 0, total: 2 };
+	const withNewest = (changed: Record<string, string>): UsageVersion => ({
+		...base,
+		newest: changed,
+	});
 
 	it("is false for the same reading, however its keys are ordered", () => {
-		expect(versionChanged(base, { ...base })).toBe(false);
+		expect(versionChanged(base, { ...base, newest: { ...newest } })).toBe(
+			false,
+		);
 		expect(
-			versionChanged(base, {
-				codex: "2026-03-14T10:00:00.000Z",
-				claude: "2026-03-15T10:00:00.000Z",
-			}),
+			versionChanged(
+				base,
+				withNewest({
+					codex: "2026-03-14T10:00:00.000Z",
+					claude: "2026-03-15T10:00:00.000Z",
+				}),
+			),
 		).toBe(false);
-		expect(versionChanged({}, {})).toBe(false);
+		const none: UsageVersion = { newest: {}, skipped: 0, total: 0 };
+		expect(versionChanged(none, { ...none, newest: {} })).toBe(false);
 	});
 
 	it("is true when one source has newer usage", () => {
 		expect(
-			versionChanged(base, { ...base, claude: "2026-03-15T10:00:01.000Z" }),
+			versionChanged(
+				base,
+				withNewest({ ...newest, claude: "2026-03-15T10:00:01.000Z" }),
+			),
 		).toBe(true);
 	});
 
 	it("is true when a source appears for the first time", () => {
 		expect(
-			versionChanged(base, { ...base, opencode: "2026-03-15T11:00:00.000Z" }),
+			versionChanged(
+				base,
+				withNewest({ ...newest, opencode: "2026-03-15T11:00:00.000Z" }),
+			),
 		).toBe(true);
-		expect(versionChanged({}, base)).toBe(true);
+		expect(versionChanged({ ...base, newest: {} }, base)).toBe(true);
 	});
 
 	it("is true when a source is gone", () => {
-		expect(versionChanged(base, { claude: "2026-03-15T10:00:00.000Z" })).toBe(
-			true,
-		);
-		expect(versionChanged(base, {})).toBe(true);
+		expect(
+			versionChanged(
+				base,
+				withNewest({ claude: "2026-03-15T10:00:00.000Z" }),
+			),
+		).toBe(true);
+		expect(versionChanged(base, withNewest({}))).toBe(true);
 	});
 
 	it("is true when a source swaps for another with the same count of sources", () => {
 		expect(
 			versionChanged(
-				{ claude: "2026-03-15T10:00:00.000Z" },
-				{ codex: "2026-03-15T10:00:00.000Z" },
+				withNewest({ claude: "2026-03-15T10:00:00.000Z" }),
+				withNewest({ codex: "2026-03-15T10:00:00.000Z" }),
 			),
 		).toBe(true);
+	});
+
+	it("is true when a database starts failing or reads again, though no source has newer usage", () => {
+		expect(versionChanged(base, { ...base, skipped: 1 })).toBe(true);
+		expect(versionChanged({ ...base, skipped: 1 }, base)).toBe(true);
+	});
+
+	it("is true when the count of databases changes, though no source has newer usage", () => {
+		expect(versionChanged(base, { ...base, total: 3 })).toBe(true);
+		expect(versionChanged(base, { ...base, total: 0 })).toBe(true);
 	});
 });

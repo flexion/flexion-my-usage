@@ -34,8 +34,10 @@ function dataFor(window: UsageWindow, source: string | null = null): string {
 	return `{"days":[],${named}"window":"${window}","skipped":{"skipped":0,"total":0}}`;
 }
 const DATA = dataFor("30d");
-// The change check's body: the newest timestamp per source (see usage-version.ts).
-const VERSION = '{"claude":"2026-03-15T10:00:00.000Z"}';
+// The change check's body: the newest timestamp per source and the unreadable-database counts
+// (see usage-version.ts).
+const VERSION =
+	'{"newest":{"claude":"2026-03-15T10:00:00.000Z"},"skipped":0,"total":1}';
 const SITE: Site = {
 	files: new Map([
 		[

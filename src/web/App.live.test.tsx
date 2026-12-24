@@ -79,6 +79,13 @@ function payload(generation: number): UsagePayload {
 const onPage = (generation: number) =>
 	`1 of ${generation} databases could not be read - see terminal for details.`;
 
+/** A check's answer: the newest usage per source, and how many databases failed of how many. */
+const reading = (
+	newest: Record<string, string>,
+	skipped = 1,
+	total = 1,
+): UsageVersion => ({ newest, skipped, total });
+
 const START = new Date(2026, 2, 15, 12, 0, 0);
 const MINUTE = 60_000;
 
@@ -86,7 +93,7 @@ const MINUTE = 60_000;
 function setup(startHidden = false, failing = false) {
 	const fake = fakePollEnv(startHidden);
 	const server = {
-		version: { claude: "t1" } as UsageVersion,
+		version: reading({ claude: "t1" }),
 		generation: 1,
 		/** The change check throws while this is set. */
 		failing,
@@ -157,7 +164,7 @@ describe("App: live refresh", () => {
 				save={noSave}
 				load={() => new Promise(() => {})}
 				live={{
-					loadVersion: async () => ({}),
+					loadVersion: async () => reading({}),
 					env: fakePollEnv().env,
 				}}
 			/>,
@@ -178,7 +185,7 @@ describe("App: live refresh", () => {
 	it("refetches the full payload when usage landed, shows the new answer, and the line resets", async () => {
 		const t = await ready(setup());
 		await t.minute();
-		t.land({ claude: "t2" });
+		t.land(reading({ claude: "t2" }));
 		await t.minute();
 		await screen.findByText(onPage(2));
 		expect(t.load).toHaveBeenCalledTimes(2);
@@ -188,7 +195,7 @@ describe("App: live refresh", () => {
 
 	it("compares the next check to the version it just refetched at, so a quiet minute after a change refetches nothing", async () => {
 		const t = await ready(setup());
-		t.land({ claude: "t2" });
+		t.land(reading({ claude: "t2" }));
 		await t.minute();
 		await screen.findByText(onPage(2));
 		await t.minute();
@@ -201,7 +208,7 @@ describe("App: live refresh", () => {
 		window.history.replaceState(null, "", "/?window=7d&source=claude");
 		const t = await ready(setup());
 		expect(t.loads).toEqual([["7d", "claude"]]);
-		t.land({ claude: "t2" });
+		t.land(reading({ claude: "t2" }));
 		await t.minute();
 		await screen.findByText(onPage(2));
 		expect(t.loads).toEqual([
@@ -224,7 +231,7 @@ describe("App: live refresh", () => {
 			}
 			return answer;
 		});
-		let version: UsageVersion = { claude: "t1" };
+		let version: UsageVersion = reading({ claude: "t1" });
 		render(
 			<App
 				save={noSave}
@@ -235,7 +242,7 @@ describe("App: live refresh", () => {
 		await screen.findByText(onPage(1));
 		await act(async () => {});
 		generation = 2;
-		version = { claude: "t2" };
+		version = reading({ claude: "t2" });
 		await act(async () => {
 			fake.tick();
 		});
@@ -252,7 +259,7 @@ describe("App: live refresh", () => {
 		const fake = fakePollEnv();
 		let generation = 1;
 		let failing = false;
-		let version: UsageVersion = { claude: "t1" };
+		let version: UsageVersion = reading({ claude: "t1" });
 		const load = vi.fn(async () => {
 			if (failing) throw new Error("couldn't load usage data (HTTP 500)");
 			return payload(generation);
@@ -267,7 +274,7 @@ describe("App: live refresh", () => {
 		await screen.findByText(onPage(1));
 		await act(async () => {});
 		generation = 2;
-		version = { claude: "t2" };
+		version = reading({ claude: "t2" });
 		failing = true;
 		await act(async () => {
 			fake.tick();
@@ -298,7 +305,7 @@ describe("App: live refresh", () => {
 	it("checks at once when the tab is visible again, and picks up what landed meanwhile", async () => {
 		const t = await ready(setup());
 		t.fake.setHidden(true);
-		t.land({ claude: "t2" });
+		t.land(reading({ claude: "t2" }));
 		await act(async () => {
 			t.fake.setHidden(false);
 		});
@@ -318,7 +325,7 @@ describe("App: live refresh", () => {
 
 	it("offers a source that first shows up in a refetched answer", async () => {
 		const fake = fakePollEnv();
-		let version: UsageVersion = { claude: "t1" };
+		let version: UsageVersion = reading({ claude: "t1" });
 		let sources = ["claude", "codex"];
 		const load = vi.fn(async () => ({ ...payload(1), sources }));
 		render(
@@ -336,7 +343,7 @@ describe("App: live refresh", () => {
 				.map((b) => b.textContent);
 		expect(offered()).toEqual(["All", "Claude Code", "Codex"]);
 		// A new source starts being used: the next check sees it and refetches.
-		version = { claude: "t1", opencode: "t2" };
+		version = reading({ claude: "t1", opencode: "t2" });
 		sources = ["claude", "codex", "opencode"];
 		await act(async () => {
 			fake.tick();
@@ -402,7 +409,7 @@ describe("App: live refresh", () => {
 
 	it("takes the baseline reading before asking for the payload: usage landing while the reading is being taken is already in the first payload", async () => {
 		const fake = fakePollEnv();
-		let version: UsageVersion = { claude: "t1" };
+		let version: UsageVersion = reading({ claude: "t1" });
 		let generation = 1;
 		let release: () => void = () => {};
 		const held = new Promise<void>((resolve) => {
@@ -419,7 +426,7 @@ describe("App: live refresh", () => {
 		);
 		// Usage lands while the reading is on its way. The payload asked for after it has it; a
 		// payload asked for alongside it (before the reading was in) would not.
-		version = { claude: "t2" };
+		version = reading({ claude: "t2" });
 		generation = 2;
 		await act(async () => {
 			release();
@@ -436,7 +443,7 @@ describe("App: live refresh", () => {
 		await screen.findByText(onPage(1));
 		expect(t.loadVersion).toHaveBeenCalledTimes(1);
 		// Later landings are still seen: the next check differs from the reading taken at the start.
-		t.land({ claude: "t2" });
+		t.land(reading({ claude: "t2" }));
 		await t.minute();
 		await screen.findByText(onPage(2));
 		expect(t.loads.map(([window]) => window)).toEqual(["30d", "7d", "7d"]);
@@ -444,11 +451,11 @@ describe("App: live refresh", () => {
 
 	it("refetches at the next check when usage landed between the baseline and the payload", async () => {
 		const fake = fakePollEnv();
-		let version: UsageVersion = { claude: "t1" };
+		let version: UsageVersion = reading({ claude: "t1" });
 		let generation = 1;
 		const load = vi.fn(async () => {
 			// Usage lands while the first payload is on its way: the payload may or may not hold it.
-			version = { claude: "t2" };
+			version = reading({ claude: "t2" });
 			generation = 2;
 			return payload(generation);
 		});
@@ -483,7 +490,7 @@ describe("App: live refresh", () => {
 	it("refetches what is being shown now: a refetch under an old window never replaces the new answer, and the next check asks for the new window", async () => {
 		const fake = fakePollEnv();
 		let generation = 1;
-		let version: UsageVersion = { claude: "t1" };
+		let version: UsageVersion = reading({ claude: "t1" });
 		const asked: WindowSelection[] = [];
 		const held: (() => void)[] = [];
 		const load = vi.fn(async (window: WindowSelection) => {
@@ -505,7 +512,7 @@ describe("App: live refresh", () => {
 		await screen.findByText(onPage(1));
 		await act(async () => {});
 		generation = 2;
-		version = { claude: "t2" };
+		version = reading({ claude: "t2" });
 		await act(async () => {
 			fake.tick();
 		});
@@ -522,7 +529,7 @@ describe("App: live refresh", () => {
 		expect(fake.scheduled()).toEqual([60_000]);
 		// And the next landing is fetched for 7 days, not the 30 the page started on.
 		generation = 4;
-		version = { claude: "t3" };
+		version = reading({ claude: "t3" });
 		await act(async () => {
 			fake.tick();
 		});
@@ -532,7 +539,7 @@ describe("App: live refresh", () => {
 
 	it("runs one check at a time: a resume right after a tick refetches once", async () => {
 		const t = await ready(setup());
-		t.land({ claude: "t2" });
+		t.land(reading({ claude: "t2" }));
 		let release: () => void = () => {};
 		t.server.hold = new Promise<void>((resolve) => {
 			release = resolve;
@@ -555,7 +562,7 @@ describe("App: live refresh", () => {
 
 	it("does not refetch for a check that resolves after the tab was hidden, and picks it up on return", async () => {
 		const t = await ready(setup());
-		t.land({ claude: "t2" });
+		t.land(reading({ claude: "t2" }));
 		let release: () => void = () => {};
 		t.server.hold = new Promise<void>((resolve) => {
 			release = resolve;
@@ -580,7 +587,7 @@ describe("App: live refresh", () => {
 
 	it("does not refetch for a check that resolves after the page went away", async () => {
 		const t = await ready(setup());
-		t.land({ claude: "t2" });
+		t.land(reading({ claude: "t2" }));
 		let release: () => void = () => {};
 		t.server.hold = new Promise<void>((resolve) => {
 			release = resolve;
@@ -593,5 +600,71 @@ describe("App: live refresh", () => {
 			release();
 		});
 		expect(t.load).toHaveBeenCalledTimes(1);
+	});
+});
+
+// A database that fails to read, or reads again, moves no source's newest usage, yet it changes
+// what the page says about unreadable databases (myusage-8z8). The check carries the counts so the
+// page refetches then; the fake server below answers both routes from the same counts, as the
+// real one does.
+describe("App: live refresh of the unreadable-databases note", () => {
+	const NEWEST = { opencode: "2026-03-15T11:00:00.000Z" };
+	const NOTE = "1 of 2 databases could not be read - see terminal for details.";
+	const NOTE_PATTERN = /databases could not be read/;
+
+	function setupCounts(skipped: number, total: number) {
+		const fake = fakePollEnv();
+		const server = { skipped, total };
+		const load = vi.fn(async () => ({
+			...payload(1),
+			skipped: { skipped: server.skipped, total: server.total },
+		}));
+		const loadVersion = vi.fn(async () =>
+			reading({ ...NEWEST }, server.skipped, server.total),
+		);
+		render(
+			<App
+				save={noSave}
+				load={load}
+				live={{ loadVersion, env: fake.env }}
+			/>,
+		);
+		const minute = async () => {
+			await act(async () => {
+				fake.tick();
+			});
+		};
+		return { server, load, minute };
+	}
+
+	it("names a database that starts failing, though no source has newer usage", async () => {
+		const t = setupCounts(0, 2);
+		await screen.findByText("Updated just now");
+		await act(async () => {});
+		expect(screen.queryByText(NOTE_PATTERN)).toBeNull();
+		t.server.skipped = 1;
+		await t.minute();
+		await screen.findByText(NOTE);
+		expect(t.load).toHaveBeenCalledTimes(2);
+	});
+
+	it("drops the note once the database reads again, though no source has newer usage", async () => {
+		const t = setupCounts(1, 2);
+		await screen.findByText(NOTE);
+		await act(async () => {});
+		t.server.skipped = 0;
+		await t.minute();
+		await waitFor(() => expect(screen.queryByText(NOTE_PATTERN)).toBeNull());
+		expect(t.load).toHaveBeenCalledTimes(2);
+	});
+
+	it("does not refetch while the counts stay the same", async () => {
+		const t = setupCounts(1, 2);
+		await screen.findByText(NOTE);
+		await act(async () => {});
+		await t.minute();
+		await t.minute();
+		expect(t.load).toHaveBeenCalledTimes(1);
+		expect(screen.getByText(NOTE)).toBeTruthy();
 	});
 });

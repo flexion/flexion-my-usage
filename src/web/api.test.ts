@@ -130,16 +130,19 @@ describe("loadUsage", () => {
 });
 
 describe("loadVersion", () => {
-	it("fetches the version route, and only that, and returns the newest timestamp per source", async () => {
+	it("fetches the version route, and only that, and returns the newest timestamp per source and the unreadable-database counts", async () => {
 		const requested: string[] = [];
+		const body = {
+			newest: { claude: "2026-03-15T10:00:00.000Z" },
+			skipped: 1,
+			total: 2,
+		};
 		const version = await loadVersion(async (url) => {
 			requested.push(url);
-			return new Response(
-				JSON.stringify({ claude: "2026-03-15T10:00:00.000Z" }),
-			);
+			return new Response(JSON.stringify(body));
 		});
 		expect(requested).toEqual([VERSION_PATH]);
-		expect(version).toEqual({ claude: "2026-03-15T10:00:00.000Z" });
+		expect(version).toEqual(body);
 	});
 
 	it("rejects on a non-2xx status rather than parsing an error page", async () => {

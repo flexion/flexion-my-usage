@@ -24,6 +24,7 @@ describe("SectionNav", () => {
 			["Efficiency", "#efficiency"],
 			["Skills", "#skills"],
 			["Response latency", "#latency"],
+			["Export", "#export"],
 		]);
 	});
 

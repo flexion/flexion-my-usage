@@ -10,6 +10,7 @@ import {
 	type SkillTotals,
 	type TokenMix,
 	UNKNOWN_PROJECT,
+	type UsageRow,
 } from "./usage-payload.js";
 
 // The bucket shapes live in usage-payload.ts, the data route's wire contract, so the page and
@@ -292,5 +293,58 @@ export function aggregateProjects(
 			b.notionalCost - a.notionalCost ||
 			b.tokens - a.tokens ||
 			a.project.localeCompare(b.project),
+	);
+}
+
+/**
+ * Responses, the five token buckets and notional cost per day, source and model over the same
+ * rolling window `aggregateDaily` covers, for the CSV export (myusage-gow.18). Summed over its
+ * rows these match the daily buckets' totals. Ordered by day (oldest first), then source,
+ * provider and model, so an export of the same data is the same file.
+ */
+export function aggregateBreakdown(
+	rows: PricedRow[],
+	windowDays: number,
+	now: Date,
+): UsageRow[] {
+	const lastDay = dayNumber(now);
+	const firstDay = lastDay - (windowDays - 1);
+	const byKey = new Map<string, UsageRow>();
+	for (const row of rows) {
+		const day = dayNumber(row.timestamp);
+		if (day < firstDay || day > lastDay) continue;
+		const label = dayLabel(day);
+		const key = `${label}\u0000${row.source}\u0000${seriesKey(row.provider, row.model)}`;
+		let totals = byKey.get(key);
+		if (!totals) {
+			totals = {
+				day: label,
+				source: row.source,
+				provider: row.provider,
+				model: row.model,
+				responses: 0,
+				input: 0,
+				output: 0,
+				cacheRead: 0,
+				cacheWrite: 0,
+				reasoning: 0,
+				notionalCost: 0,
+			};
+			byKey.set(key, totals);
+		}
+		totals.responses += 1;
+		totals.input += row.tokens.input;
+		totals.output += row.tokens.output;
+		totals.cacheRead += row.tokens.cacheRead;
+		totals.cacheWrite += row.tokens.cacheWrite;
+		totals.reasoning += row.tokens.reasoning;
+		totals.notionalCost += row.notionalCost;
+	}
+	return [...byKey.values()].sort(
+		(a, b) =>
+			a.day.localeCompare(b.day) ||
+			a.source.localeCompare(b.source) ||
+			a.provider.localeCompare(b.provider) ||
+			a.model.localeCompare(b.model),
 	);
 }

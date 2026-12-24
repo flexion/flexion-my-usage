@@ -12,6 +12,7 @@ import { type UsageWindow, WINDOW_OPTIONS, windowLabel } from "../usage-window";
 import { MeasureToggle } from "./components/MeasureToggle";
 import { SectionNav } from "./components/SectionNav";
 import { SkeletonChart, SkeletonKpiRow } from "./components/Skeleton";
+import { csvFilename } from "./lib/csv";
 import { modelLabeler, rankModels } from "./lib/modelStacks";
 import { useScrollToHash } from "./lib/useScrollToHash";
 import { useWindowParam } from "./lib/useWindowParam";
@@ -19,6 +20,7 @@ import { SECTION_IDS, SECTION_SCROLL_MARGIN } from "./sections";
 import { DailyCostSection } from "./views/DailyCostSection";
 import { DistributionSection } from "./views/DistributionSection";
 import { EfficiencySection } from "./views/EfficiencySection";
+import { ExportSection } from "./views/ExportSection";
 import { LatencySection } from "./views/LatencySection";
 import { ModelTableSection } from "./views/ModelTableSection";
 import { ProjectsSection } from "./views/ProjectsSection";
@@ -64,12 +66,22 @@ function SkipNote({ skipped }: { skipped: SkippedDatabases }) {
 function Dashboard({
 	payload,
 	window,
+	save,
 }: {
 	payload: UsagePayload;
 	window: UsageWindow;
+	save: (filename: string, text: string) => void;
 }) {
-	const { days, previous, efficiency, skills, latency, projects, skipped } =
-		payload;
+	const {
+		days,
+		previous,
+		efficiency,
+		skills,
+		latency,
+		projects,
+		breakdown,
+		skipped,
+	} = payload;
 	const labelFor = modelLabeler(days);
 	return (
 		<>
@@ -106,11 +118,25 @@ function Dashboard({
 				labelFor={labelFor}
 				windowLabel={windowLabel(window)}
 			/>
+			<ExportSection
+				rows={breakdown}
+				filename={csvFilename(window, days)}
+				windowLabel={windowLabel(window)}
+				save={save}
+			/>
 		</>
 	);
 }
 
-function Body({ state, window }: { state: State; window: UsageWindow }) {
+function Body({
+	state,
+	window,
+	save,
+}: {
+	state: State;
+	window: UsageWindow;
+	save: (filename: string, text: string) => void;
+}) {
 	if (state.status === "loading") {
 		return (
 			<section aria-busy="true" aria-label="Loading usage">
@@ -137,13 +163,16 @@ function Body({ state, window }: { state: State; window: UsageWindow }) {
 			</p>
 		);
 	}
-	return <Dashboard payload={state.payload} window={window} />;
+	return <Dashboard payload={state.payload} window={window} save={save} />;
 }
 
 export function App({
 	load,
+	save,
 }: {
 	load: (window: UsageWindow) => Promise<UsagePayload>;
+	/** Hands a file to the browser to save (see saveFile.ts); the CSV export's one way out. */
+	save: (filename: string, text: string) => void;
 }) {
 	const [selected, choose] = useWindowParam();
 	const [state, setState] = useState<State>({ status: "loading" });
@@ -206,7 +235,7 @@ export function App({
 					options={WINDOW_OPTIONS}
 				/>
 			</header>
-			<Body state={state} window={selected} />
+			<Body state={state} window={selected} save={save} />
 		</main>
 	);
 }

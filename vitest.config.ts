@@ -306,6 +306,7 @@ const config = {
 				"src/index.ts", // composition root: wires real deps into runCli (src/cli.ts), touches process
 				"src/sources/types.ts", // type-only: compiles to no runtime code
 				"src/web/main.tsx", // browser composition root: mounts App with the real fetch, touches document
+				"src/web/saveFile.ts", // downloads a string as a file: a Blob behind a clicked link, touches document and URL
 			]),
 
 			// The "text" entry is a [name, options] tuple, not the bare string, to pin

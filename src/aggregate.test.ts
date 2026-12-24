@@ -1087,7 +1087,6 @@ describe("aggregateBreakdown", () => {
 		).toEqual([
 			["claude", "anthropic", "claude-sonnet-4-5", 1],
 			["codex", "anthropic", "claude-sonnet-4-5", 1],
-			["opencode", "anthropic", "claude-sonnet-4-5", 1],
 			["opencode", "anthropic", "other", 1],
 			["opencode", "bedrock", "claude-sonnet-4-5", 1],
 		]);

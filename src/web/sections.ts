@@ -13,6 +13,7 @@ export const SECTION_IDS = {
 	efficiency: "efficiency",
 	skills: "skills",
 	latency: "latency",
+	export: "export",
 } as const;
 
 export type Section = { id: string; label: string };
@@ -27,6 +28,7 @@ export const SECTIONS: readonly Section[] = [
 	{ id: SECTION_IDS.efficiency, label: "Efficiency" },
 	{ id: SECTION_IDS.skills, label: "Skills" },
 	{ id: SECTION_IDS.latency, label: "Response latency" },
+	{ id: SECTION_IDS.export, label: "Export" },
 ];
 
 /**

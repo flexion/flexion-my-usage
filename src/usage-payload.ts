@@ -233,6 +233,26 @@ export interface ProjectTotals {
 }
 
 /**
+ * One day's usage of one model from one source (myusage-gow.18): a row of the CSV export. The
+ * five token buckets are kept apart (they are disjoint, see pricing.ts); `notionalCost` is the
+ * priced sum, 0 for tokens no published rate covered.
+ */
+export interface UsageRow {
+	/** Local calendar day, YYYY-MM-DD. */
+	day: string;
+	source: string;
+	provider: string;
+	model: string;
+	responses: number;
+	input: number;
+	output: number;
+	cacheRead: number;
+	cacheWrite: number;
+	reasoning: number;
+	notionalCost: number;
+}
+
+/**
  * How many of the discovered databases failed to read, and how many were discovered in total
  * (myusage-4xu.98). A per-database read failure is non-fatal - the run continues on what's left,
  * with a warning on stderr - so the page names the count itself; otherwise a browser showing a
@@ -260,6 +280,11 @@ export interface UsagePayload {
 	latency: LatencyUsage;
 	/** Where the window's usage came from, largest notional cost first (myusage-gow.17). */
 	projects: ProjectTotals[];
+	/**
+	 * The window's usage per day, source and model, oldest day first, for the CSV export
+	 * (myusage-gow.18). Quiet days have no row, unlike `days`.
+	 */
+	breakdown: UsageRow[];
 	skipped: SkippedDatabases;
 }
 

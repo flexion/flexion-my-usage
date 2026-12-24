@@ -166,6 +166,7 @@ describe("aggregateDaily: window", () => {
 				notionalCost: 0.5,
 				tokens: 100,
 				unpricedTokens: 0,
+				responses: 1,
 			},
 		]);
 		expect(seriesOf(days[4])).toEqual([
@@ -175,6 +176,7 @@ describe("aggregateDaily: window", () => {
 				notionalCost: 0.25,
 				tokens: 40,
 				unpricedTokens: 0,
+				responses: 1,
 			},
 		]);
 	});
@@ -273,6 +275,7 @@ describe("aggregateDaily: totals", () => {
 				notionalCost: 0.75,
 				tokens: 5760,
 				unpricedTokens: 0,
+				responses: 2,
 			},
 			{
 				provider: "github-copilot",
@@ -280,6 +283,7 @@ describe("aggregateDaily: totals", () => {
 				notionalCost: 1.5,
 				tokens: 150,
 				unpricedTokens: 0,
+				responses: 1,
 			},
 			{
 				provider: "openrouter",
@@ -287,6 +291,7 @@ describe("aggregateDaily: totals", () => {
 				notionalCost: 0.5,
 				tokens: 240,
 				unpricedTokens: 0,
+				responses: 1,
 			},
 		]);
 	});
@@ -327,6 +332,7 @@ describe("aggregateDaily: totals", () => {
 				notionalCost: 1,
 				tokens: 150,
 				unpricedTokens: 50,
+				responses: 2,
 			},
 			{
 				provider: "example-gateway",
@@ -334,6 +340,7 @@ describe("aggregateDaily: totals", () => {
 				notionalCost: 0,
 				tokens: 1000,
 				unpricedTokens: 1000,
+				responses: 1,
 			},
 		]);
 		expect(day?.tokens).toBe(1150);
@@ -374,6 +381,7 @@ describe("aggregateDaily: totals", () => {
 				notionalCost: 0,
 				tokens: 500,
 				unpricedTokens: 500,
+				responses: 2,
 			},
 		]);
 	});

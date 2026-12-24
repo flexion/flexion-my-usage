@@ -105,9 +105,11 @@ export function aggregateDaily(
 				notionalCost: 0,
 				tokens: 0,
 				unpricedTokens: 0,
+				responses: 0,
 			};
 			bucket.byModel[key] = series;
 		}
+		series.responses += 1;
 		series.notionalCost += row.notionalCost;
 		series.tokens += tokens;
 		if (row.unpriced) series.unpricedTokens += tokens;

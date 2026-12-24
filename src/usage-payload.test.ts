@@ -22,6 +22,7 @@ describe("usagePayloadJson", () => {
 							notionalCost: 1.25,
 							tokens: 1000,
 							unpricedTokens: 0,
+							responses: 2,
 						},
 					},
 					notionalCost: 1.25,

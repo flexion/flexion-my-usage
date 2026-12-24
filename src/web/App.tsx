@@ -104,7 +104,11 @@ function Dashboard({
 				windowLabel={windowLabel(window)}
 			/>
 			<DistributionSection days={days} windowLabel={windowLabel(window)} />
-			<ModelTableSection models={rankModels(days)} labelFor={labelFor} />
+			<ModelTableSection
+				models={rankModels(days)}
+				labelFor={labelFor}
+				windowLabel={windowLabel(window)}
+			/>
 			<UnpricedSection models={unpricedModels(days)} labelFor={labelFor} />
 			<ProjectsSection projects={projects} windowLabel={windowLabel(window)} />
 			<EfficiencySection mix={efficiency} windowLabel={windowLabel(window)} />

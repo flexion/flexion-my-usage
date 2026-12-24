@@ -1499,6 +1499,7 @@ describe("codexSource through runCli", () => {
 					unpriced: false,
 				}));
 			},
+			priceAgain: async () => [],
 			serve: async (site) => {
 				data = site.data("30d", null);
 				return {

@@ -1,4 +1,9 @@
-import type { NormalizedUsageRow, SourceHandle, UsageSource } from "./types.js";
+import type {
+	NormalizedUsageRow,
+	SourceHandle,
+	SourceReadOptions,
+	UsageSource,
+} from "./types.js";
 
 /**
  * Several usage sources behind one `discover()` / `read()` pair, the shape `runCli` takes. A
@@ -6,7 +11,10 @@ import type { NormalizedUsageRow, SourceHandle, UsageSource } from "./types.js";
  */
 export function combineSources(sources: readonly UsageSource[]): {
 	discover(): Promise<SourceHandle[]>;
-	read(handle: SourceHandle): Promise<NormalizedUsageRow[]>;
+	read(
+		handle: SourceHandle,
+		options?: SourceReadOptions,
+	): Promise<NormalizedUsageRow[]>;
 } {
 	const byName = new Map(sources.map((source) => [source.name, source]));
 	return {
@@ -16,12 +24,12 @@ export function combineSources(sources: readonly UsageSource[]): {
 			);
 			return found.flat();
 		},
-		async read(handle) {
+		async read(handle, options) {
 			const source = byName.get(handle.source);
 			if (!source) {
 				throw new Error(`no usage source named "${handle.source}"`);
 			}
-			return source.read(handle);
+			return source.read(handle, options);
 		},
 	};
 }

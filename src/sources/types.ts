@@ -92,5 +92,13 @@ export interface UsageSource {
 	 * Read normalized per-response usage from a handle. Token buckets must already be finite,
 	 * non-negative numbers on return; see `NormalizedUsageRow.tokens`.
 	 */
-	read(handle: SourceHandle): Promise<NormalizedUsageRow[]>;
+	read(
+		handle: SourceHandle,
+		options?: SourceReadOptions,
+	): Promise<NormalizedUsageRow[]>;
+}
+
+/** What a caller can ask of one `read`: where its one-line notes go (stderr when not given). */
+export interface SourceReadOptions {
+	warn?: (message: string) => void;
 }

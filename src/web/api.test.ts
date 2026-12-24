@@ -1,7 +1,8 @@
 // Drives loadUsage with real Response objects - the same type a real fetch resolves to.
 import { describe, expect, it } from "vitest";
 import { DATA_PATH, type UsagePayload } from "../usage-payload";
-import { loadUsage, UsageRequestError } from "./api";
+import { VERSION_PATH } from "../usage-version";
+import { loadUsage, loadVersion, UsageRequestError } from "./api";
 
 const PAYLOAD: UsagePayload = {
 	days: [],
@@ -125,5 +126,28 @@ describe("loadUsage", () => {
 				"30d",
 			),
 		).rejects.toThrow("couldn't load usage data (HTTP 404)");
+	});
+});
+
+describe("loadVersion", () => {
+	it("fetches the version route, and only that, and returns the newest timestamp per source and the unreadable-database counts", async () => {
+		const requested: string[] = [];
+		const body = {
+			newest: { claude: "2026-03-15T10:00:00.000Z" },
+			skipped: 1,
+			total: 2,
+		};
+		const version = await loadVersion(async (url) => {
+			requested.push(url);
+			return new Response(JSON.stringify(body));
+		});
+		expect(requested).toEqual([VERSION_PATH]);
+		expect(version).toEqual(body);
+	});
+
+	it("rejects on a non-2xx status rather than parsing an error page", async () => {
+		await expect(
+			loadVersion(async () => new Response("Not found\n", { status: 404 })),
+		).rejects.toBeInstanceOf(UsageRequestError);
 	});
 });

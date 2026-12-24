@@ -550,6 +550,40 @@ describe("loadPriceTable: a cache hit makes no network calls, even with a proxy 
 	});
 });
 
+describe("loadPriceTable: offline never touches the network", () => {
+	it("serves a stale cache, even with refresh asked for, and never fetches or warns", async () => {
+		const cacheDir = await newCacheDir();
+		await loadPriceTable(
+			{ cacheDir, fetch: fakeFetch(LITELLM_FIXTURE) },
+			vi.fn(),
+		);
+
+		const fetch = forbiddenFetch();
+		const warn = vi.fn();
+		const table = await loadPriceTable(
+			{ cacheDir, fetch, maxCacheAgeMs: -1, refresh: true, offline: true },
+			warn,
+		);
+
+		expect(table?.size).toBeGreaterThan(0);
+		expect(fetch).not.toHaveBeenCalled();
+		expect(warn).not.toHaveBeenCalled();
+	});
+
+	it("answers undefined, with no fetch and no warning, when there is no cache", async () => {
+		const fetch = forbiddenFetch();
+		const warn = vi.fn();
+		const table = await loadPriceTable(
+			{ cacheDir: await newCacheDir(), fetch, offline: true },
+			warn,
+		);
+
+		expect(table).toBeUndefined();
+		expect(fetch).not.toHaveBeenCalled();
+		expect(warn).not.toHaveBeenCalled();
+	});
+});
+
 // myusage-4xu.84: a permanently offline caller with a hand-seeded cache otherwise gets one
 // outbound fetch attempt (and one warning) on every run once the cache passes maxCacheAgeMs,
 // forever, with no way to turn it off. `maxCacheAgeMs: -1` forces `isCacheStale` to treat any

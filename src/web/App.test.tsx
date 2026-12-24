@@ -88,6 +88,21 @@ describe("App", () => {
 		);
 	});
 
+	it("an open day drawer reserves its width beside the page, so the window picker stays reachable", async () => {
+		render(<App load={async () => PAYLOAD} />);
+		await screen.findByRole("region", { name: "Notional Cost" });
+		const input = screen.getByLabelText("Jump to day") as HTMLInputElement;
+		input.focus();
+		fireEvent.change(input, { target: { value: "2026-09-01" } });
+		expect(screen.getByRole("dialog", { name: /Usage on/ })).toBeTruthy();
+		expect(document.body.style.paddingRight).not.toBe("");
+		// Typing into the input must not lose focus to the drawer.
+		expect(document.activeElement).toBe(input);
+		fireEvent.keyDown(document, { key: "Escape" });
+		expect(screen.queryByRole("dialog")).toBeNull();
+		expect(document.body.style.paddingRight).toBe("");
+	});
+
 	it("a failed load shows the error and a hint instead of the dashboard", async () => {
 		render(
 			<App

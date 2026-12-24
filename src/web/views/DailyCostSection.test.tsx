@@ -169,20 +169,20 @@ describe("DailyCostSection", () => {
 		expect(screen.queryByRole("dialog", { name: /Usage on/ })).toBeNull();
 	});
 
-	it("Escape closes the detail and returns focus to the date input that opened it", () => {
+	it("Escape closes the detail with focus still on the date input that opened it", () => {
 		renderSection();
 		const input = screen.getByLabelText("Jump to day") as HTMLInputElement;
 		input.focus();
 		fireEvent.change(input, { target: { value: "2026-09-01" } });
-		expect(document.activeElement).toBe(
-			screen.getByRole("button", { name: "Close" }),
-		);
+		// The input is also the drawer's fallback focus; stealing focus from it would break
+		// typing a date (day-last locales) and arrow-stepping after one change.
+		expect(document.activeElement).toBe(input);
 		fireEvent.keyDown(document, { key: "Escape" });
 		expect(screen.queryByRole("dialog")).toBeNull();
 		expect(document.activeElement).toBe(input);
 	});
 
-	it("a bar click has no focusable opener, so closing puts focus on the date input", () => {
+	it("a bar click has no focusable opener, so focus goes to Close and closing puts it on the date input", () => {
 		const { container } = renderSection();
 		// Recharts makes the chart's root svg a tab stop, so in a browser a bar click leaves
 		// focus on an SVGElement - which must not count as an opener to return to.
@@ -190,25 +190,58 @@ describe("DailyCostSection", () => {
 		svg.focus();
 		expect(document.activeElement).toBe(svg);
 		fireEvent.click(barShapes(container)[0] as Element);
+		expect(document.activeElement).toBe(
+			screen.getByRole("button", { name: "Close" }),
+		);
 		fireEvent.click(screen.getByRole("button", { name: "Close" }));
 		expect(screen.queryByRole("dialog")).toBeNull();
 		expect(document.activeElement).toBe(screen.getByLabelText("Jump to day"));
 	});
 
-	it("stepping the date input to another day keeps the drawer open and focus on the input", () => {
+	it("stepping the date input through several days keeps the drawer open and focus on the input", () => {
 		renderSection();
 		const input = screen.getByLabelText("Jump to day") as HTMLInputElement;
 		input.focus();
 		fireEvent.change(input, { target: { value: "2026-09-01" } });
-		expect(document.activeElement).toBe(
-			screen.getByRole("button", { name: "Close" }),
-		);
-		input.focus();
+		expect(document.activeElement).toBe(input);
 		fireEvent.change(input, { target: { value: "2026-09-02" } });
 		expect(
 			screen.getByRole("dialog", { name: "Usage on 2026-09-02" }),
 		).toBeTruthy();
 		expect(document.activeElement).toBe(input);
+		fireEvent.change(input, { target: { value: "2026-09-03" } });
+		expect(
+			screen.getByRole("dialog", { name: "Usage on 2026-09-03" }),
+		).toBeTruthy();
+		expect(document.activeElement).toBe(input);
+	});
+
+	it("closing while focus is on another control leaves focus there", () => {
+		renderSection();
+		const input = screen.getByLabelText("Jump to day") as HTMLInputElement;
+		fireEvent.change(input, { target: { value: "2026-09-01" } });
+		const tokens = screen.getByRole("button", { name: "Tokens" });
+		tokens.focus();
+		fireEvent.keyDown(document, { key: "Escape" });
+		expect(screen.queryByRole("dialog")).toBeNull();
+		expect(document.activeElement).toBe(tokens);
+	});
+
+	it("closing from the Close button with nothing else focused still lands on the date input", () => {
+		renderSection();
+		const input = screen.getByLabelText("Jump to day") as HTMLInputElement;
+		fireEvent.change(input, { target: { value: "2026-09-01" } });
+		fireEvent.click(screen.getByRole("button", { name: "Close" }));
+		expect(document.activeElement).toBe(input);
+	});
+
+	it("reserves the drawer's width beside the page while open, so nothing sits under it", () => {
+		const { container } = renderSection();
+		expect(document.body.style.paddingRight).toBe("");
+		fireEvent.click(barShapes(container)[0] as Element);
+		expect(document.body.style.paddingRight).not.toBe("");
+		fireEvent.click(barShapes(container)[0] as Element);
+		expect(document.body.style.paddingRight).toBe("");
 	});
 
 	it("hovering a segment and leaving the chart both update without error", () => {

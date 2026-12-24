@@ -201,4 +201,64 @@ describe("DayDetail", () => {
 		expect(document.activeElement).toBe(fallback);
 		fallback.remove();
 	});
+
+	it("leaves focus on the fallback when that is what had focus on open", () => {
+		const input = document.createElement("input");
+		document.body.append(input);
+		input.focus();
+		const { unmount } = render(
+			<DayDetail
+				day={DAY}
+				labelFor={modelLabeler([DAY])}
+				onClose={() => {}}
+				fallbackFocus={{ current: input }}
+			/>,
+		);
+		expect(document.activeElement).toBe(input);
+		unmount();
+		expect(document.activeElement).toBe(input);
+		input.remove();
+	});
+
+	it("does not pull focus back to the opener when another control has it at close", () => {
+		const opener = document.createElement("button");
+		const other = document.createElement("button");
+		document.body.append(opener, other);
+		opener.focus();
+		const { unmount } = render(<Harness />);
+		other.focus();
+		unmount();
+		expect(document.activeElement).toBe(other);
+		opener.remove();
+		other.remove();
+	});
+
+	it("does not pull focus to the fallback when another control has it at close", () => {
+		const fallback = document.createElement("input");
+		const other = document.createElement("button");
+		document.body.append(fallback, other);
+		const { unmount } = render(
+			<DayDetail
+				day={DAY}
+				labelFor={modelLabeler([DAY])}
+				onClose={() => {}}
+				fallbackFocus={{ current: fallback }}
+			/>,
+		);
+		other.focus();
+		unmount();
+		expect(document.activeElement).toBe(other);
+		fallback.remove();
+		other.remove();
+	});
+
+	it("reserves its width as page padding while open and restores the old padding on close", () => {
+		document.body.style.paddingRight = "3px";
+		const { unmount } = render(<Harness />);
+		expect(document.body.style.paddingRight).not.toBe("3px");
+		expect(document.body.style.paddingRight).not.toBe("");
+		unmount();
+		expect(document.body.style.paddingRight).toBe("3px");
+		document.body.style.paddingRight = "";
+	});
 });

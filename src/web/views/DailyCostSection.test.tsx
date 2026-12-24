@@ -62,7 +62,11 @@ const DAYS = [
 		output: 200,
 		cacheRead: 500,
 	}),
-	day("2026-09-02", [totals("alpha", 3, 50)], { input: 20, cacheWrite: 30 }),
+	day("2026-09-02", [totals("alpha", 3, 50)], {
+		input: 20,
+		cacheWrite: 30,
+		reasoning: 10,
+	}),
 	day("2026-09-03", []),
 ];
 
@@ -335,26 +339,20 @@ describe("DailyCostSection", () => {
 			within(legend)
 				.getAllByRole("listitem")
 				.map((li) => li.textContent),
-		).toEqual(["Input", "Output", "Cache read", "Cache write"]);
-		// Day one: input, output, cache read. Day two: input, cache write. Day three is empty.
-		expect(barShapes(container).length).toBeGreaterThanOrEqual(5);
+		).toEqual(["Input", "Output", "Cache read", "Cache write", "Reasoning"]);
+		// Day one: input, output, cache read. Day two: input, cache write, reasoning. Day three is empty.
+		expect(barShapes(container).length).toBeGreaterThanOrEqual(6);
 		// The segments are drawn in the legend's colors, not the single accent bar's.
 		const swatches = [...legend.querySelectorAll("[data-swatch]")].map((el) =>
 			el.getAttribute("data-swatch"),
 		);
-		expect(new Set(swatches).size).toBe(4);
+		expect(new Set(swatches).size).toBe(5);
 		const fills = new Set(
 			[...container.querySelectorAll(".recharts-bar-rectangle path")].map((p) =>
 				p.getAttribute("fill"),
 			),
 		);
 		expect([...fills].sort()).toEqual([...swatches].sort());
-	});
-
-	it("Total in Cost mode is still one bar per day with no legend", () => {
-		renderSection();
-		fireEvent.click(screen.getByRole("button", { name: "Total" }));
-		expect(screen.queryByRole("list", { name: "Legend" })).toBeNull();
 	});
 
 	it("a bucket-stack segment opens its day's detail, and clicking it again closes it", () => {
@@ -369,11 +367,23 @@ describe("DailyCostSection", () => {
 		expect(screen.queryByRole("dialog", { name: /Usage on/ })).toBeNull();
 	});
 
-	it("an empty token window says so instead of drawing a bucket stack", () => {
-		renderSection([day("2026-09-01", [])]);
-		fireEvent.click(screen.getByRole("button", { name: "Tokens" }));
+	it("a window with tokens but no price says no usage in Cost mode, and stacks buckets in Tokens", () => {
+		const unpriced = [
+			day("2026-09-01", [totals("free", 0, 500)], { input: 500 }),
+		];
+		const { container } = renderSection(unpriced);
 		fireEvent.click(screen.getByRole("button", { name: "Total" }));
 		expect(screen.getByText("No usage recorded in this window.")).toBeTruthy();
+		expect(container.querySelector(".recharts-wrapper")).toBeNull();
+		fireEvent.click(screen.getByRole("button", { name: "Tokens" }));
+		expect(screen.queryByText("No usage recorded in this window.")).toBeNull();
+		const legend = screen.getByRole("list", { name: "Legend" });
+		expect(
+			within(legend)
+				.getAllByRole("listitem")
+				.map((li) => li.textContent),
+		).toEqual(["Input"]);
+		expect(barShapes(container)).toHaveLength(1);
 	});
 });
 

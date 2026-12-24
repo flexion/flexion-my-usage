@@ -5,7 +5,11 @@
 // Days are read as YYYY-MM-DD text, never through Date, so the labels cannot shift with the
 // reader's time zone.
 
-/** Most ticks one axis shows: what a ~700px chart fits before month names touch their neighbours. */
+/**
+ * How many regular grid ticks one axis gets: what a ~700px chart fits before labels touch. Month
+ * boundaries (and the window's first tick) are kept on top of the grid, so an axis can show up
+ * to 3 more.
+ */
 export const MAX_AXIS_TICKS = 12;
 
 const MONTHS = [
@@ -49,7 +53,7 @@ export function dateAxis(
 	days: string[],
 	maxTicks: number = MAX_AXIS_TICKS,
 ): DateAxis {
-	const step = Math.max(1, Math.ceil(days.length / maxTicks));
+	const step = Math.ceil(days.length / maxTicks);
 	const clearance = Math.ceil(step / 2);
 	const boundaries = days.flatMap((day, i) =>
 		parts(day).date === 1 ? [i] : [],

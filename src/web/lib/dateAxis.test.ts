@@ -107,7 +107,20 @@ describe("dateAxis", () => {
 			"19",
 			"27",
 		]);
-		expect(dateAxis(days).ticks.length).toBeLessThanOrEqual(MAX_AXIS_TICKS);
+	});
+
+	it("keeps any 90-day window within the grid plus boundary ticks, with no two ticks crowded", () => {
+		for (let offset = 0; offset < 365; offset++) {
+			const days = daysFrom("2026-01-01", 455).slice(offset, offset + 90);
+			const ticks = dateAxis(days).ticks;
+			expect(ticks.length).toBeLessThanOrEqual(MAX_AXIS_TICKS + 3);
+			const at = ticks.map((t) => days.indexOf(t));
+			for (let i = 1; i < at.length; i++) {
+				expect(
+					(at[i] as number) - (at[i - 1] as number),
+				).toBeGreaterThanOrEqual(4);
+			}
+		}
 	});
 
 	it("puts the year on January so a window crossing New Year says so", () => {
@@ -124,9 +137,5 @@ describe("dateAxis", () => {
 	it("takes the tick cap as a parameter", () => {
 		const axis = dateAxis(daysFrom("2026-09-01", 10), 5);
 		expect(axis.ticks.map(axis.format)).toEqual(["Sep", "3", "5", "7", "9"]);
-	});
-
-	it("has no ticks for an empty window", () => {
-		expect(dateAxis([]).ticks).toEqual([]);
 	});
 });

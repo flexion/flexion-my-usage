@@ -23,9 +23,9 @@ const LABELS: Record<TokenBucketKey, string> = {
 	reasoning: "Reasoning",
 };
 
-/** A bucket's name for the legend and tooltip; a key that is not a bucket reads as itself. */
+/** A bucket's name for the legend and tooltip; `key` is one of TOKEN_BUCKET_KEYS. */
 export function tokenBucketLabel(key: string): string {
-	return LABELS[key as TokenBucketKey] ?? key;
+	return LABELS[key as TokenBucketKey];
 }
 
 /** One row per day, a column per bucket - quiet days are all zeros. */

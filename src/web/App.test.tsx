@@ -478,6 +478,9 @@ describe("App", () => {
 			/>,
 		);
 		const exportSection = await screen.findByRole("region", { name: "Export" });
+		expect(exportSection.textContent).toContain(
+			"Last 30 days: one row per day",
+		);
 		fireEvent.click(
 			within(exportSection).getByRole("button", { name: "Download CSV" }),
 		);

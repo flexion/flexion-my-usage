@@ -87,7 +87,7 @@ describe("csvCell", () => {
 		expect(csvCell("x@y")).toBe("x@y");
 	});
 
-	it("writes a number as its digits, never neutralized", () => {
+	it("writes a number as its digits, with no apostrophe or quoting", () => {
 		expect(csvCell(0)).toBe("0");
 		expect(csvCell(1234567)).toBe("1234567");
 	});

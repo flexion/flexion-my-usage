@@ -1092,6 +1092,35 @@ describe("aggregateBreakdown", () => {
 		]);
 	});
 
+	it("keeps one model's days apart: a row per day, each with that day's own figures", () => {
+		const out = breakdown([
+			pricedRow({
+				timestamp: at(2026, 9, 19, 9),
+				model: "a",
+				notionalCost: 2,
+				tokens: { input: 7 },
+			}),
+			pricedRow({
+				timestamp: at(2026, 9, 18, 9),
+				model: "a",
+				notionalCost: 1,
+				tokens: { input: 3 },
+			}),
+			pricedRow({
+				timestamp: at(2026, 9, 19, 15),
+				model: "a",
+				notionalCost: 4,
+				tokens: { input: 5 },
+			}),
+		]);
+		expect(
+			out.map((r) => [r.day, r.model, r.responses, r.input, r.notionalCost]),
+		).toEqual([
+			["2026-09-18", "a", 1, 3, 1],
+			["2026-09-19", "a", 2, 12, 6],
+		]);
+	});
+
 	it("orders a day's rows by source whatever order they arrived in", () => {
 		const out = breakdown([
 			pricedRow({ source: "codex" }),

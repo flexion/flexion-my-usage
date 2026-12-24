@@ -18,6 +18,7 @@ function day(date: string, notionalCost: number, tokens: number): DayBucket {
 	return {
 		day: date,
 		byModel: {},
+		bySource: {},
 		notionalCost,
 		tokens,
 		responses: 1,

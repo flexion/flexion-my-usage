@@ -73,10 +73,15 @@ export function usageCsv(rows: UsageRow[]): string {
 }
 
 /**
- * The download's name: the window and the days it spans, e.g.
- * my-usage-30d-2026-08-03-to-2026-09-01.csv. `days` is never empty: aggregateDaily always returns
- * the whole window, quiet days included.
+ * The download's name: the window, the source when one is chosen, and the days it spans, e.g.
+ * my-usage-30d-2026-08-03-to-2026-09-01.csv or my-usage-30d-claude-2026-08-03-to-2026-09-01.csv.
+ * `days` is never empty: aggregateDaily always returns the whole window, quiet days included.
  */
-export function csvFilename(window: UsageWindow, days: DayBucket[]): string {
-	return `my-usage-${window}-${days[0]?.day}-to-${days.at(-1)?.day}.csv`;
+export function csvFilename(
+	window: UsageWindow,
+	days: DayBucket[],
+	source: string | null = null,
+): string {
+	const named = source === null ? "" : `-${source}`;
+	return `my-usage-${window}${named}-${days[0]?.day}-to-${days.at(-1)?.day}.csv`;
 }

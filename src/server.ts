@@ -5,7 +5,8 @@
 //   up by exact path. Nothing here ever touches the filesystem per request, so there is no path
 //   to traverse: a request for anything not in the map is a 404.
 // - DATA_PATH - the usage payload as JSON (see usage-payload.ts) for the time window named in
-//   the `window` query parameter (see usage-window.ts; a missing or unknown one is the default).
+//   the `window` query parameter (see usage-window.ts; a missing or unknown one is the default),
+//   and, with a `source` parameter, for one usage source only (see usage-source.ts).
 //
 // Two halves, like browser.ts: `reply` is the pure routing decision (method, path and Host header
 // in; status, headers and body out), specified with plain values, and `startServer` is the
@@ -32,6 +33,7 @@
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { DATA_PATH } from "./usage-payload.js";
+import { sourceFromSearch } from "./usage-source.js";
 import { type UsageWindow, windowFromSearch } from "./usage-window.js";
 
 export { DATA_PATH };
@@ -54,8 +56,11 @@ export interface StaticFile {
 export interface Site {
 	/** Keyed by URL path, leading slash included: "/index.html", "/assets/index-abc.js". */
 	files: ReadonlyMap<string, StaticFile>;
-	/** The data route's body for one window (see usage-payload.ts, usage-window.ts). */
-	data(window: UsageWindow): string;
+	/**
+	 * The data route's body for one window and one source, or all of them when null (see
+	 * usage-payload.ts, usage-window.ts, usage-source.ts).
+	 */
+	data(window: UsageWindow, source: string | null): string;
 }
 
 /** What "/" serves. */
@@ -114,7 +119,7 @@ function textReply(
  * them: an off-origin Host is refused outright (403) before anything else is looked at, then
  * the method (405, with the allowed ones named), then the path (404 for anything that isn't
  * DATA_PATH or a built file; "/" means INDEX_PATH; the query string is ignored, except that
- * DATA_PATH reads its `window` parameter). A HEAD carries
+ * DATA_PATH reads its `window` and `source` parameters). A HEAD carries
  * the same headers as the GET - including the full content-length - and an empty body.
  *
  * Everything is `no-store`: the data changes every run, and the whole site is a few hundred
@@ -145,7 +150,9 @@ export function reply(
 		path === DATA_PATH
 			? {
 					contentType: "application/json; charset=utf-8",
-					body: Buffer.from(site.data(windowFromSearch(search))),
+					body: Buffer.from(
+						site.data(windowFromSearch(search), sourceFromSearch(search)),
+					),
 				}
 			: site.files.get(path === "/" ? INDEX_PATH : path);
 	if (file === undefined) return textReply(404, NOT_FOUND, {});

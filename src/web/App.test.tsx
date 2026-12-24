@@ -39,6 +39,7 @@ const PAYLOAD: UsagePayload = {
 					responses: 2,
 				},
 			},
+			bySource: {},
 			notionalCost: 1.25,
 			tokens: 400,
 			responses: 2,
@@ -53,6 +54,7 @@ const PAYLOAD: UsagePayload = {
 		{
 			day: "2026-09-02",
 			byModel: {},
+			bySource: {},
 			notionalCost: 0,
 			tokens: 0,
 			responses: 0,
@@ -145,6 +147,7 @@ const PAYLOAD: UsagePayload = {
 			notionalCost: 1.25,
 		},
 	],
+	sources: [],
 	planMonthlyPrice: null,
 	skipped: { skipped: 0, total: 1 },
 };
@@ -854,6 +857,7 @@ function payloadFor(window: UsageWindow, cost: number): UsagePayload {
 						responses: 1,
 					},
 				},
+				bySource: {},
 				notionalCost: cost,
 				tokens: 10,
 				responses: 1,
@@ -885,6 +889,7 @@ function payloadFor(window: UsageWindow, cost: number): UsagePayload {
 		sessions: [],
 		breakdown: [],
 		latency: { sources: [], byModel: [] },
+		sources: [],
 		planMonthlyPrice: null,
 		skipped: { skipped: 0, total: 1 },
 	};
@@ -1096,5 +1101,318 @@ describe("App: the time-window picker", () => {
 		await waitFor(() => expect(pressed("30 days")).toBe("true"));
 		await kpiCost("$30.00");
 		expect(requested).toEqual(["30d", "7d", "30d"]);
+	});
+});
+
+const SOURCE_COSTS: Record<string, number> = {
+	all: 10,
+	opencode: 1,
+	claude: 6,
+	codex: 3,
+};
+
+/**
+ * The payload for one source (or all of them: null) in one window: the cost says which source it
+ * is for, and every source is listed whichever one was asked for, as the data route does.
+ */
+function payloadForSource(
+	window: UsageWindow,
+	source: string | null,
+	sources = ["opencode", "claude", "codex"],
+): UsagePayload {
+	const known = source !== null && sources.includes(source);
+	const cost = SOURCE_COSTS[known ? source : "all"] as number;
+	const base = payloadFor(window, cost);
+	const [day] = base.days as [DayBucket];
+	return {
+		...base,
+		breakdown: [
+			{
+				day: "2026-09-01",
+				source: known ? source : "claude",
+				provider: "p",
+				model: `${window}-model`,
+				responses: 1,
+				input: 10,
+				output: 0,
+				cacheRead: 0,
+				cacheWrite: 0,
+				reasoning: 0,
+				notionalCost: cost,
+			},
+		],
+		days: [
+			{
+				...day,
+				bySource: known
+					? { [source]: { notionalCost: cost, tokens: 10, responses: 1 } }
+					: {
+							claude: { notionalCost: 6, tokens: 6, responses: 1 },
+							codex: { notionalCost: 4, tokens: 4, responses: 1 },
+						},
+			},
+		],
+		sources,
+	};
+}
+
+/** A load that records the window and source of every request and answers for that source. */
+function sourceLoad(sources?: string[]) {
+	const requested: [UsageWindow, string | null][] = [];
+	const load = async (window: UsageWindow, source: string | null) => {
+		requested.push([window, source]);
+		return payloadForSource(window, source, sources);
+	};
+	return { requested, load };
+}
+
+function sourceButtons(): string[] {
+	return within(screen.getByRole("group", { name: "Source" }))
+		.getAllByRole("button")
+		.map((b) => b.textContent ?? "");
+}
+
+describe("App: the source filter", () => {
+	it("offers All and each source present, in the page's order, with All selected by default", async () => {
+		const { requested, load } = sourceLoad();
+		render(<App save={noSave} load={load} />);
+		await kpiCost("$10.00");
+		expect(sourceButtons()).toEqual([
+			"All",
+			"opencode",
+			"Claude Code",
+			"Codex",
+		]);
+		expect(pressed("All")).toBe("true");
+		expect(pressed("Claude Code")).toBe("false");
+		expect(requested).toEqual([["30d", null]]);
+	});
+
+	it("offers nothing to choose between when there is one source, or none", async () => {
+		for (const sources of [["claude"], []]) {
+			const { load } = sourceLoad(sources);
+			const { unmount } = render(<App save={noSave} load={load} />);
+			await kpiCost("$10.00");
+			expect(screen.queryByRole("group", { name: "Source" })).toBeNull();
+			unmount();
+		}
+	});
+
+	it("has no source picker while the first load is still out, and the window picker is there", async () => {
+		render(<App save={noSave} load={() => new Promise(() => {})} />);
+		expect(screen.queryByRole("group", { name: "Source" })).toBeNull();
+		expect(screen.getByRole("group", { name: "Time window" })).toBeTruthy();
+	});
+
+	it("starts on the source named in the URL, so a reload keeps it", async () => {
+		window.history.replaceState(null, "", "/?source=claude");
+		const { requested, load } = sourceLoad();
+		render(<App save={noSave} load={load} />);
+		await kpiCost("$6.00");
+		expect(requested).toEqual([["30d", "claude"]]);
+		expect(pressed("Claude Code")).toBe("true");
+		expect(pressed("All")).toBe("false");
+	});
+
+	it("a source that isn't there falls back to All in the picker", async () => {
+		window.history.replaceState(null, "", "/?source=nonesuch");
+		const { requested, load } = sourceLoad();
+		render(<App save={noSave} load={load} />);
+		// The picker is there once the payload (and so the list of sources) has arrived.
+		await screen.findByRole("group", { name: "Source" });
+		expect(requested).toEqual([["30d", "nonesuch"]]);
+		expect(pressed("All")).toBe("true");
+		expect(pressed("Claude Code")).toBe("false");
+		expect(sourceButtons()).toEqual([
+			"All",
+			"opencode",
+			"Claude Code",
+			"Codex",
+		]);
+	});
+
+	it("a source far longer than any name is All, and is never sent to the server", async () => {
+		window.history.replaceState(null, "", `/?source=${"x".repeat(20000)}`);
+		const { requested, load } = sourceLoad();
+		render(<App save={noSave} load={load} />);
+		await kpiCost("$10.00");
+		expect(requested).toEqual([["30d", null]]);
+		expect(pressed("All")).toBe("true");
+		expect(sourceButtons()).toEqual([
+			"All",
+			"opencode",
+			"Claude Code",
+			"Codex",
+		]);
+	});
+
+	it("choosing a source refetches it, updates the URL, and every section follows", async () => {
+		const { requested, load } = sourceLoad();
+		render(<App save={noSave} load={load} />);
+		await kpiCost("$10.00");
+
+		fireEvent.click(screen.getByRole("button", { name: "Codex" }));
+		await kpiCost("$3.00");
+		expect(requested).toEqual([
+			["30d", null],
+			["30d", "codex"],
+		]);
+		expect(window.location.search).toBe("?source=codex");
+		expect(pressed("Codex")).toBe("true");
+		expect(pressed("All")).toBe("false");
+		// The picker still offers the others, though the payload is Codex's alone.
+		expect(sourceButtons()).toEqual([
+			"All",
+			"opencode",
+			"Claude Code",
+			"Codex",
+		]);
+		const chart = screen.getByRole("region", { name: "Daily Cost" });
+		expect(chart.textContent).toContain("$3.00");
+		const table = within(
+			screen.getByRole("region", { name: "By model" }),
+		).getByRole("table");
+		expect(table.textContent).toContain("$3.00");
+	});
+
+	it("All puts the parameter away again, and keeps the other ones", async () => {
+		window.history.replaceState(null, "", "/?window=7d&source=claude&keep=1");
+		const { requested, load } = sourceLoad();
+		render(<App save={noSave} load={load} />);
+		await kpiCost("$6.00");
+		fireEvent.click(screen.getByRole("button", { name: "All" }));
+		await kpiCost("$10.00");
+		expect(requested).toEqual([
+			["7d", "claude"],
+			["7d", null],
+		]);
+		expect(window.location.search).toBe("?window=7d&keep=1");
+	});
+
+	it("keeps the source when the window changes, and the window when the source does", async () => {
+		const { requested, load } = sourceLoad();
+		render(<App save={noSave} load={load} />);
+		await kpiCost("$10.00");
+		fireEvent.click(screen.getByRole("button", { name: "Claude Code" }));
+		await kpiCost("$6.00");
+		fireEvent.click(screen.getByRole("button", { name: "7 days" }));
+		await waitFor(() => expect(requested).toHaveLength(3));
+		await kpiCost("$6.00");
+		expect(requested).toEqual([
+			["30d", null],
+			["30d", "claude"],
+			["7d", "claude"],
+		]);
+		expect(window.location.search).toBe("?source=claude&window=7d");
+		fireEvent.click(screen.getByRole("button", { name: "opencode" }));
+		await kpiCost("$1.00");
+		expect(window.location.search).toBe("?source=opencode&window=7d");
+		expect(requested.at(-1)).toEqual(["7d", "opencode"]);
+	});
+
+	it("clicking the source that is already selected neither refetches nor adds a history entry", async () => {
+		const { requested, load } = sourceLoad();
+		render(<App save={noSave} load={load} />);
+		await kpiCost("$10.00");
+		const entries = window.history.length;
+		fireEvent.click(screen.getByRole("button", { name: "All" }));
+		expect(window.history.length).toBe(entries);
+		expect(requested).toEqual([["30d", null]]);
+	});
+
+	it("keeps the picker on screen while another source loads", async () => {
+		let release: (p: UsagePayload) => void = () => {};
+		const load = (window: UsageWindow, source: string | null) =>
+			source === "codex"
+				? new Promise<UsagePayload>((r) => {
+						release = r;
+					})
+				: Promise.resolve(payloadForSource(window, source));
+		render(<App save={noSave} load={load} />);
+		await kpiCost("$10.00");
+		fireEvent.click(screen.getByRole("button", { name: "Codex" }));
+		expect(await screen.findByLabelText("Loading usage")).toBeTruthy();
+		expect(pressed("Codex")).toBe("true");
+		await act(async () => release(payloadForSource("30d", "codex")));
+		await kpiCost("$3.00");
+	});
+
+	it("follows the browser's back button between sources", async () => {
+		const { requested, load } = sourceLoad();
+		render(<App save={noSave} load={load} />);
+		await kpiCost("$10.00");
+		fireEvent.click(screen.getByRole("button", { name: "Claude Code" }));
+		await kpiCost("$6.00");
+		await act(async () => {
+			window.history.back();
+		});
+		await waitFor(() => expect(pressed("All")).toBe("true"));
+		await kpiCost("$10.00");
+		expect(requested).toEqual([
+			["30d", null],
+			["30d", "claude"],
+			["30d", null],
+		]);
+	});
+
+	it("an open day drawer goes away when another source is picked", async () => {
+		const { load } = sourceLoad();
+		render(<App save={noSave} load={load} />);
+		await kpiCost("$10.00");
+		fireEvent.change(screen.getByLabelText("Jump to day"), {
+			target: { value: "2026-09-01" },
+		});
+		expect(
+			screen.getByRole("dialog", { name: "Usage on 2026-09-01" }),
+		).toBeTruthy();
+		fireEvent.click(screen.getByRole("button", { name: "Codex" }));
+		await kpiCost("$3.00");
+		expect(screen.queryByRole("dialog")).toBeNull();
+		expect(document.body.style.paddingRight).toBe("");
+	});
+
+	it("By source on the Daily Cost chart stacks the payload's sources", async () => {
+		const { load } = sourceLoad();
+		render(<App save={noSave} load={load} />);
+		await kpiCost("$10.00");
+		const chart = screen.getByRole("region", { name: "Daily Cost" });
+		fireEvent.click(within(chart).getByRole("button", { name: "By source" }));
+		const legend = within(chart).getByRole("list", { name: "Legend" });
+		expect(
+			within(legend)
+				.getAllByRole("listitem")
+				.map((li) => li.textContent),
+		).toEqual(["Claude Code", "Codex"]);
+	});
+
+	it("names the source in the CSV download when one is chosen", async () => {
+		const saved: string[] = [];
+		const { load } = sourceLoad();
+		render(<App save={(filename) => saved.push(filename)} load={load} />);
+		await kpiCost("$10.00");
+		fireEvent.click(screen.getByRole("button", { name: "Download CSV" }));
+		fireEvent.click(screen.getByRole("button", { name: "Claude Code" }));
+		await kpiCost("$6.00");
+		fireEvent.click(screen.getByRole("button", { name: "Download CSV" }));
+		expect(saved).toEqual([
+			"my-usage-30d-2026-09-01-to-2026-09-01.csv",
+			"my-usage-30d-claude-2026-09-01-to-2026-09-01.csv",
+		]);
+	});
+
+	it("a failed load for a source shows the error, and All can be picked again", async () => {
+		const load = (window: UsageWindow, source: string | null) =>
+			source === "codex"
+				? Promise.reject(new Error("couldn't load (HTTP 500)"))
+				: Promise.resolve(payloadForSource(window, source));
+		render(<App save={noSave} load={load} />);
+		await kpiCost("$10.00");
+		fireEvent.click(screen.getByRole("button", { name: "Codex" }));
+		expect((await screen.findByRole("alert")).textContent).toContain(
+			"HTTP 500",
+		);
+		fireEvent.click(screen.getByRole("button", { name: "All" }));
+		await kpiCost("$10.00");
+		expect(screen.queryByRole("alert")).toBeNull();
 	});
 });

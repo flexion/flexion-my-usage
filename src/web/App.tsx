@@ -1,5 +1,5 @@
-// The page: fetch the usage payload for the chosen time window (kept in the URL, see
-// useWindowParam), then lay out the ported sections - KPI row, daily chart, per-model table - in
+// The page: fetch the usage payload for the chosen time window and usage source (both kept in the
+// URL, see useWindowParam and useSourceParam), then lay out the ported sections - KPI row, daily chart, per-model table - in
 // the forked dashboard's per-person page order.
 import { useEffect, useState } from "react";
 import {
@@ -8,13 +8,15 @@ import {
 	type UsagePayload,
 	unpricedModels,
 } from "../usage-payload";
+import { sourceLabel } from "../usage-source";
 import { type UsageWindow, WINDOW_OPTIONS, windowLabel } from "../usage-window";
-import { MeasureToggle } from "./components/MeasureToggle";
+import { MeasureToggle, type ToggleOption } from "./components/MeasureToggle";
 import { SectionNav } from "./components/SectionNav";
 import { SkeletonChart, SkeletonKpiRow } from "./components/Skeleton";
 import { csvFilename } from "./lib/csv";
 import { modelLabeler, rankModels } from "./lib/modelStacks";
 import { useScrollToHash } from "./lib/useScrollToHash";
+import { useSourceParam } from "./lib/useSourceParam";
 import { useWindowParam } from "./lib/useWindowParam";
 import { SECTION_IDS, SECTION_SCROLL_MARGIN } from "./sections";
 import { DailyCostSection } from "./views/DailyCostSection";
@@ -64,13 +66,27 @@ function SkipNote({ skipped }: { skipped: SkippedDatabases }) {
 	);
 }
 
+/** The source picker's value for all sources: no source is called this, so it can't be mistaken for one. */
+const ALL_SOURCES = "all";
+
+/** `All` plus each source present, named as people say them. */
+function sourceOptions(sources: string[]): ToggleOption<string>[] {
+	return [
+		{ value: ALL_SOURCES, label: "All" },
+		...sources.map((source) => ({ value: source, label: sourceLabel(source) })),
+	];
+}
+
 function Dashboard({
 	payload,
 	window,
+	source,
 	save,
 }: {
 	payload: UsagePayload;
 	window: UsageWindow;
+	/** The source the payload is filtered to, or null for all of them. */
+	source: string | null;
 	save: (filename: string, text: string) => void;
 }) {
 	const {
@@ -105,6 +121,7 @@ function Dashboard({
 				days={days}
 				labelFor={labelFor}
 				windowLabel={windowLabel(window)}
+				sources={payload.sources}
 			/>
 			<DistributionSection days={days} windowLabel={windowLabel(window)} />
 			<ModelTableSection
@@ -132,7 +149,7 @@ function Dashboard({
 			/>
 			<ExportSection
 				rows={breakdown}
-				filename={csvFilename(window, days)}
+				filename={csvFilename(window, days, source)}
 				windowLabel={windowLabel(window)}
 				save={save}
 			/>
@@ -143,10 +160,12 @@ function Dashboard({
 function Body({
 	state,
 	window,
+	source,
 	save,
 }: {
 	state: State;
 	window: UsageWindow;
+	source: string | null;
 	save: (filename: string, text: string) => void;
 }) {
 	if (state.status === "loading") {
@@ -175,27 +194,46 @@ function Body({
 			</p>
 		);
 	}
-	return <Dashboard payload={state.payload} window={window} save={save} />;
+	return (
+		<Dashboard
+			payload={state.payload}
+			window={window}
+			source={source}
+			save={save}
+		/>
+	);
 }
 
 export function App({
 	load,
 	save,
 }: {
-	load: (window: UsageWindow) => Promise<UsagePayload>;
+	/** The payload for one window and one source (null: all of them). */
+	load: (window: UsageWindow, source: string | null) => Promise<UsagePayload>;
 	/** Hands a file to the browser to save (see saveFile.ts); the CSV export's one way out. */
 	save: (filename: string, text: string) => void;
 }) {
 	const [selected, choose] = useWindowParam();
+	const [requestedSource, chooseSource] = useSourceParam();
 	const [state, setState] = useState<State>({ status: "loading" });
+	// The sources the last answer listed: the picker stays up while another one loads.
+	const [sources, setSources] = useState<string[]>([]);
+	// A source in the URL that nothing was read from (an old link, an edit) is all of them: the
+	// data route answers it so, and the picker says it.
+	const source =
+		requestedSource !== null && sources.includes(requestedSource)
+			? requestedSource
+			: null;
 	useScrollToHash(state.status === "ready");
 	useEffect(() => {
 		// An answer for a window the reader has since left must not replace the current one.
 		let current = true;
 		setState({ status: "loading" });
-		load(selected).then(
+		load(selected, requestedSource).then(
 			(payload) => {
-				if (current) setState({ status: "ready", payload });
+				if (!current) return;
+				setSources(payload.sources);
+				setState({ status: "ready", payload });
 			},
 			(error: unknown) => {
 				if (current) setState({ status: "error", message: errorText(error) });
@@ -204,7 +242,7 @@ export function App({
 		return () => {
 			current = false;
 		};
-	}, [load, selected]);
+	}, [load, selected, requestedSource]);
 	return (
 		<main
 			style={{
@@ -236,18 +274,37 @@ export function App({
 							color: "var(--color-text-subtle)",
 						}}
 					>
-						Your opencode usage, read from this machine and priced at published
-						rates. Nothing leaves it.
+						Your coding-agent usage, read from this machine and priced at
+						published rates. Nothing leaves it.
 					</p>
 				</div>
-				<MeasureToggle
-					label="Time window"
-					value={selected}
-					onChange={choose}
-					options={WINDOW_OPTIONS}
-				/>
+				<div
+					style={{
+						display: "flex",
+						alignItems: "center",
+						flexWrap: "wrap",
+						gap: "0.75rem",
+					}}
+				>
+					{sources.length > 1 && (
+						<MeasureToggle
+							label="Source"
+							value={source ?? ALL_SOURCES}
+							onChange={(next) =>
+								chooseSource(next === ALL_SOURCES ? null : next)
+							}
+							options={sourceOptions(sources)}
+						/>
+					)}
+					<MeasureToggle
+						label="Time window"
+						value={selected}
+						onChange={choose}
+						options={WINDOW_OPTIONS}
+					/>
+				</div>
 			</header>
-			<Body state={state} window={selected} save={save} />
+			<Body state={state} window={selected} source={source} save={save} />
 		</main>
 	);
 }

@@ -9,7 +9,8 @@ import { loadUsage } from "./api";
 import { saveFile } from "./saveFile";
 import "./index.css";
 
-const load = (window: UsageWindow) => loadUsage((url) => fetch(url), window);
+const load = (window: UsageWindow, source: string | null) =>
+	loadUsage((url) => fetch(url), window, source);
 
 createRoot(document.getElementById("root") as HTMLElement).render(
 	<StrictMode>

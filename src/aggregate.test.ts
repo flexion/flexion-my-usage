@@ -121,6 +121,76 @@ function pricedRow(
 	};
 }
 
+describe("aggregateDaily: by source", () => {
+	it("splits each day's cost, tokens and responses by the source that produced them", () => {
+		const [day] = aggregateDaily(
+			[
+				pricedRow({
+					source: "claude",
+					tokens: { input: 100 },
+					notionalCost: 1,
+				}),
+				pricedRow({
+					source: "claude",
+					tokens: { output: 50, cacheRead: 25 },
+					notionalCost: 0.5,
+				}),
+				pricedRow({
+					source: "codex",
+					tokens: { input: 10 },
+					notionalCost: 0.25,
+				}),
+			],
+			1,
+			now(),
+		);
+		expect(day?.bySource).toEqual({
+			claude: { notionalCost: 1.5, tokens: 175, responses: 2 },
+			codex: { notionalCost: 0.25, tokens: 10, responses: 1 },
+		});
+		// The sources add up to the day.
+		expect(day?.notionalCost).toBeCloseTo(1.75, 9);
+		expect(day?.tokens).toBe(185);
+		expect(day?.responses).toBe(3);
+	});
+
+	it("a quiet day has no source, and a source sits only on the days it ran", () => {
+		const days = aggregateDaily(
+			[
+				pricedRow({
+					source: "codex",
+					timestamp: at(2026, 9, 18),
+					tokens: { input: 1 },
+				}),
+			],
+			3,
+			now(),
+		);
+		expect(days.map((d) => Object.keys(d.bySource))).toEqual([
+			[],
+			["codex"],
+			[],
+		]);
+	});
+
+	it.each([["__proto__"], ["constructor"], ["toString"]])(
+		"a source named %j is kept as a key of its own",
+		(name) => {
+			const [day] = aggregateDaily(
+				[pricedRow({ source: name, tokens: { input: 7 }, notionalCost: 2 })],
+				1,
+				now(),
+			);
+			const totals = { notionalCost: 2, tokens: 7, responses: 1 };
+			expect(Object.keys(day?.bySource ?? {})).toEqual([name]);
+			expect(Object.entries(day?.bySource ?? {})).toEqual([[name, totals]]);
+			expect(JSON.parse(JSON.stringify(day?.bySource))).toEqual(
+				JSON.parse(`{${JSON.stringify(name)}:${JSON.stringify(totals)}}`),
+			);
+		},
+	);
+});
+
 describe("aggregateDaily: window", () => {
 	it("returns one bucket per calendar day ending today, oldest first, with quiet days zero-filled", () => {
 		const days = aggregateDaily(
@@ -152,6 +222,7 @@ describe("aggregateDaily: window", () => {
 		expect(days[2]).toEqual({
 			day: "2026-09-17",
 			byModel: {},
+			bySource: {},
 			notionalCost: 0,
 			tokens: 0,
 			responses: 0,

@@ -16,8 +16,8 @@ export interface PlanValue {
 }
 
 /**
- * The window's value against the plan, or null when there is nothing to compare: no price
- * entered (the tile is then not shown), a price of zero or less, or a window of no days.
+ * The window's value against the plan, or null when no price was entered (the tile is then
+ * not shown).
  */
 export function planValue(
 	notionalCost: number,
@@ -26,7 +26,6 @@ export function planValue(
 ): PlanValue | null {
 	if (monthlyPrice === null) return null;
 	const proratedPrice = (monthlyPrice * days) / DAYS_PER_MONTH;
-	if (proratedPrice <= 0) return null;
 	return { proratedPrice, multiple: notionalCost / proratedPrice };
 }
 

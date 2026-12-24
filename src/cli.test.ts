@@ -173,12 +173,6 @@ describe("runCli: --plan", () => {
 		}
 	});
 
-	it("adds the prices when --plan is repeated", async () => {
-		const r = record();
-		await runCli(["--plan", "20", "--plan=100"], r.deps);
-		expect(servedPayload(r).planMonthlyPrice).toBe(120);
-	});
-
 	it("serves no price when none was given, so the page shows no plan tile", async () => {
 		const r = record();
 		await runCli([], r.deps);

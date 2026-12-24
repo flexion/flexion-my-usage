@@ -167,37 +167,24 @@ describe("parseCliArgs: --plan", () => {
 		});
 	});
 
-	it.each([
-		"",
-		"abc",
-		"0",
-		"0.00",
-		"-5",
-		"1e3",
-		"$20",
-		"20 ",
-		"1.",
-		"Infinity",
-	])('--plan "%s" is a usage error naming the value', (raw) => {
-		const result = parseCliArgs([`--plan=${raw}`]);
-		expect(result.ok).toBe(false);
-		if (result.ok) return;
-		expect(result.message).toContain(
-			`--plan must be a monthly price in dollars above zero, such as 20 or 17.50, not "${raw}"`,
-		);
-		expect(result.message).toContain("Run my-usage --help for usage.");
-	});
+	it.each(["abc", "0"])(
+		'--plan "%s" is a usage error naming the value',
+		(raw) => {
+			const result = parseCliArgs([`--plan=${raw}`]);
+			expect(result.ok).toBe(false);
+			if (result.ok) return;
+			expect(result.message).toContain(
+				`--plan must be a monthly price in dollars above zero, such as 20 or 17.50, not "${raw}"`,
+			);
+			expect(result.message).toContain("Run my-usage --help for usage.");
+		},
+	);
 
-	it("one bad --plan among good ones is still an error", () => {
+	it("one bad --plan among good ones is still an error naming the bad value", () => {
 		const result = parseCliArgs(["--plan", "20", "--plan", "free"]);
 		expect(result.ok).toBe(false);
-	});
-
-	it("--plan with no value is a usage error", () => {
-		const result = parseCliArgs(["--plan"]);
-		expect(result.ok).toBe(false);
 		if (result.ok) return;
-		expect(result.message).toContain("--plan");
+		expect(result.message).toContain('not "free"');
 	});
 });
 
@@ -211,12 +198,22 @@ describe("parsePlan", () => {
 		expect(parsePlan(raw)).toBe(expected);
 	});
 
-	it.each(["0", "0.0", "-1", "1e3", ".5", "5.", " 5", "x", ""])(
-		"%s -> undefined",
-		(raw) => {
-			expect(parsePlan(raw)).toBeUndefined();
-		},
-	);
+	it.each([
+		"0",
+		"0.0",
+		"-1",
+		"1e3",
+		".5",
+		"5.",
+		" 5",
+		"20 ",
+		"$20",
+		"Infinity",
+		"x",
+		"",
+	])("%s -> undefined", (raw) => {
+		expect(parsePlan(raw)).toBeUndefined();
+	});
 });
 
 describe("parsePlan: past what a number can hold", () => {

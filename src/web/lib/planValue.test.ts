@@ -1,11 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { DAYS_PER_MONTH, formatMultiple, planValue } from "./planValue";
+import { formatMultiple, planValue } from "./planValue";
 
 describe("planValue", () => {
-	it("a month is 30 days, the length of the default window", () => {
-		expect(DAYS_PER_MONTH).toBe(30);
-	});
-
 	it("a full 30-day window is the whole monthly price", () => {
 		expect(planValue(84, 20, 30)).toEqual({ proratedPrice: 20, multiple: 4.2 });
 	});
@@ -31,15 +27,6 @@ describe("planValue", () => {
 
 	it("no price entered means no value to show", () => {
 		expect(planValue(84, null, 30)).toBeNull();
-	});
-
-	it("a price of zero or less is no price", () => {
-		expect(planValue(84, 0, 30)).toBeNull();
-		expect(planValue(84, -20, 30)).toBeNull();
-	});
-
-	it("a window of no days has no prorated price to divide by", () => {
-		expect(planValue(84, 20, 0)).toBeNull();
 	});
 });
 

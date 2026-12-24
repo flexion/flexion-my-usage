@@ -51,7 +51,7 @@ A model the price table lacks shows as unpriced (its tokens count, its cost is $
 - **They are marked.** A model priced this way carries an "override" badge in the By Model table, and does not carry the first-party list price label a gateway row would otherwise show.
 - **A bad file is ignored, whole.** If the file cannot be read, is not valid JSON, has a key that is not `provider/model`, an unknown field (a misspelled rate), or a rate outside 0 to 1000000, one line naming the file and the problem goes to stderr and the table's prices are used unchanged. No file at all is normal and says nothing.
 
-The file is read on every run, works with `--no-price-refresh`, and also prices a model when the table could not be loaded at all.
+The file is read on every run (a leading UTF-8 byte order mark, which Windows PowerShell adds, is fine), works with `--no-price-refresh`, and also prices a model when the table could not be loaded at all.
 
 ## Usage
 

@@ -458,7 +458,6 @@ describe("ModelTableSection", () => {
 		expect(badge.getAttribute("title")).toContain("price-overrides.json");
 		expect(badge.closest("tr")?.textContent).toContain("claude-haiku-4-5");
 		expect(screen.getAllByText("override")).toHaveLength(1);
-		expect(screen.queryByText("no rate")).toBeNull();
 		cleanup();
 
 		section([

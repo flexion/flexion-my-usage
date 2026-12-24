@@ -62,13 +62,15 @@ function parseEntry(
 	key: string,
 	value: unknown,
 ): { ok: true; rates: RateOverride } | { ok: false; reason: string } {
+	// Quoted once, so every reason below keeps a key with control characters on one line.
+	const quoted = JSON.stringify(key);
 	if (!isRecord(value))
-		return { ok: false, reason: `${JSON.stringify(key)} must be an object` };
+		return { ok: false, reason: `${quoted} must be an object` };
 	for (const field of Object.keys(value)) {
 		if (!(RATE_FIELDS as readonly string[]).includes(field)) {
 			return {
 				ok: false,
-				reason: `${JSON.stringify(key)} has an unknown field ${JSON.stringify(field)}`,
+				reason: `${quoted} has an unknown field ${JSON.stringify(field)}`,
 			};
 		}
 	}
@@ -83,13 +85,13 @@ function parseEntry(
 		) {
 			return {
 				ok: false,
-				reason: `${JSON.stringify(key)}.${field} must be a number of USD per million tokens, 0 to ${MAX_RATE_PER_MILLION}`,
+				reason: `${quoted}.${field} must be a number of USD per million tokens, 0 to ${MAX_RATE_PER_MILLION}`,
 			};
 		}
 		rates[field] = rate / PER_MILLION;
 	}
 	if (Object.keys(rates).length === 0) {
-		return { ok: false, reason: `${JSON.stringify(key)} sets no rate` };
+		return { ok: false, reason: `${quoted} sets no rate` };
 	}
 	return { ok: true, rates };
 }
@@ -98,7 +100,8 @@ function parseEntry(
 function parsePriceOverrides(text: string): ParsedOverrides {
 	let raw: unknown;
 	try {
-		raw = JSON.parse(text);
+		// Windows PowerShell's `>` and `Out-File` write a leading byte order mark, which JSON.parse rejects.
+		raw = JSON.parse(text.startsWith("\uFEFF") ? text.slice(1) : text);
 	} catch {
 		return { ok: false, reason: "not valid JSON" };
 	}

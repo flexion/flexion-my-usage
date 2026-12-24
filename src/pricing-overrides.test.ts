@@ -388,17 +388,27 @@ describe("price overrides: a bad file is reported and ignored", () => {
 		},
 	);
 
-	it("keeps a key with control characters on one line by quoting it in the warning", async () => {
-		const key = "anthropic/claude\nsonnet";
-		const { warn } = await priceWithOverrides(
-			[usageRow({ tokens: { input: M } })],
-			{ [key]: 3 },
-		);
-		expect(warn).toHaveBeenCalledTimes(1);
-		const message = warn.mock.calls[0]?.[0] as string;
-		expect(message).not.toMatch(/[\r\n]/);
-		expect(message).toContain(JSON.stringify(key));
-	});
+	// The key carries an escaped newline: every reason shape must quote it, not splice it in raw.
+	const NL_KEY = "anthropic/claude\nsonnet";
+	it.each([
+		["a non-object entry", { [NL_KEY]: 3 }],
+		["an unknown field", { [NL_KEY]: { input: 1, bogus: 1 } }],
+		["a rate out of bounds", { [NL_KEY]: { input: -1 } }],
+		["an entry that sets no rate", { [NL_KEY]: {} }],
+		["a key with no provider/model split", { "claude\nsonnet": { input: 1 } }],
+	])(
+		"keeps a key with control characters on one line in the warning for %s",
+		async (_name, body) => {
+			const { warn } = await priceWithOverrides(
+				[usageRow({ tokens: { input: M } })],
+				body,
+			);
+			expect(warn).toHaveBeenCalledTimes(1);
+			const message = warn.mock.calls[0]?.[0] as string;
+			expect(message).not.toMatch(/[\r\n]/);
+			expect(message).toContain("\\n");
+		},
+	);
 
 	it("an unknown field with a newline in its name is quoted too", async () => {
 		const { warn } = await priceWithOverrides(
@@ -408,6 +418,16 @@ describe("price overrides: a bad file is reported and ignored", () => {
 		const message = warn.mock.calls[0]?.[0] as string;
 		expect(message).not.toMatch(/[\r\n]/);
 		expect(message).toContain(JSON.stringify("in\nput"));
+	});
+
+	it("reads a file that starts with a UTF-8 byte order mark (Windows PowerShell writes one)", async () => {
+		const { priced, warn } = await priceWithOverrides(
+			[usageRow({ tokens: { input: M } })],
+			`\uFEFF${JSON.stringify({ [SONNET_KEY]: { input: 1 } })}`,
+		);
+		expect(warn).not.toHaveBeenCalled();
+		expect(priced[0]?.notionalCost).toBeCloseTo(1, 9);
+		expect(priced[0]?.overridden).toBe(true);
 	});
 
 	it("an unreadable overrides file (a directory in its place) is reported and ignored", async () => {
@@ -442,5 +462,46 @@ describe("price overrides: a bad file is reported and ignored", () => {
 		expect(priced[0]?.notionalCost).toBeCloseTo(3, 9);
 		expect(priced[0]).not.toHaveProperty("overridden");
 		expect(warn).not.toHaveBeenCalled();
+	});
+});
+
+describe("price overrides: where the file is looked for", () => {
+	// Production (cli.ts) passes no `cacheDir`: the file is found beside the cached table, at
+	// $XDG_CACHE_HOME/my-usage or ~/.cache/my-usage.
+	async function priceFrom(
+		cacheFolder: string,
+		options: { env: Record<string, string>; homeDir: string },
+	) {
+		await mkdir(cacheFolder, { recursive: true });
+		await writeOverrides(cacheFolder, { [SONNET_KEY]: { input: 1 } });
+		const warn = vi.fn();
+		const [row] = await price([usageRow({ tokens: { input: M } })], {
+			...options,
+			fetch: fakeFetch(LITELLM_FIXTURE),
+			warn,
+		});
+		expect(warn).not.toHaveBeenCalled();
+		return row;
+	}
+
+	it("finds the file in $XDG_CACHE_HOME/my-usage when that is set", async () => {
+		const root = await newCacheDir();
+		const row = await priceFrom(join(root, "xdg", "my-usage"), {
+			env: { XDG_CACHE_HOME: join(root, "xdg") },
+			homeDir: join(root, "home"),
+		});
+		expect(row?.notionalCost).toBeCloseTo(1, 9);
+		expect(row?.overridden).toBe(true);
+	});
+
+	it("finds the file in ~/.cache/my-usage when XDG_CACHE_HOME is unset", async () => {
+		const root = await newCacheDir();
+		const home = join(root, "home");
+		const row = await priceFrom(join(home, ".cache", "my-usage"), {
+			env: {},
+			homeDir: home,
+		});
+		expect(row?.notionalCost).toBeCloseTo(1, 9);
+		expect(row?.overridden).toBe(true);
 	});
 });

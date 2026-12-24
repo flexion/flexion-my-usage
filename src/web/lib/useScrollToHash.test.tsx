@@ -31,8 +31,7 @@ function Page({ ready, ids }: { ready: boolean; ids: string[] }) {
 	);
 }
 
-const at = (hash: string) =>
-	window.history.replaceState(null, "", `/${hash}`);
+const at = (hash: string) => window.history.replaceState(null, "", `/${hash}`);
 
 describe("useScrollToHash", () => {
 	it("brings the section named by the hash into view once the page is ready", () => {

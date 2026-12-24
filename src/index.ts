@@ -6,13 +6,14 @@ import { runCli } from "./cli.js";
 import { price } from "./pricing.js";
 import { LOOPBACK_HOST, startServer } from "./server.js";
 import { claudeSource } from "./sources/claude.js";
+import { codexSource } from "./sources/codex.js";
 import { combineSources } from "./sources/combine.js";
 import { opencodeSource } from "./sources/opencode.js";
 import { loadStaticFiles } from "./web-assets.js";
 
-const sources = combineSources([opencodeSource, claudeSource]);
+const sources = combineSources([opencodeSource, claudeSource, codexSource]);
 
-// Composition root, and nothing else: hands the real world - process, the opencode and Claude Code readers, the
+// Composition root, and nothing else: hands the real world - process, the opencode, Claude Code and Codex CLI readers, the
 // price table, the frontend build, a node:http server, a browser launcher - to runCli
 // (src/cli.ts), which holds every decision and is covered at 100%. This file is excluded from
 // the coverage gate as a humble object (vitest.config.ts) and scanned by scripts/branch-guard.ts

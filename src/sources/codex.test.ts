@@ -504,7 +504,8 @@ describe("codexSource.read", () => {
 
 		expect(rows.map((row) => row.messageId).sort()).toEqual(["dup", "other"]);
 		const dup = rows.find((row) => row.messageId === "dup");
-		expect(dup?.tokens.output + (dup?.tokens.reasoning ?? 0)).toBe(90);
+		// 90 output tokens, 7 of them reasoning.
+		expect(dup?.tokens).toMatchObject({ output: 83, reasoning: 7 });
 	});
 
 	it("skips a malformed line and still reads the others", async () => {

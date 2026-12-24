@@ -125,6 +125,25 @@ describe("EfficiencySection", () => {
 		expect(share.textContent).not.toContain("not reported");
 	});
 
+	it("when the only output came from a source with no reasoning split, says not reported rather than no output yet", () => {
+		renderSection(
+			mix({
+				responses: 2,
+				input: 17,
+				output: 8_000,
+				reasoningReportedOutput: 0,
+				reasoningReportedResponses: 1,
+			}),
+		);
+		const share = tile("Reasoning share");
+		expect(within(share).getByText("-")).toBeTruthy();
+		expect(share.textContent).toContain("not reported");
+		expect(share.textContent).not.toContain("no output yet");
+		expect(
+			within(tile("Avg output per response")).getByText("4.0k"),
+		).toBeTruthy();
+	});
+
 	it("a reporting source whose output-side tokens are all reasoning shows 100.0%", () => {
 		renderSection(
 			mix({ responses: 1, reasoning: 500, reasoningReportedResponses: 1 }),

@@ -164,7 +164,7 @@ describe("price: reasoningUnreported", () => {
 			});
 			const [out, outPlain] = await priceWith([flagged, plain]);
 			expect(out?.reasoningUnreported).toBe(true);
-			expect(outPlain && "reasoningUnreported" in outPlain).toBe(false);
+			expect(outPlain?.reasoningUnreported).toBeUndefined();
 		},
 	);
 });

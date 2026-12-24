@@ -17,7 +17,12 @@ function reasoningNote(efficiency: Efficiency): string {
 	if (!efficiency.reasoningReported) {
 		return "not reported by this window's sources";
 	}
-	if (efficiency.reasoningShare === null) return "no output yet";
+	if (efficiency.reasoningShare === null) {
+		// No share with output in the window means that output came from sources with no split.
+		return efficiency.avgOutputPerResponse === 0
+			? "no output yet"
+			: "not reported by this window's sources";
+	}
 	return efficiency.reasoningPartial
 		? "of output plus reasoning, for sources that report it"
 		: "of output plus reasoning tokens";

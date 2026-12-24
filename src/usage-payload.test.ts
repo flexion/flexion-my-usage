@@ -154,6 +154,22 @@ describe("efficiencyOf", () => {
 		expect(figures?.reasoningPartial).toBe(false);
 	});
 
+	it("a reporting source with only input-only responses beside output from a non-reporting source has no share but output to show", () => {
+		const figures = efficiencyOf(
+			mix({
+				responses: 2,
+				input: 17,
+				output: 8_000,
+				reasoningReportedOutput: 0,
+				reasoningReportedResponses: 1,
+			}),
+		);
+		expect(figures?.reasoningShare).toBeNull();
+		expect(figures?.reasoningReported).toBe(true);
+		expect(figures?.reasoningPartial).toBe(true);
+		expect(figures?.avgOutputPerResponse).toBe(4_000);
+	});
+
 	it("reasoning share is null, and flagged not reported, when every response came from a source with no reasoning split", () => {
 		const figures = efficiencyOf(
 			mix({ output: 5_000, reasoningReportedOutput: 0 }),

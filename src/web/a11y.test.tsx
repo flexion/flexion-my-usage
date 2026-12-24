@@ -95,22 +95,29 @@ describe("accessibility (axe)", () => {
 		await clean(await renderApp(EMPTY));
 	});
 
-	it("the daily chart in each stack, chart shape and measure", async () => {
-		const view = await renderApp();
-		const daily = section("Daily Cost");
-		for (const stack of ["Total", "By source", "By model"]) {
+	it.each(["Total", "By source", "By model"])(
+		"the daily chart stacked %s, in each measure",
+		async (stack) => {
+			const view = await renderApp();
+			const daily = section("Daily Cost");
 			press(stack, daily);
 			for (const measure of ["Tokens", "Cost"]) {
 				press(measure, daily);
 				await clean(view);
 			}
-		}
-		press("By model", daily);
-		press("Pie", daily);
-		await clean(view);
-		press("By source", daily);
-		await clean(view);
-	});
+		},
+	);
+
+	it.each(["By model", "By source"])(
+		"the daily pie, stacked %s",
+		async (stack) => {
+			const view = await renderApp();
+			const daily = section("Daily Cost");
+			press(stack, daily);
+			press("Pie", daily);
+			await clean(view);
+		},
+	);
 
 	it("the distribution histogram in each measure", async () => {
 		const view = await renderApp();
@@ -207,13 +214,13 @@ describe("text alternatives for the charts", () => {
 		);
 		expect(tableOf(daily, "Daily Cost data table")[0]).toEqual([
 			"Day",
-			"Claude Code",
 			"opencode",
+			"Claude Code",
 			"Total",
 		]);
 		press("Tokens", daily);
 		expect(chartImage(daily).getAttribute("aria-label")).toMatch(
-			/^Daily Tokens by source, 3 days from 2026-09-01 to 2026-09-03\. Total 3\.1k, highest day 2026-09-03 at 1\.5k/,
+			/^Daily Tokens by source, 3 days from 2026-09-01 to 2026-09-03\. Total 3\.1k, highest day 2026-09-01 at 1\.6k/,
 		);
 	});
 
@@ -233,11 +240,11 @@ describe("text alternatives for the charts", () => {
 		await renderApp();
 		const distribution = section("Cost distribution by day");
 		expect(chartImage(distribution).getAttribute("aria-label")).toBe(
-			"Cost distribution by day: a histogram of 2 days with a cost, median $3.88, p90 $3.97, heaviest day 2026-09-03 at $4.00. The data table below has every bin.",
+			"Cost distribution by day: a histogram of 2 days with a cost, median $3.88, p90 $3.98, heaviest day 2026-09-03 at $4.00. The data table below has every bin.",
 		);
 		const rows = tableOf(distribution, "Cost distribution by day data table");
 		expect(rows[0]).toEqual(["Cost range", "Days"]);
-		expect(rows.slice(1).map((row) => row[1])).toEqual(["1", "1"]);
+		expect(rows.slice(1).map((row) => row[1])).toEqual(["0", "2"]);
 	});
 
 	it("no chart is a keyboard stop of its own, in any mode", async () => {
@@ -283,6 +290,14 @@ describe("live regions", () => {
 		expect(
 			container.querySelectorAll("[role='status'], [role='alert']").length,
 		).toBe(0);
+	});
+
+	it("says nothing of its own when loading fails: the error is its own alert", async () => {
+		const { container } = render(
+			<App save={() => {}} load={() => Promise.reject(new Error("down"))} />,
+		);
+		await screen.findByRole("alert");
+		expect(container.querySelector("[aria-live]")?.textContent).toBe("");
 	});
 
 	it("announces the new window when the window changes", async () => {

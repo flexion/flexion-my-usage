@@ -254,9 +254,10 @@ describe("DailyCostSection", () => {
 
 	it("a bar click has no focusable opener, so focus goes to Close and closing puts it on the date input", () => {
 		const { container } = renderSection();
-		// Recharts makes the chart's root svg a tab stop, so in a browser a bar click leaves
-		// focus on an SVGElement - which must not count as an opener to return to.
+		// Focus on an SVGElement (the chart's root svg was a tab stop once, and a click on a bar
+		// can leave focus on one) must not count as an opener to return to.
 		const svg = container.querySelector("svg.recharts-surface") as SVGElement;
+		svg.setAttribute("tabindex", "0");
 		svg.focus();
 		expect(document.activeElement).toBe(svg);
 		fireEvent.click(barShapes(container)[0] as Element);

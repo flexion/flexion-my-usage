@@ -94,7 +94,7 @@ function OverrideBadge() {
 				padding: "1px 6px",
 				borderRadius: 4,
 				border: "1px solid var(--color-accent-light)",
-				color: "var(--color-accent-light)",
+				color: "var(--color-accent-text)",
 				verticalAlign: "middle",
 			}}
 		>
@@ -169,7 +169,7 @@ function FigureRow({
 			<td
 				style={{
 					...TD,
-					color: "var(--color-accent-light)",
+					color: "var(--color-accent-text)",
 					fontWeight: 600,
 				}}
 			>

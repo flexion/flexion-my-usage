@@ -46,21 +46,24 @@ export function SharePie({
 				padding: "0.5rem 0",
 			}}
 		>
-			<PieChart width={PIE_SIZE} height={PIE_SIZE}>
-				<Pie
-					data={shares}
-					dataKey="value"
-					nameKey="key"
-					innerRadius={55}
-					outerRadius={100}
-					stroke="var(--color-surface)"
-					isAnimationActive={false}
-				>
-					{shares.map((s) => (
-						<Cell key={s.key} fill={colorOf(s.key)} />
-					))}
-				</Pie>
-			</PieChart>
+			{/* The drawing repeats the list beside it, so assistive tech skips it. */}
+			<div aria-hidden="true">
+				<PieChart accessibilityLayer={false} width={PIE_SIZE} height={PIE_SIZE}>
+					<Pie
+						data={shares}
+						dataKey="value"
+						nameKey="key"
+						innerRadius={55}
+						outerRadius={100}
+						stroke="var(--color-surface)"
+						isAnimationActive={false}
+					>
+						{shares.map((s) => (
+							<Cell key={s.key} fill={colorOf(s.key)} />
+						))}
+					</Pie>
+				</PieChart>
+			</div>
 			<ul
 				aria-label={label}
 				style={{

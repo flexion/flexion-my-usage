@@ -6,7 +6,7 @@ export const CHART_COLORS = {
 	selected: "#a78bfa", // violet-400 - the day whose detail is open
 	grid: "rgba(148,163,184,0.08)",
 	axis: "#475569", // slate-600
-	tickText: "#64748b", // slate-500
+	tickText: "#7c8ba1", // slate-400 darkened: 4.9:1 on the card, AA for small text
 };
 
 export const AXIS_STYLE = {

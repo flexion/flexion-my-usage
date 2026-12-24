@@ -1,7 +1,7 @@
 // The page: fetch the usage payload for the chosen time window and usage source (both kept in the
 // URL, see useWindowParam and useSourceParam), then lay out the ported sections - KPI row, daily chart, per-model table - in
 // the forked dashboard's per-person page order.
-import { useEffect, useState } from "react";
+import { type CSSProperties, useEffect, useState } from "react";
 import {
 	periodTotals,
 	type SkippedDatabases,
@@ -157,6 +157,30 @@ function Dashboard({
 	);
 }
 
+/** Visually hidden, still read by assistive tech (the usual clip pattern). */
+const VISUALLY_HIDDEN: CSSProperties = {
+	position: "absolute",
+	width: 1,
+	height: 1,
+	margin: -1,
+	padding: 0,
+	overflow: "hidden",
+	clip: "rect(0 0 0 0)",
+	whiteSpace: "nowrap",
+	border: 0,
+};
+
+/**
+ * What a reader of assistive tech hears when the page reloads under them (a new window or source
+ * replaces every section): the one live region on the page, always mounted so a change to its text
+ * is announced. Silent while an error shows - the error is its own alert.
+ */
+function announcement(state: State, window: UsageWindow): string {
+	if (state.status === "loading") return "Loading usage";
+	if (state.status === "ready") return `Usage loaded: ${windowLabel(window)}`;
+	return "";
+}
+
 function Body({
 	state,
 	window,
@@ -304,6 +328,9 @@ export function App({
 					/>
 				</div>
 			</header>
+			<div aria-live="polite" style={VISUALLY_HIDDEN}>
+				{announcement(state, selected)}
+			</div>
 			<Body state={state} window={selected} source={source} save={save} />
 		</main>
 	);

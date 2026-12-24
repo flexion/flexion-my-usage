@@ -164,6 +164,7 @@ export function SessionsSection({
 											<button
 												type="button"
 												aria-haspopup="dialog"
+												aria-label={`${formatStart(session.start)}, show session details`}
 												aria-expanded={key === selected}
 												style={OPEN_BUTTON}
 											>

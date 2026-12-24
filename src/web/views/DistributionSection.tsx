@@ -20,9 +20,11 @@ import {
 } from "recharts";
 import type { DayBucket } from "../../usage-payload";
 import { Card, CardHeader } from "../components/Card";
+import { ChartTable } from "../components/ChartTable";
 import { MEASURE_OPTIONS, MeasureToggle } from "../components/MeasureToggle";
 import { SectionHeader } from "../components/SectionHeader";
 import { type Metric, metricFormatters } from "../lib/chartMeasure";
+import { binTable, distributionSummary } from "../lib/chartSummary";
 import { AXIS_STYLE, CHART_COLORS, GRID_STYLE } from "../lib/chartTheme";
 import { type DistributionBin, dayDistribution } from "../lib/distribution";
 import { SECTION_IDS } from "../sections";
@@ -160,80 +162,99 @@ export function DistributionSection({
 						{metric === "tokens" ? "usage" : "a cost"}; days with none are left
 						out.
 					</p>
-					<ResponsiveContainer
-						width="100%"
-						height={CHART_HEIGHT}
-						initialDimension={INITIAL_DIMENSION}
+					<div
+						role="img"
+						aria-label={distributionSummary(
+							title,
+							dist,
+							metric === "tokens" ? "usage" : "a cost",
+							fmt.value,
+						)}
 					>
-						<BarChart
-							data={dist.bins.map((bin, i) => ({ bin: i, Days: bin.count }))}
-							margin={CHART_MARGIN}
+						<ResponsiveContainer
+							width="100%"
+							height={CHART_HEIGHT}
+							initialDimension={INITIAL_DIMENSION}
 						>
-							<CartesianGrid {...GRID_STYLE} vertical={false} />
-							<XAxis
-								dataKey="bin"
-								tickFormatter={(i: number) => ranges[i] as string}
-								{...AXIS_STYLE}
-							/>
-							<YAxis allowDecimals={false} {...AXIS_STYLE} width={34} />
-							<Bar
-								dataKey="Days"
-								fill={CHART_COLORS.accent}
-								radius={[3, 3, 0, 0]}
-								isAnimationActive={false}
+							<BarChart
+								accessibilityLayer={false}
+								data={dist.bins.map((bin, i) => ({ bin: i, Days: bin.count }))}
+								margin={CHART_MARGIN}
 							>
-								<LabelList
+								<CartesianGrid {...GRID_STYLE} vertical={false} />
+								<XAxis
+									dataKey="bin"
+									tickFormatter={(i: number) => ranges[i] as string}
+									{...AXIS_STYLE}
+								/>
+								<YAxis allowDecimals={false} {...AXIS_STYLE} width={34} />
+								<Bar
 									dataKey="Days"
-									position="top"
-									fill={CHART_COLORS.tickText}
-									fontSize={11}
-								/>
-							</Bar>
-							{dist.medianBin === dist.p90Bin ? (
-								// One mark, not two stacked on the same line with their labels
-								// printed over each other (always so with a single active day).
-								<ReferenceLine
-									x={dist.medianBin}
-									stroke={CHART_COLORS.selected}
-									strokeDasharray="4 3"
-									label={{
-										value: "Median + p90",
-										position: "top",
-										offset: MARK_LABEL_OFFSET,
-										fill: CHART_COLORS.selected,
-										fontSize: 11,
-									}}
-								/>
-							) : (
-								<>
+									fill={CHART_COLORS.accent}
+									radius={[3, 3, 0, 0]}
+									isAnimationActive={false}
+								>
+									<LabelList
+										dataKey="Days"
+										position="top"
+										fill={CHART_COLORS.tickText}
+										fontSize={11}
+									/>
+								</Bar>
+								{dist.medianBin === dist.p90Bin ? (
+									// One mark, not two stacked on the same line with their labels
+									// printed over each other (always so with a single active day).
 									<ReferenceLine
 										x={dist.medianBin}
 										stroke={CHART_COLORS.selected}
 										strokeDasharray="4 3"
 										label={{
-											value: "Median",
+											value: "Median + p90",
 											position: "top",
 											offset: MARK_LABEL_OFFSET,
 											fill: CHART_COLORS.selected,
 											fontSize: 11,
 										}}
 									/>
-									<ReferenceLine
-										x={dist.p90Bin}
-										stroke={P90_COLOR}
-										strokeDasharray="4 3"
-										label={{
-											value: "p90",
-											position: "top",
-											offset: MARK_LABEL_OFFSET,
-											fill: P90_COLOR,
-											fontSize: 11,
-										}}
-									/>
-								</>
-							)}
-						</BarChart>
-					</ResponsiveContainer>
+								) : (
+									<>
+										<ReferenceLine
+											x={dist.medianBin}
+											stroke={CHART_COLORS.selected}
+											strokeDasharray="4 3"
+											label={{
+												value: "Median",
+												position: "top",
+												offset: MARK_LABEL_OFFSET,
+												fill: CHART_COLORS.selected,
+												fontSize: 11,
+											}}
+										/>
+										<ReferenceLine
+											x={dist.p90Bin}
+											stroke={P90_COLOR}
+											strokeDasharray="4 3"
+											label={{
+												value: "p90",
+												position: "top",
+												offset: MARK_LABEL_OFFSET,
+												fill: P90_COLOR,
+												fontSize: 11,
+											}}
+										/>
+									</>
+								)}
+							</BarChart>
+						</ResponsiveContainer>
+					</div>
+					<ChartTable
+						title={`${title} data table`}
+						table={binTable(
+							ranges,
+							dist.bins.map((bin) => bin.count),
+							metric === "tokens" ? "Token range" : "Cost range",
+						)}
+					/>
 				</>
 			)}
 		</Card>

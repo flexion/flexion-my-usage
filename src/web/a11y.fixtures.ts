@@ -66,12 +66,12 @@ function day(
 				? {}
 				: {
 						claude: {
-							notionalCost,
+							notionalCost: notionalCost / 2,
 							tokens: tokens / 2,
 							responses: models.length,
 						},
 						opencode: {
-							notionalCost: 0,
+							notionalCost: notionalCost / 2,
 							tokens: tokens / 2,
 							responses: models.length,
 						},

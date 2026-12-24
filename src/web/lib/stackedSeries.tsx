@@ -2,20 +2,11 @@
 // palette, the color-by-rank rule, the hover tooltip and the legend row. Its tooltip's
 // billed/subscription grouping, pattern swatches and header tag served charts this page doesn't
 // have (a single notional measure, no subscription split), so they didn't come across.
+import { OTHER_COLOR, STACK_COLORS } from "./chartTheme";
 import { OTHER_KEY } from "./modelStacks";
 
-// A colorblind-friendly palette for stacked bars - 8 distinct hues + Other.
-export const STACK_COLORS = [
-	"#8b5cf6",
-	"#06b6d4",
-	"#f59e0b",
-	"#ec4899",
-	"#10b981",
-	"#3b82f6",
-	"#ef4444",
-	"#eab308",
-];
-export const OTHER_COLOR = "#64748b";
+// The palette lives in chartTheme.ts (plain TS, so the contrast test can import it from the Node
+// half of the repo).
 
 /** OTHER_COLOR for the Other stack, else a hue keyed by rank among the named keys. */
 export function stackColorFor(key: string, namedKeys: string[]): string {

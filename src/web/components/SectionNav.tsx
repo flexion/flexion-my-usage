@@ -16,7 +16,9 @@ export function SectionNav() {
 				display: "flex",
 				gap: "0.25rem",
 				overflowX: "auto",
-				padding: "0.5rem 0",
+				// Side padding so the first and last links' focus rings sit inside the scroll area, which
+				// would otherwise clip them (overflow-x: auto clips on both axes).
+				padding: "0.5rem 0.25rem",
 				background: "var(--color-bg)",
 				borderBottom: "1px solid var(--color-border)",
 			}}

@@ -1,5 +1,6 @@
 // Segmented control, ported from the forked dashboard's measure toggle. Generic over its options,
 // so the same control serves Cost | Tokens and the chart's Total | By model switch.
+import { ON_ACCENT } from "../lib/chartTheme";
 
 export interface ToggleOption<T extends string> {
 	value: T;
@@ -51,7 +52,7 @@ export function MeasureToggle<T extends string>({
 						fontFamily: "var(--font-sans)",
 						background:
 							value === opt.value ? "var(--color-accent)" : "transparent",
-						color: value === opt.value ? "#fff" : "var(--color-text-muted)",
+						color: value === opt.value ? ON_ACCENT : "var(--color-text-muted)",
 						border: "none",
 						borderRadius: "var(--radius-sm)",
 						cursor: "pointer",

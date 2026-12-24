@@ -1,7 +1,7 @@
 // The page: fetch the usage payload for the chosen time window and usage source (both kept in the
 // URL, see useWindowParam and useSourceParam), then lay out the ported sections - KPI row, daily chart, per-model table - in
 // the forked dashboard's per-person page order.
-import { useEffect, useState } from "react";
+import { type CSSProperties, useEffect, useState } from "react";
 import {
 	periodTotals,
 	type SkippedDatabases,
@@ -34,7 +34,13 @@ import { UsageKpis } from "./views/UsageKpis";
 type State =
 	| { status: "loading" }
 	| { status: "error"; message: string }
-	| { status: "ready"; payload: UsagePayload };
+	| {
+			status: "ready";
+			payload: UsagePayload;
+			/** The window and source (null: all) this payload answers, not whatever is picked now. */
+			window: UsageWindow;
+			source: string | null;
+	  };
 
 /** An Error's own message, or anything else as text. */
 export function errorText(error: unknown): string {
@@ -157,6 +163,35 @@ function Dashboard({
 	);
 }
 
+/** Visually hidden, still read by assistive tech (the usual clip pattern). */
+const VISUALLY_HIDDEN: CSSProperties = {
+	position: "absolute",
+	width: 1,
+	height: 1,
+	margin: -1,
+	padding: 0,
+	overflow: "hidden",
+	clip: "rect(0 0 0 0)",
+	whiteSpace: "nowrap",
+	border: 0,
+};
+
+/**
+ * What a reader of assistive tech hears when the page reloads under them (a new window or source
+ * replaces every section): the one live region on the page, always mounted so a change to its text
+ * is announced. Silent while an error shows - the error is its own alert.
+ */
+export function announcement(state: State): string {
+	if (state.status === "loading") return "Loading usage";
+	if (state.status === "error") return "";
+	const which = state.source
+		? `${sourceLabel(state.source)} only`
+		: state.payload.sources.length > 1
+			? "all sources"
+			: "";
+	return `Usage loaded: ${[windowLabel(state.window), which].filter(Boolean).join(", ")}`;
+}
+
 function Body({
 	state,
 	window,
@@ -233,7 +268,16 @@ export function App({
 			(payload) => {
 				if (!current) return;
 				setSources(payload.sources);
-				setState({ status: "ready", payload });
+				setState({
+					status: "ready",
+					payload,
+					window: selected,
+					source:
+						requestedSource !== null &&
+						payload.sources.includes(requestedSource)
+							? requestedSource
+							: null,
+				});
 			},
 			(error: unknown) => {
 				if (current) setState({ status: "error", message: errorText(error) });
@@ -304,6 +348,9 @@ export function App({
 					/>
 				</div>
 			</header>
+			<div aria-live="polite" style={VISUALLY_HIDDEN}>
+				{announcement(state)}
+			</div>
 			<Body state={state} window={selected} source={source} save={save} />
 		</main>
 	);

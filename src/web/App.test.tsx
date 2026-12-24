@@ -589,7 +589,7 @@ describe("App", () => {
 			fireEvent.change(input, { target: { value } });
 			return input;
 		};
-		const sessionButton = (name = "2026-09-01 09:05") =>
+		const sessionButton = (name = "2026-09-01 09:05, show session details") =>
 			within(
 				within(screen.getByRole("region", { name: "Sessions" })).getByRole(
 					"table",
@@ -715,7 +715,7 @@ describe("App", () => {
 			}));
 			openSession();
 			expect(dialogNames()).toEqual([SESSION_DIALOG]);
-			openSession("2026-09-02 10:30");
+			openSession("2026-09-02 10:30, show session details");
 			expect(dialogNames()).toEqual(["Session ses_other"]);
 			expect(document.body.style.paddingRight).toBe(reserved);
 			fireEvent.keyDown(document, { key: "Escape" });

@@ -255,6 +255,47 @@ describe("claudeSource.read", () => {
 		]);
 	});
 
+	describe("project", () => {
+		const projectsOf = async (lines: string[]) =>
+			(await readLines(lines)).map((row) => [row.messageId, row.project]);
+
+		it("is the working directory the response's line was written in", async () => {
+			expect(
+				await projectsOf([
+					assistantLine({ id: "a", top: { cwd: "/work/app" } }),
+					assistantLine({ id: "b", top: { cwd: "/work/other" } }),
+				]),
+			).toEqual([
+				["a", "/work/app"],
+				["b", "/work/other"],
+			]);
+		});
+
+		it("comes from the line that holds the finished response", async () => {
+			expect(
+				await projectsOf([
+					assistantLine({
+						top: { cwd: "/work/early" },
+						usage: { input_tokens: 1, output_tokens: 1 },
+					}),
+					assistantLine({
+						top: { cwd: "/work/late" },
+						usage: { input_tokens: 1, output_tokens: 9 },
+					}),
+				]),
+			).toEqual([["msg_1", "/work/late"]]);
+		});
+
+		it.each([
+			["is missing", {}],
+			["is empty", { cwd: "" }],
+			["is not text", { cwd: 42 }],
+		])("is absent when the line's cwd %s", async (_name, top) => {
+			const [row] = await readLines([assistantLine({ top })]);
+			expect(row).not.toHaveProperty("project");
+		});
+	});
+
 	it("never carries message text into a row", async () => {
 		const rows = await readLines([assistantLine()]);
 

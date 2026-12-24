@@ -76,6 +76,14 @@ const PAYLOAD: UsagePayload = {
 			},
 		],
 	},
+	projects: [
+		{
+			project: "/home/me/code/app",
+			responses: 2,
+			tokens: 400,
+			notionalCost: 1.25,
+		},
+	],
 	skipped: { skipped: 0, total: 1 },
 };
 
@@ -122,6 +130,12 @@ describe("App", () => {
 				"1 day with a cost; days with none are left out.",
 			),
 		).toBeTruthy();
+		// The projects table is fed this window's projects, shown by their last two segments.
+		expect(
+			within(screen.getByRole("region", { name: "Projects" })).getByRole(
+				"table",
+			).textContent,
+		).toContain("code/app");
 		// Nothing skipped, so no callout.
 		expect(screen.queryByRole("status")).toBeNull();
 	});
@@ -135,6 +149,7 @@ describe("App", () => {
 		"by-model": (t) => within(t).getByRole("heading", { name: "By Model" }),
 		"needs-pricing": (t) =>
 			within(t).getByRole("heading", { name: "Needs pricing" }),
+		projects: (t) => within(t).getByRole("heading", { name: "Projects" }),
 		efficiency: (t) => within(t).getByRole("heading", { name: "Efficiency" }),
 		skills: (t) => within(t).getByRole("heading", { name: "Skills" }),
 		latency: (t) =>
@@ -164,6 +179,7 @@ describe("App", () => {
 			"Distribution",
 			"By model",
 			"Needs pricing",
+			"Projects",
 			"Efficiency",
 			"Skills",
 			"Response latency",

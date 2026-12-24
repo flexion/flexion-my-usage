@@ -1,5 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { formatCurrency, formatInt, formatTokens } from "./formatters";
+import {
+	formatCurrency,
+	formatInt,
+	formatPercent,
+	formatTokens,
+} from "./formatters";
 
 describe("formatCurrency", () => {
 	it.each([
@@ -37,5 +42,20 @@ describe("formatInt", () => {
 		[1_234_567, "1,234,567"],
 	])("%s -> %s", (n, expected) => {
 		expect(formatInt(n)).toBe(expected);
+	});
+});
+
+describe("formatPercent", () => {
+	it.each([
+		[0, "0.0%"],
+		[0.6, "60.0%"],
+		[0.12345, "12.3%"],
+		[1, "100.0%"],
+	])("%s -> %s", (ratio, expected) => {
+		expect(formatPercent(ratio)).toBe(expected);
+	});
+
+	it("is a dash for a ratio that couldn't be measured", () => {
+		expect(formatPercent(null)).toBe("-");
 	});
 });

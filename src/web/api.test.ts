@@ -6,6 +6,14 @@ import { loadUsage } from "./api";
 const PAYLOAD: UsagePayload = {
 	days: [],
 	previous: { notionalCost: 0, tokens: 0, responses: 0 },
+	efficiency: {
+		responses: 0,
+		input: 0,
+		output: 0,
+		reasoning: 0,
+		cacheRead: 0,
+		cacheWrite: 0,
+	},
 	skipped: { skipped: 0, total: 1 },
 };
 

@@ -13,6 +13,7 @@ import { SkeletonChart, SkeletonKpiRow } from "./components/Skeleton";
 import { modelLabeler, rankModels } from "./lib/modelStacks";
 import { useWindowParam } from "./lib/useWindowParam";
 import { DailyCostSection } from "./views/DailyCostSection";
+import { EfficiencySection } from "./views/EfficiencySection";
 import { ModelTableSection } from "./views/ModelTableSection";
 import { UsageKpis } from "./views/UsageKpis";
 
@@ -58,7 +59,7 @@ function Dashboard({
 	payload: UsagePayload;
 	window: UsageWindow;
 }) {
-	const { days, previous, skipped } = payload;
+	const { days, previous, efficiency, skipped } = payload;
 	const labelFor = modelLabeler(days);
 	return (
 		<>
@@ -75,6 +76,7 @@ function Dashboard({
 				windowLabel={windowLabel(window)}
 			/>
 			<ModelTableSection models={rankModels(days)} labelFor={labelFor} />
+			<EfficiencySection mix={efficiency} windowLabel={windowLabel(window)} />
 		</>
 	);
 }

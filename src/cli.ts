@@ -261,6 +261,7 @@ export async function runCli(
 				latency: aggregateLatency(priced, windowDayCount(window, now), now),
 				projects: aggregateProjects(priced, windowDayCount(window, now), now),
 				breakdown: aggregateBreakdown(priced, windowDayCount(window, now), now),
+				planMonthlyPrice: options.plan,
 				skipped,
 			});
 		};

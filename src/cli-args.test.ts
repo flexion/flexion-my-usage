@@ -129,6 +129,7 @@ describe("parseCliArgs: each flag", () => {
 				noPriceRefresh: true,
 				open: false,
 				port: 9000,
+				plan: null,
 			},
 		});
 	});

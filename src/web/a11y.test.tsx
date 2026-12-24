@@ -186,6 +186,21 @@ describe("accessibility (axe)", () => {
 		await clean(view);
 	});
 
+	it("the custom date range form, without and with an explanation", async () => {
+		const view = await renderApp();
+		press("Custom");
+		await clean(view);
+		fireEvent.change(screen.getByLabelText("Start date"), {
+			target: { value: "2026-03-10" },
+		});
+		fireEvent.change(screen.getByLabelText("End date"), {
+			target: { value: "2026-03-01" },
+		});
+		press("Apply");
+		await screen.findByRole("alert");
+		await clean(view);
+	});
+
 	it("the day drawer", async () => {
 		const view = await renderApp();
 		fireEvent.change(screen.getByLabelText("Jump to day"), {
@@ -456,6 +471,12 @@ describe("live regions", () => {
 		expect(announcement({ ...ready, window: "7d", source: "claude" })).toBe(
 			"Usage loaded: Last 7 days, Claude Code only",
 		);
+		expect(
+			announcement({
+				...ready,
+				window: { from: "2026-03-01", to: "2026-03-10" },
+			}),
+		).toBe("Usage loaded: 2026-03-01 to 2026-03-10, all sources");
 	});
 });
 

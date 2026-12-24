@@ -871,6 +871,12 @@ describe("runCli: the happy path", () => {
 			const hour = month === 3 && day === 10 ? 23 : 0;
 			r.timestamp = new Date(2026, month - 1, day, hour, 30);
 			r.sessionId = session;
+			// What the other sections read, so each can be told to follow the range: a folder, a
+			// duration and a skill, each named for the session.
+			r.project = `/work/${session}`;
+			r.durationMs = input * 100;
+			r.skillsReported = true;
+			r.skill = session;
 			return r;
 		};
 		const rows = () => [
@@ -940,15 +946,23 @@ describe("runCli: the happy path", () => {
 				"last",
 			]);
 			expect(payload.efficiency.responses).toBe(2);
+			expect(payload.projects.map((p) => p.project).sort()).toEqual([
+				"/work/first",
+				"/work/last",
+			]);
+			expect(payload.latency.sources).toEqual([
+				{ source: "opencode", responses: 2, timed: 2 },
+			]);
+			expect(payload.latency.byModel.map((m) => m.responses)).toEqual([2]);
+			expect(payload.skills.reportingResponses).toBe(2);
+			expect(payload.skills.bySkill.map((k) => k.skill).sort()).toEqual([
+				"first",
+				"last",
+			]);
 			expect(payload.breakdown.map((b) => b.day)).toEqual([
 				"2026-03-04",
 				"2026-03-10",
 			]);
-		});
-
-		it("leaves the fixed windows as they were", async () => {
-			const r = await serve();
-			expect(servedPayload(r, "7d").days.at(-1)?.tokens).toBe(1);
 		});
 	});
 

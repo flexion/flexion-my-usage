@@ -238,6 +238,22 @@ describe("csvFilename", () => {
 		);
 	});
 
+	it('names a custom range "custom", with its first and last day', () => {
+		expect(
+			csvFilename({ from: "2026-03-01", to: "2026-03-10" }, [
+				day("2026-03-01"),
+				day("2026-03-10"),
+			]),
+		).toBe("my-usage-custom-2026-03-01-to-2026-03-10.csv");
+		expect(
+			csvFilename(
+				{ from: "2026-03-01", to: "2026-03-10" },
+				[day("2026-03-01"), day("2026-03-10")],
+				"claude",
+			),
+		).toBe("my-usage-custom-claude-2026-03-01-to-2026-03-10.csv");
+	});
+
 	it("names the source when one source's usage is what is exported", () => {
 		expect(
 			csvFilename("7d", [day("2026-08-26"), day("2026-09-01")], "claude"),

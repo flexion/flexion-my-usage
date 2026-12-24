@@ -11,7 +11,7 @@ import {
 import { StrictMode } from "react";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { DayBucket, SessionTotals, UsagePayload } from "../usage-payload";
-import type { DateRange, UsageWindow } from "../usage-window";
+import type { UsageWindow, WindowSelection } from "../usage-window";
 import { App, errorText } from "./App";
 
 beforeEach(() => {
@@ -387,10 +387,10 @@ describe("App", () => {
 	it("still opens at the #hash when the first load failed and another window then loads", async () => {
 		await withScrollRecorder(async (scrolled) => {
 			window.history.replaceState(null, "", "/?window=7d#efficiency");
-			const load = (window: UsageWindow) =>
+			const load = (window: WindowSelection) =>
 				window === "7d"
 					? Promise.reject(new Error("down"))
-					: Promise.resolve(payloadFor(window, COSTS[window]));
+					: Promise.resolve(payloadFor(window, costFor(window)));
 			render(<App save={noSave} load={load} />);
 			await screen.findByRole("alert");
 			// The failed state is not "ready", so it must not use up the one scroll to the hash.
@@ -575,7 +575,7 @@ describe("App", () => {
 		const SESSION_DIALOG = "Session ses_main";
 
 		const renderApp = async (
-			load: (w: UsageWindow) => Promise<UsagePayload> = async () => PAYLOAD,
+			load: (w: WindowSelection) => Promise<UsagePayload> = async () => PAYLOAD,
 			strict = false,
 		) => {
 			const app = <App save={noSave} load={load} />;
@@ -735,8 +735,8 @@ describe("App", () => {
 		});
 
 		it("an open session drawer goes away, with its padding, when another window is picked", async () => {
-			const load = async (window: UsageWindow) => ({
-				...payloadFor(window, COSTS[window]),
+			const load = async (window: WindowSelection) => ({
+				...payloadFor(window, costFor(window)),
 				sessions: PAYLOAD.sessions,
 			});
 			await renderApp(load);
@@ -750,7 +750,7 @@ describe("App", () => {
 		});
 
 		it("an open day drawer goes away, with its padding, when another window is picked", async () => {
-			await renderApp(async (window) => payloadFor(window, COSTS[window]));
+			await renderApp(async (window) => payloadFor(window, costFor(window)));
 			jumpTo("2026-09-01");
 			expect(document.body.style.paddingRight).toBe(reserved);
 			fireEvent.click(screen.getByRole("button", { name: "7 days" }));
@@ -801,7 +801,7 @@ describe("App", () => {
 
 	it("exports the window that is picked: its rows and a filename naming it, not the window the page opened on", async () => {
 		const saved: { filename: string; text: string }[] = [];
-		const load = async (window: UsageWindow) => ({
+		const load = async (window: WindowSelection) => ({
 			...PAYLOAD,
 			breakdown: [
 				{
@@ -842,15 +842,16 @@ describe("App", () => {
 });
 
 /** A one-day payload whose cost says which window it is for, so a test can tell them apart. */
-function payloadFor(window: UsageWindow, cost: number): UsagePayload {
+function payloadFor(window: WindowSelection, cost: number): UsagePayload {
+	const name = typeof window === "string" ? window : "custom";
 	return {
 		days: [
 			{
 				day: "2026-09-01",
 				byModel: {
-					[`p/${window}-model`]: {
+					[`p/${name}-model`]: {
 						provider: "p",
-						model: `${window}-model`,
+						model: `${name}-model`,
 						notionalCost: cost,
 						tokens: 10,
 						unpricedTokens: 0,
@@ -902,12 +903,17 @@ const COSTS: Record<UsageWindow, number> = {
 	mtd: 15,
 };
 
+/** What a window's payload costs: its own figure, and $11 for any custom range. */
+function costFor(window: WindowSelection): number {
+	return typeof window === "string" ? COSTS[window] : 11;
+}
+
 /** A load that records the window of every request and answers with that window's payload. */
 function recordingLoad() {
-	const requested: UsageWindow[] = [];
-	const load = async (window: UsageWindow) => {
+	const requested: WindowSelection[] = [];
+	const load = async (window: WindowSelection) => {
 		requested.push(window);
-		return payloadFor(window, COSTS[window]);
+		return payloadFor(window, costFor(window));
 	};
 	return { requested, load };
 }
@@ -1032,12 +1038,12 @@ describe("App: the time-window picker", () => {
 
 	it("shows the loading skeleton while the new window loads, keeping the picker", async () => {
 		let release: (p: UsagePayload) => void = () => {};
-		const load = (window: UsageWindow) =>
+		const load = (window: WindowSelection) =>
 			window === "7d"
 				? new Promise<UsagePayload>((r) => {
 						release = r;
 					})
-				: Promise.resolve(payloadFor(window, COSTS[window]));
+				: Promise.resolve(payloadFor(window, costFor(window)));
 		render(<App save={noSave} load={load} />);
 		await screen.findByRole("region", { name: "Notional Cost" });
 		fireEvent.click(screen.getByRole("button", { name: "7 days" }));
@@ -1054,13 +1060,13 @@ describe("App: the time-window picker", () => {
 		"a slow %s for a window you've already left never replaces the current one",
 		async (_name, settle) => {
 			const stale: Stale = { resolve: () => {}, reject: () => {} };
-			const load = (window: UsageWindow) =>
+			const load = (window: WindowSelection) =>
 				window === "7d"
 					? new Promise<UsagePayload>((resolve, reject) => {
 							stale.resolve = resolve;
 							stale.reject = reject;
 						})
-					: Promise.resolve(payloadFor(window, COSTS[window]));
+					: Promise.resolve(payloadFor(window, costFor(window)));
 			window.history.replaceState(null, "", "/?window=7d");
 			render(<App save={noSave} load={load} />);
 			fireEvent.click(screen.getByRole("button", { name: "90 days" }));
@@ -1074,10 +1080,10 @@ describe("App: the time-window picker", () => {
 	);
 
 	it("a failed load for the chosen window shows the error, and another window can be picked", async () => {
-		const load = (window: UsageWindow) =>
+		const load = (window: WindowSelection) =>
 			window === "90d"
 				? Promise.reject(new Error("couldn't load (HTTP 500)"))
-				: Promise.resolve(payloadFor(window, COSTS[window]));
+				: Promise.resolve(payloadFor(window, costFor(window)));
 		render(<App save={noSave} load={load} />);
 		await screen.findByRole("region", { name: "Notional Cost" });
 		fireEvent.click(screen.getByRole("button", { name: "90 days" }));
@@ -1117,7 +1123,7 @@ const SOURCE_COSTS: Record<string, number> = {
  * is for, and every source is listed whichever one was asked for, as the data route does.
  */
 function payloadForSource(
-	window: UsageWindow,
+	window: WindowSelection,
 	source: string | null,
 	sources = ["opencode", "claude", "codex"],
 ): UsagePayload {
@@ -1132,7 +1138,7 @@ function payloadForSource(
 				day: "2026-09-01",
 				source: known ? source : "claude",
 				provider: "p",
-				model: `${window}-model`,
+				model: `${name}-model`,
 				responses: 1,
 				input: 10,
 				output: 0,
@@ -1159,8 +1165,8 @@ function payloadForSource(
 
 /** A load that records the window and source of every request and answers for that source. */
 function sourceLoad(sources?: string[]) {
-	const requested: [UsageWindow, string | null][] = [];
-	const load = async (window: UsageWindow, source: string | null) => {
+	const requested: [WindowSelection, string | null][] = [];
+	const load = async (window: WindowSelection, source: string | null) => {
 		requested.push([window, source]);
 		return payloadForSource(window, source, sources);
 	};
@@ -1323,7 +1329,7 @@ describe("App: the source filter", () => {
 
 	it("keeps the picker on screen while another source loads", async () => {
 		let release: (p: UsagePayload) => void = () => {};
-		const load = (window: UsageWindow, source: string | null) =>
+		const load = (window: WindowSelection, source: string | null) =>
 			source === "codex"
 				? new Promise<UsagePayload>((r) => {
 						release = r;
@@ -1402,7 +1408,7 @@ describe("App: the source filter", () => {
 	});
 
 	it("a failed load for a source shows the error, and All can be picked again", async () => {
-		const load = (window: UsageWindow, source: string | null) =>
+		const load = (window: WindowSelection, source: string | null) =>
 			source === "codex"
 				? Promise.reject(new Error("couldn't load (HTTP 500)"))
 				: Promise.resolve(payloadForSource(window, source));
@@ -1422,14 +1428,13 @@ describe("App: the source filter", () => {
 // date, kept in the URL like the fixed windows, with a bad range explained beside the fields.
 describe("App: the custom date range", () => {
 	const clock = () => new Date(2026, 2, 15, 13);
-	type Asked = UsageWindow | DateRange;
 
 	/** A load that records each request; a custom range's payload costs $11 (so it can be told apart). */
 	function rangeLoad() {
-		const requested: Asked[] = [];
-		const load = async (window: Asked) => {
+		const requested: WindowSelection[] = [];
+		const load = async (window: WindowSelection) => {
 			requested.push(window);
-			return payloadFor("30d", typeof window === "string" ? COSTS[window] : 11);
+			return payloadFor(window, costFor(window));
 		};
 		return { requested, load };
 	}
@@ -1445,6 +1450,8 @@ describe("App: the custom date range", () => {
 	const open = () =>
 		fireEvent.click(screen.getByRole("button", { name: "Custom" }));
 	const inline = () => screen.getByRole("alert").textContent ?? "";
+	const announced = () =>
+		document.querySelector("[aria-live]")?.textContent ?? "";
 
 	it("opens a start and an end date on Custom without asking for any data yet", async () => {
 		const { requested, load } = rangeLoad();
@@ -1567,6 +1574,12 @@ describe("App: the custom date range", () => {
 		const { requested, load } = rangeLoad();
 		render(<App save={noSave} load={load} now={clock} />);
 		expect(inline()).toMatch(/before/i);
+		// Nothing is coming, so nothing says it is: no skeleton, no busy region, no announcement.
+		expect(screen.queryByLabelText("Loading usage")).toBeNull();
+		expect(document.querySelector("[aria-busy='true']")).toBeNull();
+		expect(announced()).toBe("");
+		expect(pressed("Custom")).toBe("true");
+		expect(pressed("30 days")).toBe("false");
 		expect((startField() as HTMLInputElement).value).toBe("2026-03-10");
 		expect((endField() as HTMLInputElement).value).toBe("2026-03-01");
 		expect(requested).toEqual([]);
@@ -1613,5 +1626,153 @@ describe("App: the custom date range", () => {
 		await kpiCost("$11.00");
 		expect(requested.at(-1)).toEqual({ from: "2026-03-01", to: "2026-03-10" });
 		expect(pressed("Custom")).toBe("true");
+	});
+
+	it("back from an applied range reaches the window before it, and forward brings the range back with its fields filled", async () => {
+		const { requested, load } = rangeLoad();
+		render(<App save={noSave} load={load} now={clock} />);
+		await kpiCost("$30.00");
+		open();
+		fill("2026-03-01", "2026-03-10");
+		apply();
+		await kpiCost("$11.00");
+		await act(async () => {
+			window.history.back();
+		});
+		await kpiCost("$30.00");
+		expect(pressed("30 days")).toBe("true");
+		expect(pressed("Custom")).toBe("false");
+		expect(screen.queryByLabelText("Start date")).toBeNull();
+		expect(window.location.search).toBe("");
+		await act(async () => {
+			window.history.forward();
+		});
+		await kpiCost("$11.00");
+		expect(pressed("Custom")).toBe("true");
+		expect((startField() as HTMLInputElement).value).toBe("2026-03-01");
+		expect((endField() as HTMLInputElement).value).toBe("2026-03-10");
+		expect(requested).toEqual([
+			"30d",
+			{ from: "2026-03-01", to: "2026-03-10" },
+			"30d",
+			{ from: "2026-03-01", to: "2026-03-10" },
+		]);
+	});
+
+	it("applying the range that is already applied neither refetches nor adds a history entry", async () => {
+		const { requested, load } = rangeLoad();
+		render(<App save={noSave} load={load} now={clock} />);
+		await screen.findByRole("region", { name: "Notional Cost" });
+		open();
+		fill("2026-03-01", "2026-03-10");
+		apply();
+		await kpiCost("$11.00");
+		const entries = window.history.length;
+		apply();
+		await act(async () => {});
+		expect(requested).toHaveLength(2);
+		expect(window.history.length).toBe(entries);
+		expect(screen.queryByLabelText("Loading usage")).toBeNull();
+		expect(screen.getByRole("region", { name: "Notional Cost" })).toBeTruthy();
+	});
+
+	it("ties the explanation to both fields, and marks them only while it shows", async () => {
+		const { load } = rangeLoad();
+		render(<App save={noSave} load={load} now={clock} />);
+		await screen.findByRole("region", { name: "Notional Cost" });
+		open();
+		for (const field of [startField(), endField()]) {
+			expect(field.getAttribute("aria-invalid")).not.toBe("true");
+			expect(field.getAttribute("aria-describedby")).toBeNull();
+		}
+		fill("2026-03-10", "2026-03-01");
+		apply();
+		const explanation = screen.getByRole("alert");
+		expect(explanation.id).not.toBe("");
+		for (const field of [startField(), endField()]) {
+			expect(field.getAttribute("aria-invalid")).toBe("true");
+			expect(field.getAttribute("aria-describedby")).toBe(explanation.id);
+		}
+		fill("2026-03-01", "2026-03-10");
+		apply();
+		await kpiCost("$11.00");
+		for (const field of [startField(), endField()]) {
+			expect(field.getAttribute("aria-invalid")).not.toBe("true");
+			expect(field.getAttribute("aria-describedby")).toBeNull();
+		}
+	});
+
+	it("the live region announces the range, and the CSV is named for it", async () => {
+		const saved: string[] = [];
+		const load = async (selection: WindowSelection) => {
+			const base = payloadFor(selection, costFor(selection));
+			const [day] = base.days as [DayBucket];
+			return {
+				...base,
+				days: [
+					{ ...day, day: "2026-03-01" },
+					{ ...day, day: "2026-03-10" },
+				],
+				breakdown: PAYLOAD.breakdown,
+			};
+		};
+		render(
+			<App save={(filename) => saved.push(filename)} load={load} now={clock} />,
+		);
+		await screen.findByRole("region", { name: "Notional Cost" });
+		open();
+		fill("2026-03-01", "2026-03-10");
+		apply();
+		await kpiCost("$11.00");
+		expect(announced()).toBe("Usage loaded: 2026-03-01 to 2026-03-10");
+		fireEvent.click(screen.getByRole("button", { name: "Download CSV" }));
+		expect(saved).toEqual(["my-usage-custom-2026-03-01-to-2026-03-10.csv"]);
+	});
+
+	it("choosing a source on a range keeps the range, and asks for both", async () => {
+		window.history.replaceState(
+			null,
+			"",
+			"/?window=custom&from=2026-03-01&to=2026-03-10",
+		);
+		const { requested, load } = sourceLoad();
+		render(<App save={noSave} load={load} now={clock} />);
+		await kpiCost("$10.00");
+		fireEvent.click(screen.getByRole("button", { name: "Claude Code" }));
+		await kpiCost("$6.00");
+		const range = { from: "2026-03-01", to: "2026-03-10" };
+		expect(requested).toEqual([
+			[range, null],
+			[range, "claude"],
+		]);
+		expect(
+			Object.fromEntries(new URLSearchParams(window.location.search)),
+		).toEqual({
+			window: "custom",
+			from: "2026-03-01",
+			to: "2026-03-10",
+			source: "claude",
+		});
+		expect(pressed("Custom")).toBe("true");
+	});
+
+	it("choosing a range with a source picked keeps the source, and asks for both", async () => {
+		window.history.replaceState(null, "", "/?source=claude");
+		const { requested, load } = sourceLoad();
+		render(<App save={noSave} load={load} now={clock} />);
+		await kpiCost("$6.00");
+		open();
+		fill("2026-03-01", "2026-03-10");
+		apply();
+		await waitFor(() => expect(requested).toHaveLength(2));
+		await kpiCost("$6.00");
+		expect(requested).toEqual([
+			["30d", "claude"],
+			[{ from: "2026-03-01", to: "2026-03-10" }, "claude"],
+		]);
+		expect(new URLSearchParams(window.location.search).get("source")).toBe(
+			"claude",
+		);
+		expect(pressed("Claude Code")).toBe("true");
 	});
 });

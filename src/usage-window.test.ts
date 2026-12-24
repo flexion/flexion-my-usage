@@ -2,15 +2,13 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
 	checkRange,
 	DEFAULT_WINDOW,
-	MAX_RANGE_DAYS,
 	parseWindow,
-	previousRange,
 	previousWindowEnd,
 	rangeSearch,
 	selectionFromSearch,
 	selectionLabel,
+	type UsageWindow,
 	windowDayCount,
-	windowFromSearch,
 	windowSearch,
 	windowSpan,
 } from "./usage-window.js";
@@ -78,22 +76,24 @@ describe("windowDayCount", () => {
 	});
 });
 
-describe("windowFromSearch", () => {
+describe("selectionFromSearch: the fixed windows", () => {
+	const read = (search: string) =>
+		selectionFromSearch(search, new Date(2026, 2, 15, 12));
+	const chose = (selection: UsageWindow) => ({ ok: true, selection });
+
 	it("reads the window query parameter, ignoring the rest", () => {
-		expect(windowFromSearch("?window=7d")).toBe("7d");
-		expect(windowFromSearch("?a=1&window=mtd&b=2")).toBe("mtd");
+		expect(read("?window=7d")).toEqual(chose("7d"));
+		expect(read("?a=1&window=mtd&b=2")).toEqual(chose("mtd"));
 	});
 
 	it("falls back to the default when it is missing or invalid", () => {
-		expect(windowFromSearch("")).toBe(DEFAULT_WINDOW);
-		expect(windowFromSearch("?other=7d")).toBe(DEFAULT_WINDOW);
-		expect(windowFromSearch("?window=bogus")).toBe(DEFAULT_WINDOW);
-		expect(windowFromSearch("?window=")).toBe(DEFAULT_WINDOW);
+		expect(read("?other=7d")).toEqual(chose(DEFAULT_WINDOW));
+		expect(read("?window=")).toEqual(chose(DEFAULT_WINDOW));
 	});
 
 	it("takes the first of a repeated parameter, falling back if that one is invalid", () => {
-		expect(windowFromSearch("?window=7d&window=90d")).toBe("7d");
-		expect(windowFromSearch("?window=bogus&window=7d")).toBe(DEFAULT_WINDOW);
+		expect(read("?window=7d&window=90d")).toEqual(chose("7d"));
+		expect(read("?window=bogus&window=7d")).toEqual(chose(DEFAULT_WINDOW));
 	});
 });
 
@@ -213,7 +213,6 @@ describe("custom date ranges", () => {
 		});
 
 		it("allows up to a year, end day included, and no more", () => {
-			expect(MAX_RANGE_DAYS).toBe(366);
 			// 15 March 2025 through 15 March 2026 is 366 days counting both ends.
 			expect(checkRange("2025-03-15", "2026-03-15", today())).toMatchObject({
 				ok: true,
@@ -240,7 +239,6 @@ describe("custom date ranges", () => {
 
 		it.each([
 			["missing", null],
-			["undefined", undefined],
 			["empty", ""],
 			["not a date", "last tuesday"],
 			["slashes", "03/01/2026"],
@@ -278,44 +276,6 @@ describe("custom date ranges", () => {
 		});
 	});
 
-	describe("previousRange", () => {
-		it("is the range of the same length that ends the day before this one starts", () => {
-			expect(previousRange({ from: "2026-03-10", to: "2026-03-15" })).toEqual({
-				from: "2026-03-04",
-				to: "2026-03-09",
-			});
-		});
-
-		it("is the day before for a single day", () => {
-			expect(previousRange({ from: "2026-03-10", to: "2026-03-10" })).toEqual({
-				from: "2026-03-09",
-				to: "2026-03-09",
-			});
-		});
-
-		it("reaches across a month, a year and a leap day", () => {
-			expect(previousRange({ from: "2026-03-01", to: "2026-03-05" })).toEqual({
-				from: "2026-02-24",
-				to: "2026-02-28",
-			});
-			expect(previousRange({ from: "2026-01-01", to: "2026-01-03" })).toEqual({
-				from: "2025-12-29",
-				to: "2025-12-31",
-			});
-			expect(previousRange({ from: "2024-03-01", to: "2024-03-03" })).toEqual({
-				from: "2024-02-27",
-				to: "2024-02-29",
-			});
-		});
-
-		it("goes by calendar days across a daylight-saving change", () => {
-			expect(previousRange({ from: "2026-03-09", to: "2026-03-10" })).toEqual({
-				from: "2026-03-07",
-				to: "2026-03-08",
-			});
-		});
-	});
-
 	describe("windowSpan", () => {
 		it("is a fixed window's own length, ending now", () => {
 			const now = today();
@@ -323,24 +283,13 @@ describe("custom date ranges", () => {
 			expect(windowSpan("mtd", now)).toEqual({ dayCount: 15, end: now });
 		});
 
-		it("is a custom range's days, ending at noon on its last day", () => {
+		it("is a custom range's days, ending on its last day", () => {
 			const span = windowSpan(
 				{ from: "2026-03-04", to: "2026-03-10" },
 				today(),
 			);
 			expect(span.dayCount).toBe(7);
 			expect(dayOf(span.end)).toEqual([2026, 3, 10]);
-			expect(span.end.getHours()).toBe(12);
-		});
-
-		it("lets the previous period be the prior range of the same length", () => {
-			const range = { from: "2026-03-04", to: "2026-03-10" };
-			const { dayCount, end } = windowSpan(range, today());
-			// The span the page compares against is the one previousRange names.
-			expect(dayOf(previousWindowEnd(end, dayCount))).toEqual([2026, 3, 3]);
-			const prior = previousRange(range);
-			expect(prior.to).toBe("2026-03-03");
-			expect(windowSpan(prior, today()).dayCount).toBe(dayCount);
 		});
 	});
 

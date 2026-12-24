@@ -1295,6 +1295,32 @@ describe("aggregateSessions", () => {
 		]);
 	});
 
+	it("ranks a session's models like the day drawer: cost, then tokens, then responses, then name", () => {
+		const [session] = sessions([
+			// Equal cost throughout, so only the later keys can order them.
+			inSession("s1", { model: "few-tokens", tokens: { input: 10 } }),
+			inSession("s1", { model: "many-tokens", tokens: { input: 30 } }),
+			inSession("s1", { model: "one-response", tokens: { input: 20 } }),
+			inSession("s1", { model: "two-responses", tokens: { input: 10 } }),
+			inSession("s1", { model: "two-responses", tokens: { input: 10 } }),
+		]);
+		expect(session?.models.map((m) => m.model)).toEqual([
+			"many-tokens",
+			"two-responses",
+			"one-response",
+			"few-tokens",
+		]);
+	});
+
+	it("puts one source's session before another's when nothing else tells them apart", () => {
+		const bySource = (...order: string[]) =>
+			sessions(
+				order.map((source) => inSession("same", { source, notionalCost: 1 })),
+			).map((entry) => entry.source);
+		expect(bySource("codex", "claude")).toEqual(["claude", "codex"]);
+		expect(bySource("claude", "codex")).toEqual(["claude", "codex"]);
+	});
+
 	it("keeps the same session id from two sources apart", () => {
 		expect(
 			sessions([

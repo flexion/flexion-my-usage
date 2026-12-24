@@ -3,7 +3,13 @@
 // dashboard's person page listed its top sessions. A row opens that session in the same kind of
 // right-edge drawer as a day (components/Drawer.tsx): its models, each with how many responses it
 // made. Only a session's id, times, folder path and token counts are read, never message text.
-import { type CSSProperties, useCallback, useState } from "react";
+import {
+	type CSSProperties,
+	type RefObject,
+	useCallback,
+	useRef,
+	useState,
+} from "react";
 import type { SessionTotals } from "../../usage-payload";
 import { Card } from "../components/Card";
 import { Drawer } from "../components/Drawer";
@@ -56,10 +62,13 @@ function SessionDetail({
 	session,
 	labelFor,
 	onClose,
+	fallbackFocus,
 }: {
 	session: SessionTotals;
 	labelFor: (key: string) => string;
 	onClose: () => void;
+	/** Where focus lands on close when a click on the row opened it without focusing anything. */
+	fallbackFocus: RefObject<HTMLElement | null>;
 }) {
 	return (
 		<Drawer
@@ -75,6 +84,7 @@ function SessionDetail({
 				</>
 			}
 			onClose={onClose}
+			fallbackFocus={fallbackFocus}
 		>
 			<p style={{ ...NOTE, margin: "0 0 0.75rem", overflowWrap: "anywhere" }}>
 				{session.source} session {session.sessionId} in {session.project}
@@ -101,6 +111,9 @@ export function SessionsSection({
 	const [selected, setSelected] = useState<string | null>(null);
 	const detail = sessions.find((session) => sessionKey(session) === selected);
 	const closeDetail = useCallback(() => setSelected(null), []);
+	// A click on the row, off its button, focuses nothing, so the table (focusable by script only)
+	// is where focus comes back to on close.
+	const table = useRef<HTMLTableElement>(null);
 	return (
 		<Card label="Sessions" id={SECTION_IDS.sessions}>
 			<SectionHeader title="Sessions" />
@@ -116,7 +129,10 @@ export function SessionsSection({
 						pricing).
 					</p>
 					<table
+						ref={table}
+						tabIndex={-1}
 						style={{
+							outline: "none",
 							width: "100%",
 							borderCollapse: "collapse",
 							marginTop: "0.75rem",
@@ -178,6 +194,7 @@ export function SessionsSection({
 					session={detail}
 					labelFor={labelFor}
 					onClose={closeDetail}
+					fallbackFocus={table}
 				/>
 			)}
 		</Card>

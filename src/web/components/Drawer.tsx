@@ -11,6 +11,15 @@ import { type ReactNode, type RefObject, useEffect, useRef } from "react";
  */
 const DRAWER_WIDTH = "min(26rem, 60vw)";
 
+/**
+ * The drawers open right now, oldest first. A day drawer and a session drawer can be open at once
+ * (each is opened from its own section), so what is shared between them lives here: the page
+ * padding is reserved by the first to open and released by the last to close, whichever order
+ * they close in, and Escape closes only the newest.
+ */
+const openDrawers: object[] = [];
+let paddingBeforeDrawers = "";
+
 export function Drawer({
 	ariaLabel,
 	heading,
@@ -31,16 +40,23 @@ export function Drawer({
 	children: ReactNode;
 }) {
 	const closeButton = useRef<HTMLButtonElement>(null);
+	const self = useRef({}).current;
 
 	// Reserve the drawer's width beside the page while it is open, so the fixed panel covers
 	// nothing (at 1440px it would otherwise sit over the window picker and the latest bars).
+	// Only the first drawer to open saves the page's own padding and only the last to close puts
+	// it back, so closing out of order can't leave the reservation behind.
 	useEffect(() => {
-		const before = document.body.style.paddingRight;
+		if (openDrawers.length === 0)
+			paddingBeforeDrawers = document.body.style.paddingRight;
+		openDrawers.push(self);
 		document.body.style.paddingRight = DRAWER_WIDTH;
 		return () => {
-			document.body.style.paddingRight = before;
+			openDrawers.splice(openDrawers.indexOf(self), 1);
+			if (openDrawers.length === 0)
+				document.body.style.paddingRight = paddingBeforeDrawers;
 		};
-	}, []);
+	}, [self]);
 
 	// Focus goes in on open and back out on close. The opener is read before focus moves, and a
 	// later swap of what the drawer shows keeps it mounted, so it stays the original opener.
@@ -64,11 +80,11 @@ export function Drawer({
 
 	useEffect(() => {
 		const onKeyDown = (event: KeyboardEvent) => {
-			if (event.key === "Escape") onClose();
+			if (event.key === "Escape" && openDrawers.at(-1) === self) onClose();
 		};
 		document.addEventListener("keydown", onKeyDown);
 		return () => document.removeEventListener("keydown", onKeyDown);
-	}, [onClose]);
+	}, [onClose, self]);
 
 	return (
 		<div

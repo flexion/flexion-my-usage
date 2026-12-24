@@ -180,6 +180,21 @@ describe("SessionsSection", () => {
 			).toBeTruthy();
 		});
 
+		it("marks only the open row's button as expanded", () => {
+			renderSection();
+			const expanded = () =>
+				bodyRows().map((row) =>
+					within(row).getByRole("button").getAttribute("aria-expanded"),
+				);
+			expect(expanded()).toEqual(["false", "false"]);
+			open(0);
+			expect(expanded()).toEqual(["true", "false"]);
+			open(1);
+			expect(expanded()).toEqual(["false", "true"]);
+			open(1);
+			expect(expanded()).toEqual(["false", "false"]);
+		});
+
 		it("swaps to another session, and closes when the open one is clicked again", () => {
 			renderSection();
 			open(0);
@@ -192,18 +207,33 @@ describe("SessionsSection", () => {
 			expect(screen.queryByRole("dialog")).toBeNull();
 		});
 
-		it("closes with its Close button and with Escape, returning focus to the row's button", () => {
+		it("closes with its Close button and with Escape, each time returning focus to the row's button", () => {
 			renderSection();
 			const opener = open(0);
 			fireEvent.click(screen.getByRole("button", { name: "Close" }));
 			expect(screen.queryByRole("dialog")).toBeNull();
 			expect(document.activeElement).toBe(opener);
 			open(0);
+			expect(document.activeElement).toBe(
+				screen.getByRole("button", { name: "Close" }),
+			);
 			fireEvent.keyDown(document, { key: "Escape" });
 			expect(screen.queryByRole("dialog")).toBeNull();
+			expect(document.activeElement).toBe(opener);
 		});
 
-		it("goes away when the window changes to one without that session", () => {
+		it("returns focus to the table when the drawer was opened by a click that focused nothing, rather than dropping it to the page", () => {
+			renderSection();
+			expect(document.activeElement).toBe(document.body);
+			fireEvent.click(bodyRows()[1] as HTMLElement);
+			fireEvent.keyDown(document, { key: "Escape" });
+			expect(screen.queryByRole("dialog")).toBeNull();
+			expect(document.activeElement).toBe(screen.getByRole("table"));
+		});
+
+		it("is not offered for a session that is no longer in the list", () => {
+			// App unmounts the dashboard when the window changes, so this is the prop contract
+			// only: the drawer shows what the list says and nothing stale.
 			const view = renderSection();
 			open(0);
 			view.rerender(

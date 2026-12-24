@@ -337,7 +337,8 @@ export function aggregateProjects(
  * Sessions section (myusage-gow.22): each is one source's session id, summed over only its
  * responses inside the window, so one that began earlier starts at its first response within it.
  * Its project is the folder of its earliest response that has one. Ordered by cost, then tokens,
- * then start, then id, and cut to TOP_SESSIONS. Only ids, times, folders and counts are read.
+ * then start, then id, then source, and cut to TOP_SESSIONS. Its models rank like the day drawer's
+ * (cost, tokens, responses, then provider/model). Only ids, times, folders and counts are read.
  */
 export function aggregateSessions(
 	rows: PricedRow[],
@@ -403,7 +404,8 @@ export function aggregateSessions(
 				b.notionalCost - a.notionalCost ||
 				b.tokens - a.tokens ||
 				a.start.localeCompare(b.start) ||
-				a.sessionId.localeCompare(b.sessionId),
+				a.sessionId.localeCompare(b.sessionId) ||
+				a.source.localeCompare(b.source),
 		)
 		.slice(0, TOP_SESSIONS)
 		.map(({ byModel, ...session }) => ({
@@ -412,8 +414,8 @@ export function aggregateSessions(
 				(a, b) =>
 					b.notionalCost - a.notionalCost ||
 					b.tokens - a.tokens ||
-					a.provider.localeCompare(b.provider) ||
-					a.model.localeCompare(b.model),
+					b.responses - a.responses ||
+					`${a.provider}/${a.model}`.localeCompare(`${b.provider}/${b.model}`),
 			),
 		}));
 }

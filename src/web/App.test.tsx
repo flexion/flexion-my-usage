@@ -574,6 +574,101 @@ describe("App", () => {
 		expect(document.body.style.paddingRight).toBe("");
 	});
 
+	describe("a day drawer and a session drawer open together", () => {
+		const openBoth = async (
+			load: (w: UsageWindow) => Promise<UsagePayload>,
+		) => {
+			render(<App save={noSave} load={load} />);
+			await screen.findByRole("region", { name: "Notional Cost" });
+			const input = screen.getByLabelText("Jump to day") as HTMLInputElement;
+			input.focus();
+			fireEvent.change(input, { target: { value: "2026-09-01" } });
+			const sessionTable = within(
+				screen.getByRole("region", { name: "Sessions" }),
+			).getByRole("table");
+			const opener = within(sessionTable).getByRole("button", {
+				name: "2026-09-01 09:05",
+			});
+			opener.focus();
+			fireEvent.click(opener);
+			expect(screen.getAllByRole("dialog")).toHaveLength(2);
+			return { input, opener };
+		};
+		const dialogNames = () =>
+			screen.queryAllByRole("dialog").map((d) => d.getAttribute("aria-label"));
+		const reserved = "min(26rem, 60vw)";
+
+		it("Escape closes only the top drawer, then the one beneath, and the page's padding is released with the last", async () => {
+			const { opener } = await openBoth(async () => PAYLOAD);
+			expect(document.body.style.paddingRight).toBe(reserved);
+			fireEvent.keyDown(document, { key: "Escape" });
+			expect(dialogNames()).toEqual(["Usage on 2026-09-01"]);
+			expect(document.body.style.paddingRight).toBe(reserved);
+			// Focus went back to the row's button, not to the page.
+			expect(document.activeElement).toBe(opener);
+			fireEvent.keyDown(document, { key: "Escape" });
+			expect(dialogNames()).toEqual([]);
+			expect(document.body.style.paddingRight).toBe("");
+		});
+
+		it("closing the day first and the session after leaves no padding behind", async () => {
+			await openBoth(async () => PAYLOAD);
+			fireEvent.click(
+				within(
+					screen.getByRole("dialog", { name: "Usage on 2026-09-01" }),
+				).getByRole("button", { name: "Close" }),
+			);
+			expect(dialogNames()).toEqual(["Session ses_main"]);
+			expect(document.body.style.paddingRight).toBe(reserved);
+			fireEvent.click(
+				within(
+					screen.getByRole("dialog", { name: "Session ses_main" }),
+				).getByRole("button", { name: "Close" }),
+			);
+			expect(dialogNames()).toEqual([]);
+			expect(document.body.style.paddingRight).toBe("");
+		});
+
+		it("closing the session first and the day after leaves no padding behind", async () => {
+			const { input } = await openBoth(async () => PAYLOAD);
+			fireEvent.click(
+				within(
+					screen.getByRole("dialog", { name: "Session ses_main" }),
+				).getByRole("button", { name: "Close" }),
+			);
+			expect(dialogNames()).toEqual(["Usage on 2026-09-01"]);
+			expect(document.body.style.paddingRight).toBe(reserved);
+			fireEvent.click(
+				within(
+					screen.getByRole("dialog", { name: "Usage on 2026-09-01" }),
+				).getByRole("button", { name: "Close" }),
+			);
+			expect(dialogNames()).toEqual([]);
+			expect(document.body.style.paddingRight).toBe("");
+			expect(input.isConnected).toBe(true);
+		});
+
+		it("an open session drawer goes away, with its padding, when another window is picked", async () => {
+			const load = async (window: UsageWindow) => ({
+				...payloadFor(window, COSTS[window]),
+				sessions: PAYLOAD.sessions,
+			});
+			render(<App save={noSave} load={load} />);
+			const table = within(
+				await screen.findByRole("region", { name: "Sessions" }),
+			).getByRole("table");
+			fireEvent.click(
+				within(table).getByRole("button", { name: "2026-09-01 09:05" }),
+			);
+			expect(dialogNames()).toEqual(["Session ses_main"]);
+			expect(document.body.style.paddingRight).toBe(reserved);
+			fireEvent.click(screen.getByRole("button", { name: "7 days" }));
+			await kpiCost("$7.00");
+			expect(dialogNames()).toEqual([]);
+			expect(document.body.style.paddingRight).toBe("");
+		});
+	});
+
 	it("downloads the window's usage as a CSV when Download CSV is clicked, named for the window and its days", async () => {
 		const saved: { filename: string; text: string }[] = [];
 		render(

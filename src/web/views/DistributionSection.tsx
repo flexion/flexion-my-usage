@@ -1,0 +1,211 @@
+// The cost distribution by day, ported from the forked dashboard's Distribution view for one
+// person: a histogram of the window's days by notional cost (or tokens, on the Cost | Tokens
+// toggle) with the median and p90 day marked, so a heavy day stands out from a typical one.
+// Binning and percentiles live in lib/distribution.ts; this draws what it returns.
+//
+// Days with no usage are left out (the caption says so), so the median is a typical working day,
+// not a mix with the days the agent wasn't used. The toggle is this section's own: the daily
+// chart's measure is local to that card, and a histogram of cost beside a chart of tokens is
+// something the reader can ask for.
+import { useState } from "react";
+import {
+	Bar,
+	BarChart,
+	CartesianGrid,
+	LabelList,
+	ReferenceLine,
+	ResponsiveContainer,
+	XAxis,
+	YAxis,
+} from "recharts";
+import type { DayBucket } from "../../usage-payload";
+import { Card, CardHeader } from "../components/Card";
+import { MEASURE_OPTIONS, MeasureToggle } from "../components/MeasureToggle";
+import { SectionHeader } from "../components/SectionHeader";
+import { type Metric, metricFormatters } from "../lib/chartMeasure";
+import { AXIS_STYLE, CHART_COLORS, GRID_STYLE } from "../lib/chartTheme";
+import { type DistributionBin, dayDistribution } from "../lib/distribution";
+import { SECTION_IDS } from "../sections";
+
+const CHART_HEIGHT = 240;
+
+/** Rendered size before the browser reports the real one - and the size under test. */
+const INITIAL_DIMENSION = { width: 720, height: CHART_HEIGHT };
+
+const CHART_MARGIN = { top: 20, right: 8, left: 0, bottom: 4 };
+
+/** The p90 mark's colour: the same amber the page uses for "look at this". */
+const P90_COLOR = "#f59e0b";
+
+function Figure({ label, children }: { label: string; children: string }) {
+	return (
+		<li style={{ display: "flex", gap: "0.35rem", alignItems: "baseline" }}>
+			<span style={{ color: "var(--color-text-subtle)" }}>{label}</span>{" "}
+			<strong
+				style={{
+					fontFamily: "var(--font-mono)",
+					fontVariantNumeric: "tabular-nums",
+				}}
+			>
+				{children}
+			</strong>
+		</li>
+	);
+}
+
+export function DistributionSection({
+	days,
+	windowLabel,
+}: {
+	days: DayBucket[];
+	/** The window's name as the caption says it ("Last 7 days", "Month to date"). */
+	windowLabel: string;
+}) {
+	const [metric, setMetric] = useState<Metric>("cost");
+	const fmt = metricFormatters(metric);
+	const dist = dayDistribution(days, metric);
+	const title = `${metric === "tokens" ? "Tokens" : "Cost"} distribution by day`;
+	// Axis positions are bin numbers, not the range text: at a small enough scale two bins print
+	// the same range, and a category axis keyed on text would draw them as one.
+	const ranges = (dist?.bins ?? []).map(
+		(bin: DistributionBin) => `${fmt.axis(bin.from)}-${fmt.axis(bin.to)}`,
+	);
+
+	return (
+		<Card label={title} id={SECTION_IDS.distribution}>
+			<CardHeader>
+				<SectionHeader
+					title={title}
+					caption={
+						<span
+							style={{
+								fontSize: "0.7rem",
+								fontWeight: 500,
+								color: "var(--color-text-subtle)",
+							}}
+						>
+							{metric === "tokens"
+								? "Tokens are counted, not billed."
+								: "Notional: tokens x published rates."}
+						</span>
+					}
+				/>
+				<div
+					style={{
+						display: "flex",
+						alignItems: "center",
+						gap: "0.75rem",
+						flexWrap: "wrap",
+					}}
+				>
+					<MeasureToggle
+						label="Distribution measure"
+						value={metric}
+						onChange={setMetric}
+						options={MEASURE_OPTIONS}
+					/>
+					<span
+						style={{ fontSize: "0.75rem", color: "var(--color-text-subtle)" }}
+					>
+						{windowLabel}
+					</span>
+				</div>
+			</CardHeader>
+			{dist === null ? (
+				<p
+					style={{
+						color: "var(--color-text-subtle)",
+						fontSize: "0.8125rem",
+						margin: 0,
+					}}
+				>
+					No usage recorded in this window.
+				</p>
+			) : (
+				<>
+					<ul
+						aria-label="Day figures"
+						style={{
+							display: "flex",
+							flexWrap: "wrap",
+							gap: "0.5rem 1.5rem",
+							listStyle: "none",
+							margin: "0 0 0.75rem",
+							padding: 0,
+							fontSize: "0.8125rem",
+						}}
+					>
+						<Figure label="Median day">{fmt.value(dist.median)}</Figure>
+						<Figure label="p90 day">{fmt.value(dist.p90)}</Figure>
+						<Figure label="Heaviest day">
+							{`${dist.heaviest.day} ${fmt.value(dist.heaviest.value)}`}
+						</Figure>
+					</ul>
+					<p
+						style={{
+							margin: "0 0 0.5rem",
+							fontSize: "0.75rem",
+							color: "var(--color-text-subtle)",
+						}}
+					>
+						{dist.activeDays} {dist.activeDays === 1 ? "day" : "days"} with
+						usage; days with none are left out.
+					</p>
+					<ResponsiveContainer
+						width="100%"
+						height={CHART_HEIGHT}
+						initialDimension={INITIAL_DIMENSION}
+					>
+						<BarChart
+							data={dist.bins.map((bin, i) => ({ bin: i, Days: bin.count }))}
+							margin={CHART_MARGIN}
+						>
+							<CartesianGrid {...GRID_STYLE} vertical={false} />
+							<XAxis
+								dataKey="bin"
+								tickFormatter={(i: number) => ranges[i] as string}
+								{...AXIS_STYLE}
+							/>
+							<YAxis allowDecimals={false} {...AXIS_STYLE} width={34} />
+							<Bar
+								dataKey="Days"
+								fill={CHART_COLORS.accent}
+								radius={[3, 3, 0, 0]}
+								isAnimationActive={false}
+							>
+								<LabelList
+									dataKey="Days"
+									position="top"
+									fill={CHART_COLORS.tickText}
+									fontSize={11}
+								/>
+							</Bar>
+							<ReferenceLine
+								x={dist.medianBin}
+								stroke={CHART_COLORS.selected}
+								strokeDasharray="4 3"
+								label={{
+									value: "Median",
+									position: "top",
+									fill: CHART_COLORS.selected,
+									fontSize: 11,
+								}}
+							/>
+							<ReferenceLine
+								x={dist.p90Bin}
+								stroke={P90_COLOR}
+								strokeDasharray="4 3"
+								label={{
+									value: "p90",
+									position: "top",
+									fill: P90_COLOR,
+									fontSize: 11,
+								}}
+							/>
+						</BarChart>
+					</ResponsiveContainer>
+				</>
+			)}
+		</Card>
+	);
+}

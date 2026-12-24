@@ -27,9 +27,7 @@ const DAYS: DayBucket[] = [
 ];
 
 function renderSection(days: DayBucket[] = DAYS, windowLabel = "Last 11 days") {
-	return render(
-		<DistributionSection days={days} windowLabel={windowLabel} />,
-	);
+	return render(<DistributionSection days={days} windowLabel={windowLabel} />);
 }
 
 function pressed(name: string): string | null {
@@ -75,23 +73,34 @@ describe("DistributionSection", () => {
 		).toBeTruthy();
 	});
 
-	it("draws one bar per bin that holds days and marks the median and p90 on the axis", () => {
+	it("draws a bar for each bin that holds days and marks the median and p90 on the axis", () => {
 		const { container } = renderSection();
-		// Ten active days over ten bins: each bin holds one day.
+		// Ten active days, $1 to $10, over ten $1 bins: the first bin is empty (no bar) and the
+		// last holds both $9 and $10.
 		expect(container.querySelectorAll(".recharts-bar-rectangle").length).toBe(
-			10,
+			9,
 		);
-		const marks = [
-			...container.querySelectorAll(".recharts-reference-line"),
-		].map((line) => line.textContent);
-		expect(marks).toEqual(["Median", "p90"]);
+		expect(container.querySelectorAll(".recharts-reference-line").length).toBe(
+			2,
+		);
+		// The median's mark sits over the $5-$6 bin and p90's over the last one, so p90 is to the right.
+		const labelX = (name: string) =>
+			Number(
+				[...container.querySelectorAll("text.recharts-label")]
+					.find((t) => t.textContent === name)
+					?.getAttribute("x"),
+			);
+		expect(labelX("Median")).toBeGreaterThan(0);
+		expect(labelX("p90")).toBeGreaterThan(labelX("Median"));
 	});
 
 	it("labels the axis with the bin ranges in dollars", () => {
 		const { container } = renderSection();
-		const ticks = [...container.querySelectorAll(".recharts-xAxis text")].map(
-			(t) => t.textContent,
-		);
+		const ticks = [
+			...container.querySelectorAll(
+				".recharts-xAxis-tick-labels .recharts-cartesian-axis-tick-value",
+			),
+		].map((t) => t.textContent);
 		expect(ticks).toContain("$0.00-$1.00");
 		expect(ticks).toContain("$9.00-$10.00");
 	});
@@ -109,9 +118,11 @@ describe("DistributionSection", () => {
 			"p90 day 9.1k",
 			"Heaviest day 2026-09-10 10.0k",
 		]);
-		const ticks = [...container.querySelectorAll(".recharts-xAxis text")].map(
-			(t) => t.textContent,
-		);
+		const ticks = [
+			...container.querySelectorAll(
+				".recharts-xAxis-tick-labels .recharts-cartesian-axis-tick-value",
+			),
+		].map((t) => t.textContent);
 		expect(ticks).toContain("0-1.0k");
 		fireEvent.click(screen.getByRole("button", { name: "Cost" }));
 		expect(readout()[0]).toBe("Median day $5.50");

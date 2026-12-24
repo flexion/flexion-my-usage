@@ -87,12 +87,20 @@ describe("dayDistribution", () => {
 	});
 
 	it("says which bin the median and p90 fall in", () => {
-		const dist = dayDistribution(costDays([1, 1, 1, 1, 1, 1, 1, 1, 1, 10]), "cost");
+		const dist = dayDistribution(
+			costDays([1, 1, 1, 1, 1, 1, 1, 1, 1, 10]),
+			"cost",
+		);
 		// Ten days, ten bins of width 1: nine days of 1 sit in bin 1, the 10 in bin 9.
-		expect(dist?.bins.map((b) => b.count)).toEqual([0, 9, 0, 0, 0, 0, 0, 0, 0, 1]);
+		expect(dist?.bins.map((b) => b.count)).toEqual([
+			0, 9, 0, 0, 0, 0, 0, 0, 0, 1,
+		]);
 		expect(dist?.medianBin).toBe(1);
 		expect(dist?.p90Bin).toBe(1);
-		const heavy = dayDistribution(costDays([1, 1, 1, 1, 1, 1, 1, 10, 10, 10]), "cost");
+		const heavy = dayDistribution(
+			costDays([1, 1, 1, 1, 1, 1, 1, 10, 10, 10]),
+			"cost",
+		);
 		expect(heavy?.medianBin).toBe(1);
 		expect(heavy?.p90Bin).toBe(9);
 	});

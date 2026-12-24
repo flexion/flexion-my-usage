@@ -365,16 +365,32 @@ describe("codexSource.read", () => {
 		]);
 	});
 
-	it("never carries message text or instructions into a row", async () => {
+	it("never carries message text, instructions or any path but the cwd into a row", async () => {
 		const rows = await readLines([
-			sessionMeta(),
+			sessionMeta({
+				git: {
+					repository_url: "/SENTINEL-REPO",
+					branch: "SENTINEL-BRANCH",
+				},
+				writable_roots: ["/SENTINEL-META-ROOT"],
+			}),
 			messageLine(),
-			turnContext(),
+			line("turn_context", {
+				turn_id: "turn-1",
+				cwd: "/work",
+				approval_policy: "never",
+				model: "gpt-5",
+				sandbox_policy: {
+					type: "workspace-write",
+					writable_roots: ["/SENTINEL-ROOT"],
+				},
+			}),
 			record(),
 		]);
 
 		const text = JSON.stringify(rows);
 		expect(text).not.toContain("SECRET");
+		expect(text).not.toContain("SENTINEL");
 		// The working directory is the one path a row keeps.
 		expect(rows.map((row) => row.project)).toEqual(["/work"]);
 	});

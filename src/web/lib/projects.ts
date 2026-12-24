@@ -45,12 +45,9 @@ function addTo(into: Figures, add: Figures): void {
 
 /**
  * Rows for the table: folders with the same label are one row, the rows are ordered by cost, then
- * tokens, then label, and everything past the first `topN` is summed into a last Other row.
+ * tokens, then label, and everything past the first PROJECT_TOP_N is summed into a last Other row.
  */
-export function projectRows(
-	projects: ProjectTotals[],
-	topN: number = PROJECT_TOP_N,
-): ProjectRow[] {
+export function projectRows(projects: ProjectTotals[]): ProjectRow[] {
 	const byLabel = new Map<string, Omit<ProjectRow, "share" | "other">>();
 	for (const entry of projects) {
 		const label = projectLabel(entry.project);
@@ -70,12 +67,12 @@ export function projectRows(
 	);
 	const totalCost = ranked.reduce((sum, row) => sum + row.notionalCost, 0);
 	const shareOf = (cost: number) => (totalCost > 0 ? cost / totalCost : null);
-	const rows: ProjectRow[] = ranked.slice(0, topN).map((row) => ({
+	const rows: ProjectRow[] = ranked.slice(0, PROJECT_TOP_N).map((row) => ({
 		...row,
 		share: shareOf(row.notionalCost),
 		other: false,
 	}));
-	const tail = ranked.slice(topN);
+	const tail = ranked.slice(PROJECT_TOP_N);
 	if (tail.length > 0) {
 		const other = { responses: 0, tokens: 0, notionalCost: 0 };
 		for (const row of tail) addTo(other, row);

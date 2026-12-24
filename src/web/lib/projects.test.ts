@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { ProjectTotals } from "../../usage-payload";
-import { PROJECT_TOP_N, projectLabel, projectRows } from "./projects";
+import { projectLabel, projectRows } from "./projects";
 
 describe("projectLabel", () => {
 	it.each([
@@ -63,12 +63,14 @@ describe("projectRows", () => {
 		]);
 	});
 
-	it("keeps the order it is given, largest cost first", () => {
+	it("orders by notional cost, largest first, after merging", () => {
 		expect(
-			projectRows([total("/a/x", 2), total("/a/y", 5), total("/a/z", 2)]).map(
-				(row) => row.label,
-			),
-		).toEqual(["a/y", "a/x", "a/z"]);
+			projectRows([
+				total("/a/x", 5),
+				total("/p/q/y", 3),
+				total("/r/q/y", 3),
+			]).map((row) => row.label),
+		).toEqual(["q/y", "a/x"]);
 	});
 
 	it("breaks a cost tie by tokens, then label", () => {
@@ -98,56 +100,41 @@ describe("projectRows", () => {
 	});
 
 	it("folds everything past the top N into a last Other row that holds the rest", () => {
-		const many = Array.from({ length: PROJECT_TOP_N + 2 }, (_, i) =>
+		const many = Array.from({ length: 10 }, (_, i) =>
 			total(`/w/p${i}`, 100 - i, { responses: 2, tokens: 3 }),
 		);
 		const rows = projectRows(many);
-		expect(rows).toHaveLength(PROJECT_TOP_N + 1);
-		expect(rows.slice(0, PROJECT_TOP_N).map((row) => row.label)).toEqual(
-			many
-				.slice(0, PROJECT_TOP_N)
-				.map((entry) => `w/${entry.project.slice(3)}`),
-		);
-		expect(rows.slice(0, PROJECT_TOP_N).some((row) => row.other)).toBe(false);
-		const grand = many.reduce((sum, entry) => sum + entry.notionalCost, 0);
-		const tail =
-			(many[PROJECT_TOP_N]?.notionalCost ?? 0) +
-			(many[PROJECT_TOP_N + 1]?.notionalCost ?? 0);
+		expect(rows.map((row) => row.label)).toEqual([
+			"w/p0",
+			"w/p1",
+			"w/p2",
+			"w/p3",
+			"w/p4",
+			"w/p5",
+			"w/p6",
+			"w/p7",
+			"Other",
+		]);
+		expect(rows.slice(0, 8).some((row) => row.other)).toBe(false);
+		// 100 + 99 + ... + 91 = 955; the tail is 92 + 91 = 183.
 		expect(rows.at(-1)).toEqual({
 			label: "Other",
 			paths: [],
 			responses: 4,
 			tokens: 6,
-			notionalCost: tail,
-			share: tail / grand,
+			notionalCost: 183,
+			share: 183 / 955,
 			other: true,
 		});
 	});
 
 	it("counts the top N by merged label, not by folder", () => {
-		const rows = projectRows(
-			[
-				...Array.from({ length: PROJECT_TOP_N }, (_, i) =>
-					total(`/w/p${i}`, 10),
-				),
-				total("/other/w/p0", 1),
-			],
-			PROJECT_TOP_N,
-		);
-		expect(rows).toHaveLength(PROJECT_TOP_N);
-		expect(rows.some((row) => row.other)).toBe(false);
-	});
-
-	it("takes a smaller top N when asked", () => {
-		expect(
-			projectRows(
-				[total("/a/x", 3), total("/a/y", 2), total("/a/z", 1)],
-				1,
-			).map((row) => [row.label, row.other]),
-		).toEqual([
-			["a/x", false],
-			["Other", true],
+		const rows = projectRows([
+			...Array.from({ length: 8 }, (_, i) => total(`/w/p${i}`, 10)),
+			total("/other/w/p0", 1),
 		]);
+		expect(rows).toHaveLength(8);
+		expect(rows.some((row) => row.other)).toBe(false);
 	});
 
 	it("has no share when nothing in the window had a cost", () => {

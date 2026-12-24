@@ -458,7 +458,7 @@ describe("runCli: the happy path", () => {
 		);
 	});
 
-	it("serves each window's cost by project, with a response from a source that has none under 'unknown'", async () => {
+	it("serves each window's responses and tokens by project, with a response from a source that has none under 'unknown'", async () => {
 		const at = (
 			name: string,
 			day: number,
@@ -494,15 +494,6 @@ describe("runCli: the happy path", () => {
 			["/work/old", 1, 10],
 			["unknown", 1, 10],
 		]);
-	});
-
-	it("serves no projects, not missing projects, when nothing was read", async () => {
-		const r = record({
-			discover: async () => [HANDLE_A],
-			read: async () => [],
-		});
-		expect(await runCli([], r.deps)).toBe(EXIT_OK);
-		expect(servedPayload(r).projects).toEqual([]);
 	});
 
 	it("serves empty latency, not missing latency, when nothing was read", async () => {

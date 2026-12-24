@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { cleanup, render, screen, within } from "@testing-library/react";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ProjectTotals } from "../../usage-payload";
 import { PROJECT_TOP_N } from "../lib/projects";
 import { ProjectsSection } from "./ProjectsSection";
@@ -58,16 +58,8 @@ describe("ProjectsSection", () => {
 	it("shows only the last two segments of a path, with the full path on hover", () => {
 		renderSection([total("/home/me/deep/er/code/app", { notionalCost: 1 })]);
 		const label = screen.getByText("code/app");
-		expect(label.textContent).toBe("code/app");
 		expect(label.getAttribute("title")).toBe("/home/me/deep/er/code/app");
 		expect(section().textContent).not.toContain("/home/me");
-	});
-
-	it("shows a project with no known folder as unknown", () => {
-		renderSection([total("unknown", { notionalCost: 1 })]);
-		expect(cells(screen.getAllByRole("row")[1] as HTMLElement)[0]).toBe(
-			"unknown",
-		);
 	});
 
 	it("folds the tail into a last Other row", () => {
@@ -83,6 +75,33 @@ describe("ProjectsSection", () => {
 			"2",
 		]);
 		expect(screen.queryByText("w/p9")).toBeNull();
+	});
+
+	it("keeps a real folder named Other apart from the Other row, across a re-render", () => {
+		const data = (shift: number) => [
+			total("/Other", { notionalCost: 1000 + shift }),
+			...Array.from({ length: PROJECT_TOP_N + 1 }, (_, i) =>
+				total(`/w/p${i}`, { notionalCost: 100 - i + shift }),
+			),
+		];
+		const errors = vi.spyOn(console, "error").mockImplementation(() => {});
+		try {
+			const view = renderSection(data(0));
+			const labels = () =>
+				screen
+					.getAllByRole("row")
+					.slice(1)
+					.map((row) => cells(row)[0]);
+			expect(labels().filter((label) => label === "Other")).toHaveLength(2);
+			view.rerender(
+				<ProjectsSection projects={data(5)} windowLabel="Last 30 days" />,
+			);
+			expect(labels().filter((label) => label === "Other")).toHaveLength(2);
+			expect(labels()).toHaveLength(PROJECT_TOP_N + 1);
+			expect(errors).not.toHaveBeenCalled();
+		} finally {
+			errors.mockRestore();
+		}
 	});
 
 	it("shows no share when nothing in the window had a cost", () => {

@@ -20,6 +20,7 @@ describe("SectionNav", () => {
 			["By model", "#by-model"],
 			["Needs pricing", "#needs-pricing"],
 			["Efficiency", "#efficiency"],
+			["Skills", "#skills"],
 		]);
 	});
 

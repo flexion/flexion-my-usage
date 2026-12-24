@@ -356,6 +356,55 @@ describe("runCli: the happy path", () => {
 		});
 	});
 
+	it("serves each window's skills: invocations, responses and cost per skill, over the responses of sources that record them", async () => {
+		const at = (
+			name: string,
+			day: number,
+			extra: Partial<NormalizedUsageRow>,
+		): NormalizedUsageRow => ({
+			...row(name, 1),
+			timestamp: new Date(2026, 2, day, 12),
+			skillsReported: true,
+			...extra,
+		});
+		const r = record({
+			now: () => new Date(2026, 2, 15, 13),
+			discover: async () => [HANDLE_A],
+			read: async () => [
+				at("inv", 15, { skillInvocations: ["pdf"] }),
+				at("in-1", 15, { skill: "pdf" }),
+				at("in-2", 14, { skill: "pdf" }),
+				at("none", 15, {}),
+				// A source that records no skills: in the window, but not in the coverage basis.
+				{ ...row("opencode-one", 1), timestamp: new Date(2026, 2, 15, 12) },
+				at("old", 1, { skill: "docx" }), // mtd and 30d, not 7d
+			],
+		});
+		expect(await runCli([], r.deps)).toBe(EXIT_OK);
+		// Every row is priced at 0.5 by the fake.
+		expect(servedPayload(r, "7d").skills).toEqual({
+			reportingResponses: 4,
+			bySkill: [{ skill: "pdf", invocations: 1, responses: 2, notionalCost: 1 }],
+		});
+		expect(servedPayload(r, "30d").skills.bySkill.map((s) => s.skill)).toEqual([
+			"pdf",
+			"docx",
+		]);
+		expect(servedPayload(r, "30d").skills.reportingResponses).toBe(5);
+	});
+
+	it("serves empty skills, not missing ones, when nothing was read", async () => {
+		const r = record({
+			discover: async () => [HANDLE_A],
+			read: async () => [],
+		});
+		expect(await runCli([], r.deps)).toBe(EXIT_OK);
+		expect(servedPayload(r).skills).toEqual({
+			reportingResponses: 0,
+			bySkill: [],
+		});
+	});
+
 	it("serves the totals of the previous window of the same length beside each window", async () => {
 		// Local wall-clock times, so the days are the same in any zone. Today is 15 March.
 		const at = (month: number, day: number, input: number) => {

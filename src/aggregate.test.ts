@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
 	aggregateDaily,
+	aggregateSkills,
 	aggregateTokenMix,
 	type DayBucket,
 	type ModelTotals,
@@ -717,5 +718,94 @@ describe("aggregateTokenMix", () => {
 				pricedRow({ timestamp: recent, tokens: { input: 1 } }),
 			]),
 		).toMatchObject({ responses: 1, input: 1 });
+	});
+});
+
+describe("aggregateSkills", () => {
+	const skills = (rows: PricedRow[], windowDays = 3) =>
+		aggregateSkills(rows, windowDays, now());
+	const claude = (over: Partial<PricedRow> = {}) =>
+		pricedRow({ source: "claude", skillsReported: true, ...over });
+
+	it("has nothing to report for a window with no responses", () => {
+		expect(skills([])).toEqual({ reportingResponses: 0, bySkill: [] });
+	});
+
+	it("counts only the responses of sources that record skills as the basis for coverage", () => {
+		expect(
+			skills([pricedRow(), pricedRow(), claude(), claude({ skill: "pdf" })]),
+		).toEqual({
+			reportingResponses: 2,
+			bySkill: [{ skill: "pdf", invocations: 0, responses: 1, notionalCost: 0 }],
+		});
+	});
+
+	it("sums each skill's invocations, following responses and cost", () => {
+		expect(
+			skills([
+				claude({ skillInvocations: ["pdf"] }),
+				claude({ skill: "pdf", notionalCost: 0.5 }),
+				claude({ skill: "pdf", notionalCost: 0.25 }),
+				claude({ skillInvocations: ["pdf", "docx"], skill: "pdf", notionalCost: 1 }),
+				claude({ skill: "docx", notionalCost: 0.125 }),
+				claude({ notionalCost: 9 }),
+			]),
+		).toEqual({
+			reportingResponses: 6,
+			bySkill: [
+				{ skill: "pdf", invocations: 2, responses: 3, notionalCost: 1.75 },
+				{ skill: "docx", invocations: 1, responses: 1, notionalCost: 0.125 },
+			],
+		});
+	});
+
+	it("lists a skill that was invoked but had no response after it, at no cost", () => {
+		expect(skills([claude({ skillInvocations: ["lonely"] })])).toEqual({
+			reportingResponses: 1,
+			bySkill: [
+				{ skill: "lonely", invocations: 1, responses: 0, notionalCost: 0 },
+			],
+		});
+	});
+
+	it("orders by cost, then invocations, then name", () => {
+		const order = skills([
+			claude({ skillInvocations: ["b-few"], skill: "b-few", notionalCost: 1 }),
+			claude({ skillInvocations: ["a-many", "a-many"], skill: "a-many", notionalCost: 1 }),
+			claude({ skillInvocations: ["c-name"], skill: "c-name", notionalCost: 1 }),
+			claude({ skillInvocations: ["z-cheap"], skill: "z-cheap", notionalCost: 0.5 }),
+			claude({ skillInvocations: ["b-few"] }),
+		]).bySkill.map((entry) => entry.skill);
+		expect(order).toEqual(["a-many", "b-few", "c-name", "z-cheap"]);
+	});
+
+	it("covers the same window as the daily buckets: rows outside its days are left out", () => {
+		expect(
+			skills(
+				[
+					claude({ timestamp: at(2026, 9, 16, 23), skill: "old" }),
+					claude({ timestamp: at(2026, 9, 17, 0), skill: "first-day" }),
+					claude({ timestamp: at(2026, 9, 19, 23), skill: "last-day" }),
+					claude({ timestamp: at(2026, 9, 20, 0), skill: "future" }),
+				],
+				3,
+			).bySkill.map((entry) => entry.skill),
+		).toEqual(["first-day", "last-day"]);
+	});
+
+	it("defaults to the 30 days ending today", () => {
+		const recent = new Date();
+		const old = new Date(
+			recent.getFullYear(),
+			recent.getMonth(),
+			recent.getDate() - 40,
+			12,
+		);
+		expect(
+			aggregateSkills([
+				claude({ timestamp: old, skill: "old" }),
+				claude({ timestamp: recent, skill: "new" }),
+			]).bySkill.map((entry) => entry.skill),
+		).toEqual(["new"]);
 	});
 });

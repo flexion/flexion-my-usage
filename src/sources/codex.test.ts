@@ -1,0 +1,946 @@
+import { mkdir, readdir, writeFile } from "node:fs/promises";
+import { homedir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { zstdCompressSync } from "node:zlib";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { makeFixtureDir } from "../__tests__/test-fixture-root.js";
+import { type CliDeps, EXIT_OK, runCli } from "../cli.js";
+import {
+	fakeFetch,
+	LITELLM_FIXTURE,
+	useTempCacheDirs,
+} from "../pricing.fixtures.js";
+import { price } from "../pricing.js";
+import type { StaticFile } from "../server.js";
+import type { ListDirectory } from "./claude.js";
+import { codexSource, discoverRollouts } from "./codex.js";
+import { combineSources } from "./combine.js";
+
+// Fixtures are small synthetic rollouts written into a throwaway directory, in the shape Codex CLI
+// 0.175.0 (openai/codex tag rust-v0.175.0) wrote when run against a loopback stub provider. The
+// tests point CODEX_HOME / HOME at that directory, so nothing here ever reads the real ~/.codex.
+// No real or generated session file is committed.
+//
+// Line shape (one JSON object per line): { timestamp, ordinal, type, payload }.
+//   session_meta        payload { id, session_id, cwd, cli_version, model_provider, history_mode, ... }
+//   turn_context        payload { turn_id, model, ... }
+//   response_item       payload { type: "message", role, content: [{ text }] }  (text: never read)
+//   token_usage_record  payload { thread_id, turn_id, session_id, response_id, model,
+//                                 usage, turn_token_usage, thread_token_usage }
+//                       `usage` is this one response's; the other two are running totals.
+//   event_msg           payload { type: "token_count", info: { total_token_usage, last_token_usage } }
+//                       `last_token_usage` is the latest response's, `total_token_usage` the running
+//                       total. Every response writes a token_usage_record then a token_count; rollouts
+//                       from older versions hold only the token_count.
+// A usage object is { input_tokens (includes cached and cache-write), cached_input_tokens,
+// cache_write_input_tokens, output_tokens (includes reasoning), reasoning_output_tokens, total_tokens }.
+
+const fixtureDir = makeFixtureDir(
+	fileURLToPath(
+		new URL("../../node_modules/.cache/my-usage-tests/codex/", import.meta.url),
+	),
+);
+
+const newCacheDir = useTempCacheDirs();
+
+afterEach(() => {
+	vi.unstubAllEnvs();
+});
+
+async function isolatedHome(): Promise<string> {
+	const home = await fixtureDir();
+	// Every home lookup points at the sandbox, and an ambient CODEX_HOME on the developer's or
+	// CI's machine must not leak in.
+	vi.stubEnv("HOME", home);
+	vi.stubEnv("USERPROFILE", home);
+	vi.stubEnv("CODEX_HOME", undefined);
+	return home;
+}
+
+interface Usage {
+	input_tokens?: unknown;
+	cached_input_tokens?: unknown;
+	cache_write_input_tokens?: unknown;
+	output_tokens?: unknown;
+	reasoning_output_tokens?: unknown;
+	total_tokens?: unknown;
+}
+
+const TS = "2026-03-04T05:06:07.000Z";
+const THREAD = "019f0000-aaaa-7000-8000-000000000001";
+
+function usage(overrides: Usage = {}): Usage {
+	return {
+		input_tokens: 1000,
+		cached_input_tokens: 400,
+		cache_write_input_tokens: 0,
+		output_tokens: 50,
+		reasoning_output_tokens: 7,
+		total_tokens: 1050,
+		...overrides,
+	};
+}
+
+function line(
+	type: string,
+	payload: unknown,
+	timestamp = TS,
+	ordinal = 0,
+): string {
+	return JSON.stringify({ timestamp, ordinal, type, payload });
+}
+
+function sessionMeta(
+	overrides: Record<string, unknown> = {},
+	timestamp = TS,
+): string {
+	return line(
+		"session_meta",
+		{
+			account_scoped: true,
+			session_id: THREAD,
+			id: THREAD,
+			timestamp,
+			cwd: "/work",
+			originator: "codex_exec",
+			cli_version: "0.175.0",
+			source: "exec",
+			model_provider: "openai",
+			base_instructions: { text: "SECRET BASE INSTRUCTIONS" },
+			history_mode: "paginated",
+			...overrides,
+		},
+		timestamp,
+	);
+}
+
+function turnContext(model: unknown = "gpt-5", timestamp = TS): string {
+	return line(
+		"turn_context",
+		{ turn_id: "turn-1", cwd: "/work", approval_policy: "never", model },
+		timestamp,
+	);
+}
+
+interface RecordOptions {
+	id?: unknown;
+	model?: unknown;
+	timestamp?: string;
+	usage?: Usage;
+	thread?: Usage;
+}
+
+function record(options: RecordOptions = {}): string {
+	const each = options.usage ?? usage();
+	return line(
+		"token_usage_record",
+		{
+			thread_id: THREAD,
+			turn_id: "turn-1",
+			session_id: THREAD,
+			root_turn_id: "turn-1",
+			response_id: options.id ?? "resp_1",
+			...("model" in options ? { model: options.model } : { model: "gpt-5" }),
+			usage: each,
+			turn_token_usage: options.thread ?? each,
+			thread_token_usage: options.thread ?? each,
+		},
+		options.timestamp ?? TS,
+	);
+}
+
+function tokenCount(last: Usage, total: Usage = last, timestamp = TS): string {
+	return line(
+		"event_msg",
+		{
+			type: "token_count",
+			info: {
+				total_token_usage: total,
+				last_token_usage: last,
+				model_context_window: 258400,
+			},
+			rate_limits: { limit_id: "codex" },
+		},
+		timestamp,
+	);
+}
+
+function messageLine(): string {
+	return line("response_item", {
+		type: "message",
+		id: "msg_1",
+		role: "assistant",
+		content: [{ type: "output_text", text: "SECRET MESSAGE TEXT" }],
+	});
+}
+
+async function writeRollout(
+	codexHome: string,
+	name: string,
+	lines: string[],
+	day = "2026/03/04",
+): Promise<string> {
+	const dir = join(codexHome, "sessions", day);
+	await mkdir(dir, { recursive: true });
+	const path = join(dir, `rollout-2026-03-04T05-06-07-${name}.jsonl`);
+	await writeFile(path, `${lines.join("\n")}\n`);
+	return path;
+}
+
+// Reads one rollout made of `lines` through the public discover() -> read() path.
+async function readLines(lines: string[], name = THREAD) {
+	const home = await isolatedHome();
+	vi.stubEnv("CODEX_HOME", home);
+	await writeRollout(home, name, lines);
+	const handles = await codexSource.discover();
+	const [handle] = handles;
+	if (!handle) throw new Error("expected one handle");
+	return codexSource.read(handle);
+}
+
+describe("codexSource.discover", () => {
+	it("returns no handles when the Codex home has no sessions", async () => {
+		const home = await isolatedHome();
+		vi.stubEnv("CODEX_HOME", join(home, "absent"));
+
+		expect(await codexSource.discover()).toEqual([]);
+	});
+
+	it("finds every rollout under sessions/YYYY/MM/DD and nothing else", async () => {
+		const home = await isolatedHome();
+		vi.stubEnv("CODEX_HOME", home);
+		const a = await writeRollout(home, "a", [], "2026/03/04");
+		const b = await writeRollout(home, "b", [], "2026/03/04");
+		const c = await writeRollout(home, "c", [], "2026/01/31");
+		// Decoys: wrong extension, wrong name, a directory named like a rollout, and a rollout
+		// outside sessions/.
+		await writeFile(
+			join(home, "sessions", "2026", "03", "04", "notes.txt"),
+			"",
+		);
+		await writeFile(join(home, "sessions", "2026", "03", "04", "x.jsonl"), "");
+		await mkdir(join(home, "sessions", "2026", "03", "rollout-dir.jsonl"));
+		await writeFile(join(home, "rollout-2026-outside.jsonl"), "");
+
+		const handles = await codexSource.discover();
+
+		expect(handles.map((h) => h.path).sort()).toEqual([a, b, c].sort());
+		expect(handles.every((h) => h.source === codexSource.name)).toBe(true);
+	});
+
+	it("finds a compressed rollout, rollout-*.jsonl.zst", async () => {
+		const home = await isolatedHome();
+		vi.stubEnv("CODEX_HOME", home);
+		const dir = join(home, "sessions", "2026", "03", "04");
+		await mkdir(dir, { recursive: true });
+		const path = join(dir, `rollout-2026-03-04T05-06-07-${THREAD}.jsonl.zst`);
+		await writeFile(path, zstdCompressSync(Buffer.from("")));
+		await writeFile(join(dir, `rollout-2026-03-04T05-06-07-${THREAD}.zst`), "");
+
+		expect(await codexSource.discover()).toEqual([{ source: "codex", path }]);
+	});
+
+	it("falls back to ~/.codex when CODEX_HOME is unset", async () => {
+		const home = await isolatedHome();
+		const path = await writeRollout(join(home, ".codex"), "s", []);
+
+		expect(homedir()).toBe(home);
+		expect(await codexSource.discover()).toEqual([{ source: "codex", path }]);
+	});
+
+	it("treats an empty CODEX_HOME as unset", async () => {
+		const home = await isolatedHome();
+		const path = await writeRollout(join(home, ".codex"), "s", []);
+		vi.stubEnv("CODEX_HOME", "");
+
+		expect(await codexSource.discover()).toEqual([{ source: "codex", path }]);
+	});
+
+	it("uses CODEX_HOME instead of ~/.codex when set", async () => {
+		const home = await isolatedHome();
+		await writeRollout(join(home, ".codex"), "from-home", []);
+		const custom = join(home, "custom-codex");
+		const path = await writeRollout(custom, "from-custom", []);
+		vi.stubEnv("CODEX_HOME", custom);
+
+		expect(await codexSource.discover()).toEqual([{ source: "codex", path }]);
+	});
+});
+
+describe("discoverRollouts", () => {
+	const failing =
+		(code: string, bad: string) =>
+		(path: string): ReturnType<ListDirectory> => {
+			if (path.endsWith(bad)) {
+				return Promise.reject(Object.assign(new Error(code), { code }));
+			}
+			return readdir(path, { withFileTypes: true });
+		};
+
+	it("keeps the other days' rollouts when one directory cannot be listed", async () => {
+		const home = await isolatedHome();
+		const a = await writeRollout(home, "a", [], "2026/03/03");
+		await writeRollout(home, "lost", [], "2026/03/04");
+		const c = await writeRollout(home, "c", [], "2026/03/05");
+
+		const handles = await discoverRollouts(
+			join(home, "sessions"),
+			failing("EACCES", join("03", "04")),
+		);
+
+		expect(handles.map((h) => h.path).sort()).toEqual([a, c].sort());
+	});
+
+	it("returns nothing when the sessions directory itself is missing", async () => {
+		const home = await isolatedHome();
+
+		expect(
+			await discoverRollouts(
+				join(home, "sessions"),
+				failing("ENOENT", "sessions"),
+			),
+		).toEqual([]);
+	});
+
+	it("still surfaces an unexpected error from one directory", async () => {
+		const home = await isolatedHome();
+		await writeRollout(home, "lost", [], "2026/03/04");
+
+		await expect(
+			discoverRollouts(
+				join(home, "sessions"),
+				failing("EIO", join("03", "04")),
+			),
+		).rejects.toThrow(/EIO/);
+	});
+});
+
+describe("codexSource.read", () => {
+	it("normalizes one response from a token_usage_record", async () => {
+		const rows = await readLines([sessionMeta(), turnContext(), record()]);
+
+		expect(rows).toEqual([
+			{
+				source: "codex",
+				provider: "openai",
+				model: "gpt-5",
+				timestamp: new Date(TS),
+				sessionId: THREAD,
+				messageId: "resp_1",
+				// input_tokens includes the cached tokens; output_tokens includes the reasoning ones.
+				tokens: {
+					input: 600,
+					output: 43,
+					reasoning: 7,
+					cacheRead: 400,
+					cacheWrite: 0,
+				},
+			},
+		]);
+	});
+
+	it("never carries message text, instructions or paths into a row", async () => {
+		const rows = await readLines([
+			sessionMeta(),
+			messageLine(),
+			turnContext(),
+			record(),
+		]);
+
+		const text = JSON.stringify(rows);
+		expect(text).not.toContain("SECRET");
+		expect(text).not.toContain("/work");
+	});
+
+	it("takes the response's own usage, not the running totals", async () => {
+		const first = usage();
+		const second = usage({
+			input_tokens: 2000,
+			cached_input_tokens: 800,
+			output_tokens: 100,
+			reasoning_output_tokens: 14,
+			total_tokens: 2100,
+		});
+		const total = usage({
+			input_tokens: 3000,
+			cached_input_tokens: 1200,
+			output_tokens: 150,
+			reasoning_output_tokens: 21,
+			total_tokens: 3150,
+		});
+
+		const rows = await readLines([
+			sessionMeta(),
+			record({ id: "resp_1", usage: first }),
+			tokenCount(first),
+			record({ id: "resp_2", usage: second, thread: total }),
+			tokenCount(second, total),
+		]);
+
+		expect(rows.map((row) => [row.messageId, row.tokens])).toEqual([
+			[
+				"resp_1",
+				{ input: 600, output: 43, reasoning: 7, cacheRead: 400, cacheWrite: 0 },
+			],
+			[
+				"resp_2",
+				{
+					input: 1200,
+					output: 86,
+					reasoning: 14,
+					cacheRead: 800,
+					cacheWrite: 0,
+				},
+			],
+		]);
+	});
+
+	it("splits cache-write tokens out of the input", async () => {
+		const rows = await readLines([
+			sessionMeta(),
+			record({
+				usage: usage({
+					input_tokens: 100,
+					cached_input_tokens: 40,
+					cache_write_input_tokens: 60,
+					output_tokens: 10,
+					reasoning_output_tokens: 5,
+					total_tokens: 110,
+				}),
+			}),
+		]);
+
+		expect(rows[0]?.tokens).toEqual({
+			input: 0,
+			output: 5,
+			reasoning: 5,
+			cacheRead: 40,
+			cacheWrite: 60,
+		});
+	});
+
+	it("keeps the buckets non-negative when the parts exceed the whole", async () => {
+		const rows = await readLines([
+			sessionMeta(),
+			record({
+				usage: usage({
+					input_tokens: 10,
+					cached_input_tokens: 30,
+					cache_write_input_tokens: 5,
+					output_tokens: 4,
+					reasoning_output_tokens: 9,
+				}),
+			}),
+		]);
+
+		expect(rows[0]?.tokens).toEqual({
+			input: 0,
+			output: 0,
+			reasoning: 4,
+			cacheRead: 30,
+			cacheWrite: 5,
+		});
+	});
+
+	it("turns missing, negative and non-numeric buckets into 0", async () => {
+		const rows = await readLines([
+			sessionMeta(),
+			record({
+				id: "odd",
+				usage: {
+					input_tokens: "12",
+					cached_input_tokens: -5,
+					output_tokens: 8,
+					reasoning_output_tokens: null,
+				},
+			}),
+			record({ id: "bare", usage: { output_tokens: 3 } }),
+		]);
+
+		expect(rows.find((row) => row.messageId === "odd")?.tokens).toEqual({
+			input: 0,
+			output: 8,
+			reasoning: 0,
+			cacheRead: 0,
+			cacheWrite: 0,
+		});
+		expect(rows.find((row) => row.messageId === "bare")?.tokens).toEqual({
+			input: 0,
+			output: 3,
+			reasoning: 0,
+			cacheRead: 0,
+			cacheWrite: 0,
+		});
+	});
+
+	it("turns a bucket JSON.parse reads as infinity into 0", async () => {
+		// JSON.stringify cannot write 1e999, so the raw line is edited after the fact.
+		const raw = record({ usage: usage({ output_tokens: 3 }) }).replace(
+			'"output_tokens":3,"reasoning_output_tokens":7,"total_tokens":1050},"turn',
+			'"output_tokens":1e999,"reasoning_output_tokens":7,"total_tokens":1050},"turn',
+		);
+		expect(raw).toContain("1e999");
+
+		const rows = await readLines([sessionMeta(), raw]);
+
+		expect(rows[0]?.tokens).toEqual({
+			input: 600,
+			output: 0,
+			reasoning: 0,
+			cacheRead: 400,
+			cacheWrite: 0,
+		});
+	});
+
+	it("counts a response recorded twice once, keeping the fuller usage", async () => {
+		const rows = await readLines([
+			sessionMeta(),
+			record({ id: "dup", usage: usage({ output_tokens: 20 }) }),
+			record({ id: "dup", usage: usage({ output_tokens: 90 }) }),
+			record({ id: "dup", usage: usage({ output_tokens: 40 }) }),
+			record({ id: "other" }),
+		]);
+
+		expect(rows.map((row) => row.messageId).sort()).toEqual(["dup", "other"]);
+		const dup = rows.find((row) => row.messageId === "dup");
+		expect(dup?.tokens.output + (dup?.tokens.reasoning ?? 0)).toBe(90);
+	});
+
+	it("skips a malformed line and still reads the others", async () => {
+		const rows = await readLines([
+			sessionMeta(),
+			record({ id: "before" }),
+			'{"timestamp":"2026-03-04T05:06:07.000Z","type":"token_usage_record","payload":{"response_id":"cut-off',
+			record({ id: "after" }),
+		]);
+
+		expect(rows.map((row) => row.messageId).sort()).toEqual([
+			"after",
+			"before",
+		]);
+	});
+
+	it("ignores blank lines, JSON that is not an object, and unknown event types", async () => {
+		const rows = await readLines([
+			"",
+			"null",
+			"[]",
+			"42",
+			sessionMeta(),
+			line("some_future_item", { anything: [1, 2, 3] }),
+			line("event_msg", { type: "some_future_event", detail: "x" }),
+			line("event_msg", "not an object"),
+			line("event_msg", null),
+			JSON.stringify({ timestamp: TS, type: "event_msg" }),
+			JSON.stringify({ no: "type" }),
+			"   ",
+			record(),
+		]);
+
+		expect(rows).toHaveLength(1);
+	});
+
+	it("skips a record with no response id, no usage, no usable timestamp or no model", async () => {
+		const noUsage = JSON.parse(record({ id: "no-usage" })) as {
+			payload: Record<string, unknown>;
+		};
+		delete noUsage.payload.usage;
+
+		const rows = await readLines([
+			sessionMeta(),
+			record({ id: undefined, usage: usage() }).replace(
+				'"response_id":"resp_1",',
+				"",
+			),
+			record({ id: "" }),
+			JSON.stringify(noUsage),
+			record({ id: "bad-time", timestamp: "not a date" }),
+			record({ id: "no-time" }).replace(`"timestamp":"${TS}",`, ""),
+			record({ id: "no-model", model: undefined }),
+			record({ id: "kept", model: "gpt-5" }),
+		]);
+
+		expect(rows.map((row) => row.messageId)).toEqual(["kept"]);
+	});
+
+	it("skips a response that reported no usage at all", async () => {
+		const rows = await readLines([
+			sessionMeta(),
+			record({
+				id: "empty",
+				usage: usage({
+					input_tokens: 0,
+					cached_input_tokens: 0,
+					output_tokens: 0,
+					reasoning_output_tokens: 0,
+				}),
+			}),
+			record({ id: "full" }),
+		]);
+
+		expect(rows.map((row) => row.messageId)).toEqual(["full"]);
+	});
+
+	it("takes the model off the record, else off the latest turn_context", async () => {
+		const rows = await readLines([
+			sessionMeta(),
+			turnContext("gpt-5.1"),
+			record({ id: "own", model: "gpt-4o-mini" }),
+			record({ id: "inherited", model: undefined }),
+			record({ id: "empty", model: "" }),
+			turnContext(""),
+			record({ id: "still", model: undefined }),
+			turnContext("gpt-5"),
+			record({ id: "later", model: undefined }),
+		]);
+
+		expect(rows.map((row) => [row.messageId, row.model])).toEqual([
+			["own", "gpt-4o-mini"],
+			["inherited", "gpt-5.1"],
+			["empty", "gpt-5.1"],
+			["still", "gpt-5.1"],
+			["later", "gpt-5"],
+		]);
+	});
+
+	it("takes the provider from session_meta, and assumes openai without one", async () => {
+		const azure = await readLines([
+			sessionMeta({ model_provider: "azure" }),
+			record(),
+		]);
+		const empty = await readLines([
+			sessionMeta({ model_provider: "" }),
+			record(),
+		]);
+		const absent = await readLines([record()]);
+
+		expect(azure[0]?.provider).toBe("azure");
+		expect(empty[0]?.provider).toBe("openai");
+		expect(absent[0]?.provider).toBe("openai");
+	});
+
+	it("takes the session id from session_meta, else from the file name", async () => {
+		const withMeta = await readLines([
+			sessionMeta({ id: "meta-id" }),
+			record(),
+		]);
+		const without = await readLines([record()], "from-file-name");
+		const emptyId = await readLines(
+			[sessionMeta({ id: "" }), record()],
+			"fallback",
+		);
+
+		expect(withMeta[0]?.sessionId).toBe("meta-id");
+		expect(without[0]?.sessionId).toBe(
+			"rollout-2026-03-04T05-06-07-from-file-name",
+		);
+		expect(emptyId[0]?.sessionId).toBe("rollout-2026-03-04T05-06-07-fallback");
+	});
+
+	it("uses the first session_meta only: a forked or resumed file may repeat it", async () => {
+		const rows = await readLines([
+			sessionMeta({ id: "first", model_provider: "openai" }),
+			sessionMeta({ id: "second", model_provider: "azure" }),
+			record(),
+		]);
+
+		expect(rows[0]).toMatchObject({ sessionId: "first", provider: "openai" });
+	});
+
+	it("rejects when the rollout cannot be read", async () => {
+		const home = await isolatedHome();
+
+		await expect(
+			codexSource.read({
+				source: "codex",
+				path: join(home, "missing.jsonl"),
+			}),
+		).rejects.toThrow(/ENOENT/);
+	});
+});
+
+describe("codexSource.read: rollouts without token_usage_record (older Codex)", () => {
+	it("reads the latest response's usage off each token_count, not the running total", async () => {
+		const first = usage({ total_tokens: 1050 });
+		const second = usage({
+			input_tokens: 2000,
+			cached_input_tokens: 800,
+			output_tokens: 100,
+			reasoning_output_tokens: 14,
+			total_tokens: 2100,
+		});
+		const total = usage({
+			input_tokens: 3000,
+			cached_input_tokens: 1200,
+			output_tokens: 150,
+			reasoning_output_tokens: 21,
+			total_tokens: 3150,
+		});
+
+		const rows = await readLines([
+			sessionMeta({ model_provider: "openai" }),
+			turnContext("gpt-5"),
+			tokenCount(first, first, "2026-03-04T05:06:07.000Z"),
+			tokenCount(second, total, "2026-03-04T05:06:09.000Z"),
+		]);
+
+		expect(rows).toHaveLength(2);
+		expect(rows.map((row) => row.tokens)).toEqual([
+			{ input: 600, output: 43, reasoning: 7, cacheRead: 400, cacheWrite: 0 },
+			{ input: 1200, output: 86, reasoning: 14, cacheRead: 800, cacheWrite: 0 },
+		]);
+		expect(rows.map((row) => row.timestamp)).toEqual([
+			new Date("2026-03-04T05:06:07.000Z"),
+			new Date("2026-03-04T05:06:09.000Z"),
+		]);
+		expect(rows.every((row) => row.model === "gpt-5")).toBe(true);
+		expect(rows.every((row) => row.sessionId === THREAD)).toBe(true);
+	});
+
+	it("builds the same id for the same response in a copied file, and different ids for different ones", async () => {
+		const first = usage();
+		const total = usage({ input_tokens: 3000, total_tokens: 3050 });
+		const lines = [
+			sessionMeta(),
+			turnContext(),
+			tokenCount(first, first, "2026-03-04T05:06:07.000Z"),
+			tokenCount(first, total, "2026-03-04T05:06:09.000Z"),
+		];
+
+		const one = await readLines(lines, "one");
+		const two = await readLines(
+			[sessionMeta({ id: "copy" }), ...lines.slice(1)],
+			"two",
+		);
+
+		expect(new Set(one.map((row) => row.messageId)).size).toBe(2);
+		expect(two.map((row) => row.messageId)).toEqual(
+			one.map((row) => row.messageId),
+		);
+	});
+
+	it("counts a token_count written again with the same totals once", async () => {
+		const only = usage();
+
+		const rows = await readLines([
+			sessionMeta(),
+			turnContext(),
+			tokenCount(only, only, "2026-03-04T05:06:07.000Z"),
+			tokenCount(only, only, "2026-03-04T05:06:08.000Z"),
+			tokenCount(only, only, "2026-03-04T05:06:09.000Z"),
+		]);
+
+		expect(rows).toHaveLength(1);
+		expect(rows[0]?.timestamp).toEqual(new Date("2026-03-04T05:06:07.000Z"));
+	});
+
+	it("skips a token_count that holds no info, no usage, no model or a bad timestamp", async () => {
+		const only = usage();
+		const rows = await readLines([
+			sessionMeta(),
+			turnContext(),
+			line("event_msg", { type: "token_count", info: null, rate_limits: {} }),
+			line("event_msg", { type: "token_count" }),
+			line("event_msg", { type: "token_count", info: "nope" }),
+			line("event_msg", {
+				type: "token_count",
+				info: { last_token_usage: only },
+			}),
+			line("event_msg", {
+				type: "token_count",
+				info: { total_token_usage: only },
+			}),
+			tokenCount(only, only, "not a date"),
+		]);
+		const noModel = await readLines([
+			sessionMeta(),
+			tokenCount(only, only, "2026-03-04T05:06:07.000Z"),
+		]);
+
+		expect(rows).toEqual([]);
+		expect(noModel).toEqual([]);
+	});
+
+	it("skips a token_count whose latest response used no tokens", async () => {
+		const zero = usage({
+			input_tokens: 0,
+			cached_input_tokens: 0,
+			output_tokens: 0,
+			reasoning_output_tokens: 0,
+			total_tokens: 0,
+		});
+
+		const rows = await readLines([
+			sessionMeta(),
+			turnContext(),
+			tokenCount(zero, usage()),
+		]);
+
+		expect(rows).toEqual([]);
+	});
+
+	it("does not count the token_count that follows a token_usage_record, nor its repeats, but counts older ones in the same file", async () => {
+		const old = usage({
+			input_tokens: 500,
+			cached_input_tokens: 0,
+			total_tokens: 550,
+		});
+		const fresh = usage();
+		const total = usage({
+			input_tokens: 1500,
+			cached_input_tokens: 400,
+			total_tokens: 1550,
+		});
+
+		const rows = await readLines([
+			sessionMeta(),
+			turnContext(),
+			// A rollout begun by an older Codex, then resumed by this one.
+			tokenCount(old, old, "2026-03-04T05:06:01.000Z"),
+			record({
+				id: "resp_new",
+				usage: fresh,
+				thread: total,
+				timestamp: "2026-03-04T05:06:07.000Z",
+			}),
+			tokenCount(fresh, total, "2026-03-04T05:06:07.100Z"),
+			tokenCount(fresh, total, "2026-03-04T05:06:08.000Z"),
+		]);
+
+		expect(rows.map((row) => row.tokens.input + row.tokens.cacheRead)).toEqual([
+			500, 1000,
+		]);
+		expect(rows[1]?.messageId).toBe("resp_new");
+	});
+});
+
+describe("codexSource.read: compressed rollouts", () => {
+	async function readCompressed(content: Buffer) {
+		const home = await isolatedHome();
+		vi.stubEnv("CODEX_HOME", home);
+		const dir = join(home, "sessions", "2026", "03", "04");
+		await mkdir(dir, { recursive: true });
+		const path = join(dir, `rollout-2026-03-04T05-06-07-${THREAD}.jsonl.zst`);
+		await writeFile(path, content);
+		return codexSource.read({ source: "codex", path });
+	}
+
+	it("reads a rollout Codex compressed with zstd", async () => {
+		const text = `${[sessionMeta(), record()].join("\n")}\n`;
+
+		const rows = await readCompressed(zstdCompressSync(Buffer.from(text)));
+
+		expect(rows.map((row) => row.messageId)).toEqual(["resp_1"]);
+		expect(rows[0]?.sessionId).toBe(THREAD);
+	});
+
+	it("names the session after the file with the compressed suffix dropped", async () => {
+		const text = `${record()}\n`;
+
+		const rows = await readCompressed(zstdCompressSync(Buffer.from(text)));
+
+		expect(rows[0]?.sessionId).toBe(`rollout-2026-03-04T05-06-07-${THREAD}`);
+	});
+
+	it("rejects a rollout that is not valid zstd", async () => {
+		await expect(readCompressed(Buffer.from("not zstd"))).rejects.toThrow();
+	});
+});
+
+describe("codexSource.read: pricing", () => {
+	it("prices a row at the model's own rates, input net of the cached tokens", async () => {
+		const M = 1_000_000;
+		const rows = await readLines([
+			sessionMeta(),
+			record({
+				model: "gpt-5",
+				usage: usage({
+					input_tokens: M,
+					cached_input_tokens: M / 2,
+					output_tokens: 0,
+					reasoning_output_tokens: 0,
+				}),
+			}),
+		]);
+
+		const [row] = await price(rows, {
+			cacheDir: await newCacheDir(),
+			fetch: fakeFetch(LITELLM_FIXTURE),
+			warn: () => {},
+		});
+
+		expect(row).toMatchObject({ provider: "openai", unpriced: false });
+		// 0.5M uncached at $1.25 per M plus 0.5M cached at $0.125 per M.
+		expect(row?.notionalCost).toBeCloseTo(0.5 * 1.25 + 0.5 * 0.125, 9);
+	});
+});
+
+describe("codexSource through runCli: one response in two rollouts", () => {
+	const FILES = new Map<string, StaticFile>([
+		[
+			"/index.html",
+			{ contentType: "text/html; charset=utf-8", body: Buffer.from("<html>") },
+		],
+	]);
+
+	// Drives the real discover/read of the Codex source through runCli, with the rest faked.
+	async function runOver(codexHome: string) {
+		vi.stubEnv("CODEX_HOME", codexHome);
+		const combined = combineSources([codexSource]);
+		let scanned = 0;
+		let data = "";
+		const deps: CliDeps = {
+			nodeVersion: "99.0.0",
+			readPackageJson: async () => "{}",
+			loadAssets: async () => FILES,
+			discover: combined.discover,
+			read: combined.read,
+			now: () => new Date(),
+			price: async (rows) => {
+				scanned = rows.length;
+				return rows.map((row) => ({
+					...row,
+					notionalCost: 1,
+					unpriced: false,
+				}));
+			},
+			serve: async (site) => {
+				data = site.data("30d");
+				return {
+					url: "http://127.0.0.1:1/",
+					port: 1,
+					close: async () => {},
+					closed: new Promise(() => {}),
+				};
+			},
+			openBrowser: async () => {},
+			stdout: () => {},
+			stderr: () => {},
+		};
+		const code = await runCli(["--no-open"], deps);
+		return { code, scanned, data };
+	}
+
+	it("counts a response once when a forked session copied it into a second rollout", async () => {
+		const home = await isolatedHome();
+		const today = new Date().toISOString();
+		await writeRollout(home, "original", [
+			sessionMeta({ id: "original" }),
+			record({ id: "resp_a", timestamp: today }),
+			record({ id: "resp_b", timestamp: today }),
+		]);
+		await writeRollout(home, "fork", [
+			sessionMeta({ id: "fork" }),
+			record({ id: "resp_b", timestamp: today }),
+			record({ id: "resp_c", timestamp: today }),
+		]);
+
+		const { code, scanned, data } = await runOver(home);
+
+		expect(code).toBe(EXIT_OK);
+		expect(scanned).toBe(3);
+		const days = (JSON.parse(data) as { days: { responses: number }[] }).days;
+		expect(days.reduce((n, day) => n + day.responses, 0)).toBe(3);
+	});
+});

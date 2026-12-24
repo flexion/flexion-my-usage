@@ -88,7 +88,9 @@ describe("App", () => {
 	it("shows the window's efficiency: cache hit rate, averages per response, reasoning share", async () => {
 		render(<App load={async () => PAYLOAD} />);
 		const section = await screen.findByRole("region", { name: "Efficiency" });
-		expect(within(section).getByRole("heading", { name: "Efficiency" })).toBeTruthy();
+		expect(
+			within(section).getByRole("heading", { name: "Efficiency" }),
+		).toBeTruthy();
 		expect(within(section).getByText("75.0%")).toBeTruthy();
 		expect(within(section).getByText("20.0%")).toBeTruthy();
 	});

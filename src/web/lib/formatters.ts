@@ -35,3 +35,8 @@ export function formatTokens(n: number): string {
 export function formatInt(n: number): string {
 	return (Number(n) || 0).toLocaleString("en-US");
 }
+
+/** A 0-1 ratio as a one-decimal percentage, e.g. "93.3%"; "-" for a ratio that couldn't be measured. */
+export function formatPercent(ratio: number | null): string {
+	return ratio === null ? "-" : `${(ratio * 100).toFixed(1)}%`;
+}

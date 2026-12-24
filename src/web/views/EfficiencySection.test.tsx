@@ -33,20 +33,24 @@ describe("EfficiencySection", () => {
 				reasoning: 1_000,
 			}),
 		);
-		expect(
-			within(tile("Cache hit rate")).getByText("80.0%"),
-		).toBeTruthy();
+		expect(within(tile("Cache hit rate")).getByText("80.0%")).toBeTruthy();
 		// 10,000 input-side tokens over 10 responses.
-		expect(within(tile("Avg input per response")).getByText("1.0k")).toBeTruthy();
+		expect(
+			within(tile("Avg input per response")).getByText("1.0k"),
+		).toBeTruthy();
 		// 4,000 output-side tokens (output plus reasoning) over 10 responses.
-		expect(within(tile("Avg output per response")).getByText("400")).toBeTruthy();
+		expect(
+			within(tile("Avg output per response")).getByText("400"),
+		).toBeTruthy();
 		expect(within(tile("Reasoning share")).getByText("25.0%")).toBeTruthy();
 		expect(screen.getByRole("heading", { name: "Efficiency" })).toBeTruthy();
 	});
 
 	it("names the window on each figure", () => {
 		renderSection(mix({ responses: 1, input: 5, output: 5 }));
-		expect(within(tile("Cache hit rate")).getByText(/Last 30 days/)).toBeTruthy();
+		expect(
+			within(tile("Cache hit rate")).getByText(/Last 30 days/),
+		).toBeTruthy();
 	});
 
 	it("a window with no responses gets an honest empty state: no tiles, no zeros", () => {
@@ -55,7 +59,9 @@ describe("EfficiencySection", () => {
 		);
 		expect(screen.getByRole("heading", { name: "Efficiency" })).toBeTruthy();
 		expect(
-			screen.getByText("No responses in this window, so there is no efficiency to show."),
+			screen.getByText(
+				"No responses in this window, so there is no efficiency to show.",
+			),
 		).toBeTruthy();
 		expect(screen.queryByRole("region", { name: "Cache hit rate" })).toBeNull();
 		expect(container.textContent).not.toMatch(/0\.0%|NaN/);

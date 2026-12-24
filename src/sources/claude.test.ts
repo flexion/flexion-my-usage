@@ -490,7 +490,6 @@ describe("claudeSource through runCli: one response in two transcripts", () => {
 		let data = "";
 		const deps: CliDeps = {
 			nodeVersion: "99.0.0",
-			now: () => new Date(),
 			readPackageJson: async () => "{}",
 			loadAssets: async () => FILES,
 			discover: combined.discover,

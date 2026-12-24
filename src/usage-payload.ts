@@ -46,6 +46,55 @@ export function periodTotals(days: DayBucket[]): PeriodTotals {
 }
 
 /**
+ * What the window's responses were made of: the response count and each token bucket summed over
+ * the window (myusage-gow.4). The raw sums, not rates, so the page derives its figures from one
+ * source (see efficiencyOf) and an empty window reads as `responses: 0`.
+ */
+export interface TokenMix {
+	responses: number;
+	input: number;
+	output: number;
+	reasoning: number;
+	cacheRead: number;
+	cacheWrite: number;
+}
+
+/** The Efficiency section's figures. A ratio is null when its denominator is zero. */
+export interface Efficiency {
+	/** Cache reads over all input-side tokens (fresh input, cache reads, cache writes). */
+	cacheHitRate: number | null;
+	/** Input-side tokens per response. */
+	avgInputPerResponse: number;
+	/** Output-side tokens (output plus reasoning) per response. */
+	avgOutputPerResponse: number;
+	/** Reasoning tokens over output-side tokens. */
+	reasoningShare: number | null;
+}
+
+/** `part` over `whole`, or null when there is no whole to divide by. */
+function ratio(part: number, whole: number): number | null {
+	return whole > 0 ? part / whole : null;
+}
+
+/**
+ * The window's efficiency figures, or null when it had no responses: with nothing to average
+ * over, a figure of 0 would be a claim the data can't back, so the page shows an empty state.
+ * Input-side and output-side follow pricing.ts's disjoint buckets: reasoning is billed beside
+ * output, not inside it, so both are added to get what the model generated.
+ */
+export function efficiencyOf(mix: TokenMix): Efficiency | null {
+	if (mix.responses === 0) return null;
+	const inputSide = mix.input + mix.cacheRead + mix.cacheWrite;
+	const outputSide = mix.output + mix.reasoning;
+	return {
+		cacheHitRate: ratio(mix.cacheRead, inputSide),
+		avgInputPerResponse: inputSide / mix.responses,
+		avgOutputPerResponse: outputSide / mix.responses,
+		reasoningShare: ratio(mix.reasoning, outputSide),
+	};
+}
+
+/**
  * How many of the discovered databases failed to read, and how many were discovered in total
  * (myusage-4xu.98). A per-database read failure is non-fatal - the run continues on what's left,
  * with a warning on stderr - so the page names the count itself; otherwise a browser showing a
@@ -65,6 +114,8 @@ export interface UsagePayload {
 	 * KPI tiles' change badges compare against. Totals only - the page draws no chart for it.
 	 */
 	previous: PeriodTotals;
+	/** The window's token mix, for the Efficiency section (myusage-gow.4). */
+	efficiency: TokenMix;
 	skipped: SkippedDatabases;
 }
 

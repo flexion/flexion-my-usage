@@ -655,15 +655,18 @@ describe("aggregateTokenMix", () => {
 
 	it("agrees with aggregateDaily on how many responses and tokens the window holds", () => {
 		const rows = [
-			pricedRow({ timestamp: at(2026, 9, 18), tokens: { input: 5, output: 6 } }),
+			pricedRow({
+				timestamp: at(2026, 9, 18),
+				tokens: { input: 5, output: 6 },
+			}),
 			pricedRow({ timestamp: at(2026, 9, 19), tokens: { cacheRead: 7 } }),
 		];
 		const days = aggregateDaily(rows, 3, now());
 		const total = mix(rows);
 		expect(total.responses).toBe(days.reduce((n, d) => n + d.responses, 0));
-		expect(
-			total.input + total.output + total.reasoning + total.cacheRead,
-		).toBe(days.reduce((n, d) => n + d.tokens, 0));
+		expect(total.input + total.output + total.reasoning + total.cacheRead).toBe(
+			days.reduce((n, d) => n + d.tokens, 0),
+		);
 	});
 
 	it("defaults to the 30 days ending today", () => {

@@ -317,7 +317,10 @@ describe("runCli: the happy path", () => {
 	});
 
 	it("serves an empty token mix, not a missing one, when a window has no responses", async () => {
-		const r = record({ discover: async () => [HANDLE_A], read: async () => [] });
+		const r = record({
+			discover: async () => [HANDLE_A],
+			read: async () => [],
+		});
 		expect(await runCli([], r.deps)).toBe(EXIT_OK);
 		expect(servedPayload(r).efficiency).toEqual({
 			responses: 0,

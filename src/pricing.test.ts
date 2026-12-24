@@ -1,3 +1,5 @@
+import { writeFile } from "node:fs/promises";
+import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import {
 	failingFetch,
@@ -7,7 +9,7 @@ import {
 	usageRow,
 	useTempCacheDirs,
 } from "./pricing.fixtures.js";
-import { price } from "./pricing.js";
+import { createPricer, price } from "./pricing.js";
 
 const newCacheDir = useTempCacheDirs();
 
@@ -638,5 +640,81 @@ describe("price: buckets without a published rate", () => {
 		]);
 		expect(row?.unpriced).toBe(false);
 		expect(row?.notionalCost).toBeCloseTo(1000 * 2.8e-7, 12);
+	});
+});
+
+describe("createPricer: a later pass never goes to the network", () => {
+	const rows = [usageRow({ tokens: { input: M } })];
+
+	it("prices the first pass like price() and a later one with the same table, fetching once in all", async () => {
+		const fetch = fakeFetch(LITELLM_FIXTURE);
+		// A cache folder nothing can be written to (its parent is a file): only the table held in
+		// memory survives.
+		const blocker = join(await newCacheDir(), "blocker");
+		await writeFile(blocker, "");
+		const pricer = createPricer({
+			cacheDir: join(blocker, "cache"),
+			fetch,
+			warn: () => {},
+		});
+
+		expect(await pricer.price(rows)).toMatchObject([
+			{ notionalCost: 3, unpriced: false },
+		]);
+		for (let look = 0; look < 3; look++) {
+			expect(await pricer.priceAgain(rows)).toMatchObject([
+				{ notionalCost: 3, unpriced: false },
+			]);
+		}
+		expect(fetch).toHaveBeenCalledTimes(1);
+	});
+
+	it("does not fetch on later passes when the first one found no table at all, and says nothing", async () => {
+		const fetch = failingFetch();
+		const warn = vi.fn();
+		const pricer = createPricer({ cacheDir: await newCacheDir(), fetch, warn });
+
+		expect(await pricer.price(rows)).toMatchObject([{ unpriced: true }]);
+		expect(fetch).toHaveBeenCalledTimes(1);
+		expect(warn).toHaveBeenCalledTimes(1);
+		for (let look = 0; look < 3; look++) {
+			expect(await pricer.priceAgain(rows)).toMatchObject([{ unpriced: true }]);
+		}
+		expect(fetch).toHaveBeenCalledTimes(1);
+		expect(warn).toHaveBeenCalledTimes(1);
+	});
+
+	it("prices later passes from the cache file when the first pass had no rows to price, whatever its age", async () => {
+		const cacheDir = await newCacheDir();
+		await price(rows, {
+			cacheDir,
+			fetch: fakeFetch(LITELLM_FIXTURE),
+			warn: () => {},
+		});
+		const fetch = forbiddenFetch();
+		const pricer = createPricer({ cacheDir, fetch, maxCacheAgeMs: -1 });
+
+		expect(await pricer.price([])).toEqual([]);
+		expect(await pricer.priceAgain([])).toEqual([]);
+		expect(await pricer.priceAgain(rows)).toMatchObject([
+			{ notionalCost: 3, unpriced: false },
+		]);
+		expect(fetch).not.toHaveBeenCalled();
+	});
+
+	it("tells the first pass's trouble on stderr, and a later pass's (a bad overrides file) nowhere", async () => {
+		const stderr = vi.spyOn(process.stderr, "write").mockReturnValue(true);
+		try {
+			const cacheDir = await newCacheDir();
+			const pricer = createPricer({ cacheDir, fetch: failingFetch() });
+
+			await pricer.price(rows);
+			expect(stderr).toHaveBeenCalledTimes(1);
+			await writeFile(join(cacheDir, "price-overrides.json"), "not json");
+			expect(await pricer.priceAgain(rows)).toMatchObject([{ unpriced: true }]);
+			expect(stderr).toHaveBeenCalledTimes(1);
+		} finally {
+			stderr.mockRestore();
+		}
 	});
 });

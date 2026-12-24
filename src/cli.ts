@@ -23,7 +23,11 @@ import { parsePackageVersion } from "./package-version.js";
 import type { PricedRow } from "./pricing.js";
 import type { RunningServer, Site, StaticFile } from "./server.js";
 import { dedupeRows } from "./sources/dedupe.js";
-import type { NormalizedUsageRow, SourceHandle } from "./sources/types.js";
+import type {
+	NormalizedUsageRow,
+	SourceHandle,
+	SourceReadOptions,
+} from "./sources/types.js";
 import { periodTotals, usagePayloadJson } from "./usage-payload.js";
 import { onlySource, sourcesIn } from "./usage-source.js";
 import { newestBySource } from "./usage-version.js";
@@ -41,11 +45,20 @@ export interface CliDeps {
 	/** The text of the package.json that ships with this program (see src/index.ts). */
 	readPackageJson(): Promise<string>;
 	discover(): Promise<SourceHandle[]>;
-	read(handle: SourceHandle): Promise<NormalizedUsageRow[]>;
+	read(
+		handle: SourceHandle,
+		options?: SourceReadOptions,
+	): Promise<NormalizedUsageRow[]>;
 	price(
 		rows: NormalizedUsageRow[],
 		options: { refresh: boolean; noPriceRefresh: boolean },
 	): Promise<PricedRow[]>;
+	/**
+	 * Prices what a later look at the sources found (the page's change check, myusage-gow.28):
+	 * with the table the first `price` used, never touching the network, and saying nothing on
+	 * stderr.
+	 */
+	priceAgain(rows: NormalizedUsageRow[]): Promise<PricedRow[]>;
 	/** The frontend build, keyed by URL path (see web-assets.ts); rejects when it's missing. */
 	loadAssets(): Promise<ReadonlyMap<string, StaticFile>>;
 	/** Starts serving `site` on `port` (0 = any free port) and resolves once it's listening. */
@@ -135,7 +148,10 @@ interface Scan {
  * its own entry, see ReadResult). The one scan, used for the first look at startup and for every
  * look after it (myusage-gow.28), so there is a single path from sources to rows.
  */
-async function scanSources(deps: CliDeps): Promise<Scan> {
+async function scanSources(
+	deps: CliDeps,
+	readOptions?: SourceReadOptions,
+): Promise<Scan> {
 	const handles = await deps.discover();
 	// Each handle's read is caught right here, not left to reject out of this pool: a promise that
 	// always resolves (to an ok/error result) can never abort the run its sibling reads are part
@@ -145,7 +161,7 @@ async function scanSources(deps: CliDeps): Promise<Scan> {
 		READ_CONCURRENCY,
 		async (handle): Promise<ReadResult> => {
 			try {
-				return { ok: true, rows: await deps.read(handle) };
+				return { ok: true, rows: await deps.read(handle, readOptions) };
 			} catch (error) {
 				return { ok: false, handle, error };
 			}
@@ -201,12 +217,8 @@ function snapshotOf(scan: Scan, priced: PricedRow[]): Snapshot {
 	};
 }
 
-/**
- * How a later look at the sources prices: never a network refresh (the page asks every minute;
- * a price table is not worth fetching that often), and an old cached table is served as it is.
- * The first look at startup is the one that honours --refresh-prices and the age check.
- */
-const RESCAN_PRICE_OPTIONS = { refresh: false, noPriceRefresh: true } as const;
+/** A later look's one-line notes (a skipped row, say) go nowhere: the first look already said them. */
+const SAY_NOTHING: SourceReadOptions = { warn: () => {} };
 
 /**
  * Runs the CLI end to end and resolves with the process exit code. Never rejects: every failure
@@ -338,22 +350,20 @@ export async function runCli(
 		// holds the same rows, so a page that sees the version move and refetches gets them. A look
 		// that fails - a source that can't be read, a price table that throws - leaves the last
 		// good snapshot in place and is told on stderr once per distinct reason, never repeated
-		// every minute and never fatal to the server.
+		// every minute and never fatal to the server. A look never goes to the network: it prices
+		// with the table the first look used (deps.priceAgain).
 		let rescanning: Promise<void> | undefined;
 		let lastFailure: string | undefined;
 		const rescan = async (): Promise<void> => {
 			try {
-				const again = await scanSources(deps);
+				const again = await scanSources(deps, SAY_NOTHING);
 				if (everyReadFailed(again)) {
 					const reasons = failedReads(again).map((f) => errorMessage(f.error));
 					throw new Error(
 						`every discovered database failed to read: ${reasons.join("; ")}`,
 					);
 				}
-				snapshot = snapshotOf(
-					again,
-					await deps.price(again.rows, RESCAN_PRICE_OPTIONS),
-				);
+				snapshot = snapshotOf(again, await deps.priceAgain(again.rows));
 				lastFailure = undefined;
 			} catch (error) {
 				const message = errorMessage(error);

@@ -3,7 +3,7 @@ import { readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import { openBrowser, spawnDetached } from "./browser.js";
 import { runCli } from "./cli.js";
-import { price } from "./pricing.js";
+import { createPricer } from "./pricing.js";
 import { LOOPBACK_HOST, startServer } from "./server.js";
 import { claudeSource } from "./sources/claude.js";
 import { codexSource } from "./sources/codex.js";
@@ -12,6 +12,7 @@ import { opencodeSource } from "./sources/opencode.js";
 import { loadStaticFiles } from "./web-assets.js";
 
 const sources = combineSources([opencodeSource, claudeSource, codexSource]);
+const pricer = createPricer();
 
 // Composition root, and nothing else: hands the real world - process, the opencode, Claude Code and Codex CLI readers, the
 // price table, the frontend build, a node:http server, a browser launcher - to runCli
@@ -29,8 +30,9 @@ process.exitCode = await runCli(process.argv.slice(2), {
 	readPackageJson: () =>
 		readFile(new URL("../package.json", import.meta.url), "utf8"),
 	discover: () => sources.discover(),
-	read: (handle) => sources.read(handle),
-	price: (rows, options) => price(rows, options),
+	read: (handle, options) => sources.read(handle, options),
+	price: (rows, options) => pricer.price(rows, options),
+	priceAgain: (rows) => pricer.priceAgain(rows),
 	// dist/web/, next to this file once built (see vite.web.config.ts). Run from source (tsx on
 	// src/index.ts) this would point at src/web/ - the frontend's unbuilt source, which a browser
 	// can't run - so `yarn dev` builds and runs dist/ instead.

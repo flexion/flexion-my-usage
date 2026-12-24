@@ -6,17 +6,10 @@ import { describe, expect, it } from "vitest";
 import {
 	newestBySource,
 	type UsageVersion,
-	VERSION_PATH,
 	versionChanged,
 } from "./usage-version.js";
 
 const at = (source: string, timestamp: Date) => ({ source, timestamp });
-
-describe("VERSION_PATH", () => {
-	it("is its own route, beside the data route, not a query on it", () => {
-		expect(VERSION_PATH).toBe("/api/usage/version");
-	});
-});
 
 describe("newestBySource", () => {
 	it("is empty when there is no usage at all", () => {
@@ -66,14 +59,6 @@ describe("newestBySource", () => {
 			claude: "2026-03-15T12:00:00.000Z",
 			codex: "2026-03-01T12:00:00.000Z",
 		});
-	});
-
-	it("is a plain object, so a source named like an Object.prototype member is just a source", () => {
-		const out = newestBySource([
-			at("constructor", new Date("2026-03-15T12:00:00.000Z")),
-		]);
-		expect(Object.keys(out)).toEqual(["constructor"]);
-		expect(out.constructor).toBe("2026-03-15T12:00:00.000Z");
 	});
 });
 

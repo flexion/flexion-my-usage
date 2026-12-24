@@ -343,7 +343,6 @@ export function App({
 			: null;
 	useScrollToHash(state.status === "ready");
 	const loadVersion = live?.loadVersion;
-	const env = live?.env;
 	// The reading the payload on show is at least as new as, and when the page last took in usage
 	// (and what the clock said at the last check, so the line keeps ageing when a check finds
 	// nothing or fails).
@@ -361,12 +360,15 @@ export function App({
 		setState({ status: "loading" });
 		// With live refresh, the baseline reading is taken BEFORE the payload, so usage that lands
 		// in between shows up as a change at the next check instead of being missed: the payload is
-		// never older than the reading it is compared against. A baseline that can't be had is no
-		// reading, and the first check refetches.
+		// never older than the reading it is compared against. It is taken once, for the page's
+		// first load (a check asks the server to look at the sources again, which is not worth
+		// doing at every window or source the reader picks): readings are compared by difference,
+		// so a later payload that is newer than the reading is at worst refetched once. A baseline
+		// that can't be had is no reading, and the first check refetches.
 		const answer = async () => ({
 			version:
-				loadVersion === undefined
-					? null
+				loadVersion === undefined || known.current !== null
+					? known.current
 					: await loadVersion().catch(() => null),
 			payload: await load(selection, requestedSource),
 		});
@@ -403,7 +405,8 @@ export function App({
 	// a check always asks for the window and source being shown now, and an answer to one the
 	// reader has since left is dropped.
 	useEffect(() => {
-		if (env === undefined || loadVersion === undefined || !ready) return;
+		if (live === undefined || !ready) return;
+		const { env, loadVersion } = live;
 		let active = true;
 		let checking = false;
 		const refresh = async (): Promise<void> => {
@@ -441,7 +444,7 @@ export function App({
 			active = false;
 			stop();
 		};
-	}, [env, loadVersion, load, ready, selection, requestedSource, now]);
+	}, [live, load, ready, selection, requestedSource, now]);
 	return (
 		<main
 			style={{

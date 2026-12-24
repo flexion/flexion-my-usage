@@ -49,6 +49,24 @@ describe("combineSources", () => {
 		]);
 	});
 
+	it("passes the caller's read options on to the source that reads", async () => {
+		const warn = () => {};
+		let given: unknown;
+		const combined = combineSources([
+			{
+				...fakeSource("one", []),
+				read: async (_handle, options) => {
+					given = options;
+					return [];
+				},
+			},
+		]);
+
+		await combined.read({ source: "one", path: "/x" }, { warn });
+
+		expect(given).toEqual({ warn });
+	});
+
 	it("rejects a handle no source owns", async () => {
 		const combined = combineSources([fakeSource("one", [])]);
 		const stray: SourceHandle = { source: "nope", path: "/x" };

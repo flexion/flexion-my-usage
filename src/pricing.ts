@@ -136,17 +136,32 @@ export async function price(
 ): Promise<PricedRow[]> {
 	if (rows.length === 0) return [];
 	const warn = safeWarn(options.warn ?? defaultWarn);
+	return pricedWith(rows, await tryLoadTable(options, warn), options, warn);
+}
 
-	let table: PriceTable | undefined;
+/** The price table, or undefined; never throws (loadPriceTable reports its own failures). */
+async function tryLoadTable(
+	options: LoadOptions,
+	warn: Warn,
+): Promise<PriceTable | undefined> {
 	try {
-		table = await loadPriceTable(options, warn);
+		return await loadPriceTable(options, warn);
 	} catch (error) {
 		// loadPriceTable reports its own failures; this is the never-throw backstop.
 		warn(
 			`my-usage: price table unavailable (${describeError(error)}); rows will show as unpriced`,
 		);
+		return undefined;
 	}
+}
 
+/** `rows` priced against `table` (when there is one) and the local overrides file. */
+async function pricedWith(
+	rows: NormalizedUsageRow[],
+	table: PriceTable | undefined,
+	options: LoadOptions,
+	warn: Warn,
+): Promise<PricedRow[]> {
 	let overrides: PriceOverrides = new Map();
 	try {
 		overrides = await loadPriceOverrides(resolveOptionsCacheDir(options), warn);
@@ -179,4 +194,38 @@ export async function price(
 			? { ...priced, priceLabel: FIRST_PARTY_FALLBACK_LABEL }
 			: priced;
 	});
+}
+
+const silent: Warn = () => {};
+
+/**
+ * Pricing for a run that looks at the sources more than once (the page's change check re-reads
+ * them every minute): the first pass loads the price table the way `price` does, and every later
+ * pass prices with that same table and never goes to the network - not for a refresh, not for an
+ * old cache, not for a table that could not be had the first time. A later pass with no table
+ * from the first one (nothing to price then, or no table to be had) looks only at the cache file,
+ * whatever its age. Later passes say nothing on stderr: the first one already did.
+ */
+export function createPricer(base: PriceOptions = {}): {
+	price(
+		rows: NormalizedUsageRow[],
+		options?: PriceOptions,
+	): Promise<PricedRow[]>;
+	priceAgain(rows: NormalizedUsageRow[]): Promise<PricedRow[]>;
+} {
+	let table: PriceTable | undefined;
+	return {
+		async price(rows, options = {}) {
+			if (rows.length === 0) return [];
+			const given = { ...base, ...options };
+			const warn = safeWarn(given.warn ?? defaultWarn);
+			table = await tryLoadTable(given, warn);
+			return pricedWith(rows, table, given, warn);
+		},
+		async priceAgain(rows) {
+			if (rows.length === 0) return [];
+			table ??= await tryLoadTable({ ...base, offline: true }, silent);
+			return pricedWith(rows, table, base, silent);
+		},
+	};
 }

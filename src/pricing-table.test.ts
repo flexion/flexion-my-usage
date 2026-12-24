@@ -557,6 +557,40 @@ describe("loadPriceTable: a cache hit makes no network calls, even with a proxy 
 // decisive, no-real-time-dependency approach the "isCacheStale: the age/max-age boundary" suite
 // above already relies on - so these tests isolate `noPriceRefresh` itself rather than
 // re-proving staleness detection.
+describe("loadPriceTable: offline never touches the network", () => {
+	it("serves a stale cache, even with refresh asked for, and never fetches or warns", async () => {
+		const cacheDir = await newCacheDir();
+		await loadPriceTable(
+			{ cacheDir, fetch: fakeFetch(LITELLM_FIXTURE) },
+			vi.fn(),
+		);
+
+		const fetch = forbiddenFetch();
+		const warn = vi.fn();
+		const table = await loadPriceTable(
+			{ cacheDir, fetch, maxCacheAgeMs: -1, refresh: true, offline: true },
+			warn,
+		);
+
+		expect(table?.size).toBeGreaterThan(0);
+		expect(fetch).not.toHaveBeenCalled();
+		expect(warn).not.toHaveBeenCalled();
+	});
+
+	it("answers undefined, with no fetch and no warning, when there is no cache", async () => {
+		const fetch = forbiddenFetch();
+		const warn = vi.fn();
+		const table = await loadPriceTable(
+			{ cacheDir: await newCacheDir(), fetch, offline: true },
+			warn,
+		);
+
+		expect(table).toBeUndefined();
+		expect(fetch).not.toHaveBeenCalled();
+		expect(warn).not.toHaveBeenCalled();
+	});
+});
+
 describe("loadPriceTable: noPriceRefresh suppresses the staleness check", () => {
 	it("serves a stale cache with zero fetch attempts when noPriceRefresh is set", async () => {
 		const cacheDir = await newCacheDir();

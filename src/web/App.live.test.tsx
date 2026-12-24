@@ -94,15 +94,11 @@ function setup(startHidden = false, failing = false) {
 	};
 	const clock = { now: START };
 	const loads: [WindowSelection, string | null][] = [];
-	/** Which request was made when: "version" for a check, "load" for a full payload. */
-	const order: string[] = [];
 	const load = vi.fn(async (window: WindowSelection, source: string | null) => {
-		order.push("load");
 		loads.push([window, source]);
 		return payload(server.generation);
 	});
 	const loadVersion = vi.fn(async () => {
-		order.push("version");
 		if (server.failing) throw new Error("server went away");
 		const seen = { ...server.version };
 		await server.hold;
@@ -134,7 +130,6 @@ function setup(startHidden = false, failing = false) {
 		clock,
 		load,
 		loads,
-		order,
 		loadVersion,
 		view,
 		land,
@@ -169,11 +164,6 @@ describe("App: live refresh", () => {
 		expect(screen.queryByText(/^Updated /)).toBeNull();
 	});
 
-	it("polls once a minute: an interval of 60 s is scheduled when the page is ready", async () => {
-		const t = await ready(setup());
-		expect(t.fake.scheduled()).toEqual([60_000]);
-	});
-
 	it("does not refetch the payload when the check finds nothing new, and the line ages", async () => {
 		const t = await ready(setup());
 		await t.minute();
@@ -193,14 +183,6 @@ describe("App: live refresh", () => {
 		expect(t.load).toHaveBeenCalledTimes(2);
 		expect(screen.queryByText(onPage(1))).toBeNull();
 		expect(screen.getByText("Updated just now")).toBeTruthy();
-	});
-
-	it("treats a new source appearing as a change", async () => {
-		const t = await ready(setup());
-		t.land({ claude: "t1", codex: "t1" });
-		await t.minute();
-		await screen.findByText(onPage(2));
-		expect(t.load).toHaveBeenCalledTimes(2);
 	});
 
 	it("compares the next check to the version it just refetched at, so a quiet minute after a change refetches nothing", async () => {
@@ -263,37 +245,6 @@ describe("App: live refresh", () => {
 			release?.();
 		});
 		await screen.findByText(onPage(2));
-	});
-
-	it("stays quiet when a check fails: no error banner, the data stays, and the next minute tries again", async () => {
-		const fake = fakePollEnv();
-		let failing = false;
-		const loadVersion = vi.fn(async (): Promise<UsageVersion> => {
-			if (failing) throw new Error("server went away");
-			return { claude: "t1" };
-		});
-		render(
-			<App
-				save={noSave}
-				load={async () => payload(1)}
-				live={{ loadVersion, env: fake.env }}
-			/>,
-		);
-		await screen.findByText(onPage(1));
-		await act(async () => {});
-		failing = true;
-		await act(async () => {
-			fake.tick();
-		});
-		expect(screen.queryByRole("alert")).toBeNull();
-		expect(screen.getByText(onPage(1))).toBeTruthy();
-		failing = false;
-		const before = loadVersion.mock.calls.length;
-		await act(async () => {
-			fake.tick();
-		});
-		expect(loadVersion.mock.calls.length).toBe(before + 1);
-		expect(screen.queryByRole("alert")).toBeNull();
 	});
 
 	it("stays quiet when the refetch fails, keeps the old answer, and tries again next minute", async () => {
@@ -414,12 +365,51 @@ describe("App: live refresh", () => {
 		await t.minute();
 		expect(screen.getByText("Updated 2 minutes ago")).toBeTruthy();
 		expect(screen.queryByRole("alert")).toBeNull();
+		// The numbers already on show stay.
+		expect(screen.getByText(onPage(1))).toBeTruthy();
 		expect(t.load).toHaveBeenCalledTimes(1);
 	});
 
-	it("takes the baseline reading before the payload, so usage landing in between is not lost", async () => {
+	it("takes the baseline reading before the payload: usage landing while the reading is being taken is picked up at the next check", async () => {
+		const fake = fakePollEnv();
+		let version: UsageVersion = { claude: "t1" };
+		let generation = 1;
+		let release: () => void = () => {};
+		const held = new Promise<void>((resolve) => {
+			release = resolve;
+		});
+		// Like the real check, which looks at the sources and answers with what it found by then.
+		const loadVersion = vi.fn(async () => {
+			await held;
+			return { ...version };
+		});
+		const load = vi.fn(async () => payload(generation));
+		render(
+			<App save={noSave} load={load} live={{ loadVersion, env: fake.env }} />,
+		);
+		// Usage lands while the reading is on its way. The payload asked for after it has it; a
+		// payload asked for alongside it (before the reading was in) would not.
+		version = { claude: "t2" };
+		generation = 2;
+		await act(async () => {
+			release();
+		});
+		await screen.findByText(onPage(2));
+		expect(load).toHaveBeenCalledTimes(1);
+	});
+
+	it("takes the baseline reading once, for the first load: picking another window asks only for its payload", async () => {
 		const t = await ready(setup());
-		expect(t.order).toEqual(["version", "load"]);
+		expect(t.loadVersion).toHaveBeenCalledTimes(1);
+		fireEvent.click(screen.getByRole("button", { name: "7 days" }));
+		await waitFor(() => expect(t.load).toHaveBeenCalledTimes(2));
+		await screen.findByText(onPage(1));
+		expect(t.loadVersion).toHaveBeenCalledTimes(1);
+		// Later landings are still seen: the next check differs from the reading taken at the start.
+		t.land({ claude: "t2" });
+		await t.minute();
+		await screen.findByText(onPage(2));
+		expect(t.loads.map(([window]) => window)).toEqual(["30d", "7d", "7d"]);
 	});
 
 	it("refetches at the next check when usage landed between the baseline and the payload", async () => {

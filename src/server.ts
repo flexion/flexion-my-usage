@@ -70,7 +70,6 @@ export interface Site {
 	/**
 	 * The version route's body (see usage-version.ts): the newest usage timestamp per source as
 	 * JSON, after looking at the sources again, so `data` already holds whatever it reports.
-	 * Resolves, never rejects, in the real wiring; a rejection is answered with a 500.
 	 */
 	version(): Promise<string>;
 	/** The clock a custom range is checked against (its end can't be after today). */
@@ -109,7 +108,6 @@ const NOT_FOUND = "Not found\n";
 const FORBIDDEN =
 	"Forbidden: this server only answers requests addressed to localhost\n";
 const METHOD_NOT_ALLOWED = "Method not allowed\n";
-const INTERNAL_ERROR = "Internal server error\n";
 
 function textReply(
 	status: number,
@@ -184,16 +182,11 @@ export async function reply(
 			body: Buffer.from(site.data(read.selection, sourceFromSearch(search))),
 		};
 	} else if (path === VERSION_PATH) {
-		// Looks at the sources again before answering, so this waits on a scan. A failure of that
-		// is a 500, never a throw out of the request handler.
-		try {
-			file = {
-				contentType: JSON_CONTENT_TYPE,
-				body: Buffer.from(await site.version()),
-			};
-		} catch {
-			return withoutBodyForHead(method, textReply(500, INTERNAL_ERROR, {}));
-		}
+		// Looks at the sources again before answering, so this waits on a scan.
+		file = {
+			contentType: JSON_CONTENT_TYPE,
+			body: Buffer.from(await site.version()),
+		};
 	} else file = site.files.get(path === "/" ? INDEX_PATH : path);
 	if (file === undefined) return textReply(404, NOT_FOUND, {});
 	const csp: Record<string, string> = file.contentType.startsWith("text/html")

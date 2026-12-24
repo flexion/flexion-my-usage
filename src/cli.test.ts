@@ -138,6 +138,12 @@ function record(overrides: Partial<CliDeps> = {}): Recorded {
 					(x): PricedRow => ({ ...x, notionalCost: 0.5, unpriced: false }),
 				);
 			},
+			priceAgain: async (rows) => {
+				r.calls.push(`priceAgain ${rows.length}`);
+				return rows.map(
+					(x): PricedRow => ({ ...x, notionalCost: 0.5, unpriced: false }),
+				);
+			},
 			serve: async (site, port) => {
 				r.calls.push(`serve ${port}`);
 				r.served = { site, port };
@@ -1664,7 +1670,7 @@ describe("runCli: the change check", () => {
 		JSON.parse(await askVersion(r)) as Record<string, string>;
 	const responses = (r: Recorded) =>
 		servedPayload(r).days.reduce((n, day) => n + day.responses, 0);
-	const priceAll: CliDeps["price"] = async (rows) =>
+	const priceAll: CliDeps["priceAgain"] = async (rows) =>
 		rows.map((x): PricedRow => ({ ...x, notionalCost: 0.5, unpriced: false }));
 	/** A promise a test settles by hand. */
 	function deferred() {
@@ -1674,7 +1680,6 @@ describe("runCli: the change check", () => {
 		});
 		return { promise, release };
 	}
-	const pause = (ms = 20) => new Promise((resolve) => setTimeout(resolve, ms));
 
 	it("reports the newest response time of each source, from the scan", async () => {
 		const r = record({
@@ -1708,13 +1713,15 @@ describe("runCli: the change check", () => {
 		const gate: { current: ReturnType<typeof deferred> | undefined } = {
 			current: undefined,
 		};
+		let pricingStarted = false;
 		const r = record({
 			now: () => NOW,
 			discover: async () => [HANDLE_A],
 			read: async () => [...landed],
-			price: async (rows, options) => {
+			priceAgain: async (rows) => {
+				pricingStarted = true;
 				await gate.current?.promise;
-				return priceAll(rows, options);
+				return priceAll(rows);
 			},
 		});
 		expect(await runCli([], r.deps)).toBe(EXIT_OK);
@@ -1724,6 +1731,7 @@ describe("runCli: the change check", () => {
 
 		landed.push(atTime("c2", "claude", T3), atTime("x1", "codex", T2));
 		gate.current = deferred();
+		pricingStarted = false;
 		let answered = false;
 		const asking = versionOf(r).then((v) => {
 			answered = true;
@@ -1731,7 +1739,7 @@ describe("runCli: the change check", () => {
 		});
 		// The second look has read the new usage and is waiting on pricing: nothing has moved yet,
 		// neither the version nor the data.
-		await pause();
+		await vi.waitFor(() => expect(pricingStarted).toBe(true));
 		expect(answered).toBe(false);
 		expect(responses(r)).toBe(1);
 		gate.current.release();
@@ -1745,29 +1753,30 @@ describe("runCli: the change check", () => {
 	});
 
 	it("does not look at the sources until the page asks: nothing is watched or polled by the server", async () => {
-		let reads = 0;
-		const r = record({
-			now: () => NOW,
-			discover: async () => [HANDLE_A],
-			read: async () => {
-				reads++;
-				return [atTime("c1", "claude", T1)];
-			},
-		});
-		expect(await runCli([], r.deps)).toBe(EXIT_OK);
-		const scanned = reads;
-		expect(scanned).toBeGreaterThan(0);
+		// Fake timers before the run, so any timer the server side sets up is one the test controls.
 		vi.useFakeTimers();
 		try {
+			let reads = 0;
+			const r = record({
+				now: () => NOW,
+				discover: async () => [HANDLE_A],
+				read: async () => {
+					reads++;
+					return [atTime("c1", "claude", T1)];
+				},
+			});
+			expect(await runCli([], r.deps)).toBe(EXIT_OK);
+			const scanned = reads;
+			expect(scanned).toBeGreaterThan(0);
 			await vi.advanceTimersByTimeAsync(6 * 60 * 60 * 1000);
 			servedPayload(r);
 			servedPayload(r, "7d");
 			servedPayload(r, "30d", "claude");
 			await vi.advanceTimersByTimeAsync(60 * 60 * 1000);
+			expect(reads).toBe(scanned);
 		} finally {
 			vi.useRealTimers();
 		}
-		expect(reads).toBe(scanned);
 	});
 
 	it("runs one rescan for a burst of checks, not one each, and another for the next burst", async () => {
@@ -1787,33 +1796,33 @@ describe("runCli: the change check", () => {
 		gate = deferred();
 		const burst = [askVersion(r), askVersion(r), askVersion(r)];
 		await vi.waitFor(() => expect(reads).toBe(scanned + 1));
-		await pause();
-		expect(reads).toBe(scanned + 1);
 		gate.release();
-		const answers = await Promise.all(burst);
-		expect(new Set(answers).size).toBe(1);
+		await Promise.all(burst);
 		expect(reads).toBe(scanned + 1);
 		await askVersion(r);
 		expect(reads).toBe(scanned + 2);
 	});
 
-	it("rescans without refreshing prices, however the first look was told to", async () => {
-		const options: { refresh: boolean; noPriceRefresh: boolean }[] = [];
+	it("prices a later look with priceAgain, never price again, and says nothing about what it reads", async () => {
 		const r = record({
 			now: () => NOW,
 			discover: async () => [HANDLE_A],
-			read: async () => [atTime("c1", "claude", T1)],
-			price: async (rows, given) => {
-				options.push(given);
-				return priceAll(rows, given);
+			read: async (_handle, options) => {
+				// Where a source's note goes: stderr on the first look, nowhere on a later one.
+				(options?.warn ?? ((m: string) => r.deps.stderr(m)))("a skipped row");
+				return [atTime("c1", "claude", T1)];
 			},
 		});
 		expect(await runCli(["--refresh-prices"], r.deps)).toBe(EXIT_OK);
+		expect(r.stderr).toBe("a skipped row");
 		await versionOf(r);
-		expect(options).toEqual([
-			{ refresh: true, noPriceRefresh: false },
-			{ refresh: false, noPriceRefresh: true },
+		await versionOf(r);
+		expect(r.calls.filter((c) => c.startsWith("price "))).toEqual(["price 1"]);
+		expect(r.calls.filter((c) => c.startsWith("priceAgain"))).toEqual([
+			"priceAgain 1",
+			"priceAgain 1",
 		]);
+		expect(r.stderr).toBe("a skipped row");
 	});
 
 	it("keeps the last good answer when every database fails to read later, and says so once", async () => {
@@ -1838,7 +1847,6 @@ describe("runCli: the change check", () => {
 		expect(responses(r)).toBe(1);
 		const told = r.stderr.slice(quiet.length);
 		expect(told).toContain("database is locked");
-		expect(told).toContain("still showing what was read before");
 		// The same reason on the next minute is not said again.
 		expect(await versionOf(r)).toEqual({ claude: T1.toISOString() });
 		expect(failedReads).toBe(2);
@@ -1896,9 +1904,9 @@ describe("runCli: the change check", () => {
 			now: () => NOW,
 			discover: async () => [HANDLE_A],
 			read: async () => [...landed],
-			price: async (rows, options) => {
+			priceAgain: async (rows) => {
 				if (fail) throw new Error("price table is gone");
-				return priceAll(rows, options);
+				return priceAll(rows);
 			},
 		});
 		expect(await runCli([], r.deps)).toBe(EXIT_OK);

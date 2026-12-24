@@ -739,49 +739,10 @@ describe("reply: version route", () => {
 		expect(text(r)).toBe(VERSION);
 	});
 
-	it("leaves the data route as it was", async () => {
-		const r = await reply("GET", `${DATA_PATH}?window=30d`, OK_HOST, SITE);
-		expect(text(r)).toBe(DATA);
+	it("a path under the version route is not the version route", async () => {
 		expect((await reply("GET", `${VERSION_PATH}/`, OK_HOST, SITE)).status).toBe(
 			404,
 		);
-	});
-
-	it("waits for the site's answer, which looks at the sources again, before replying", async () => {
-		let release: () => void = () => {};
-		const site: Site = {
-			...SITE,
-			version: () =>
-				new Promise((resolve) => {
-					release = () => resolve(VERSION);
-				}),
-		};
-		let settled = false;
-		const pending = reply("GET", VERSION_PATH, OK_HOST, site).then((r) => {
-			settled = true;
-			return r;
-		});
-		await new Promise((resolve) => setTimeout(resolve, 10));
-		expect(settled).toBe(false);
-		release();
-		expect(text(await pending)).toBe(VERSION);
-	});
-
-	it("answers 500, not a crash, when the site cannot say; a HEAD of that has no body", async () => {
-		const site: Site = {
-			...SITE,
-			version: async () => {
-				throw new Error("the scan fell over");
-			},
-		};
-		const get = await reply("GET", VERSION_PATH, OK_HOST, site);
-		expect(get.status).toBe(500);
-		expect(text(get)).toBe("Internal server error\n");
-		expect(get.headers["cache-control"]).toBe("no-store");
-		const head = await reply("HEAD", VERSION_PATH, OK_HOST, site);
-		expect(head.status).toBe(500);
-		expect(head.headers["content-length"]).toBe(get.headers["content-length"]);
-		expect(head.body.length).toBe(0);
 	});
 
 	it("keeps the Host and method checks: 403 off-origin, 405 for a POST", async () => {

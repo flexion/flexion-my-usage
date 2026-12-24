@@ -91,6 +91,12 @@ export interface LoadOptions {
 	 * forever once it passes `maxCacheAgeMs`.
 	 */
 	noPriceRefresh?: boolean;
+	/**
+	 * Never touch the network: the cached table is served whatever its age (`refresh` and the age
+	 * check are not consulted), and with no usable cache the answer is undefined, without a
+	 * warning. For a caller that looks again and again and must not fetch on any of those looks.
+	 */
+	offline?: boolean;
 	/** Fetch timeout in milliseconds. */
 	timeoutMs?: number;
 	/** Maximum accepted response size in bytes. */
@@ -432,6 +438,7 @@ export async function loadPriceTable(
 		cachePath,
 		options.maxBytes ?? DEFAULT_MAX_BYTES,
 	);
+	if (options.offline) return cached?.table;
 	const stale =
 		cached !== undefined &&
 		!options.noPriceRefresh &&

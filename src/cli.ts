@@ -371,11 +371,13 @@ export async function runCli(
 				const allFailedAgain = everyReadFailed(again);
 				// What the failed databases said before is not said again, and one that read in
 				// between is forgotten, so it is told if it fails again. When every database failed
-				// the thrown reason below carries them all.
+				// the thrown reason below carries their messages but not their paths, so that look
+				// tells nothing per database and leaves the told set alone: a database still failing
+				// once the others read again is named then, unless it was named before.
 				if (!allFailedAgain) {
 					for (const line of lines) if (!toldReads.has(line)) deps.stderr(line);
+					toldReads = new Set(lines);
 				}
-				toldReads = new Set(lines);
 				if (allFailedAgain) {
 					const reasons = failedReads(again).map((f) => errorMessage(f.error));
 					throw new Error(

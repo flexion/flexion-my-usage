@@ -1854,6 +1854,9 @@ describe("runCli: the change check", () => {
 		expect(responses(r)).toBe(1);
 		const told = r.stderr.slice(quiet.length);
 		expect(told).toContain("database is locked");
+		// One line for the one reason: nothing is said again per database.
+		expect(told).not.toMatch(/continuing with what's left/);
+		expect(told.trimEnd().split("\n")).toHaveLength(1);
 		// The same reason on the next minute is not said again.
 		expect(await versionOf(r)).toEqual({ claude: T1.toISOString() });
 		expect(failedReads).toBe(2);
@@ -1936,5 +1939,46 @@ describe("runCli: the change check", () => {
 		broken = true;
 		await versionOf(r);
 		expect(r.stderr.slice(quiet.length)).toBe(told + told);
+	});
+
+	it("does not repeat a database the startup scan already named", async () => {
+		const r = record({
+			now: () => NOW,
+			discover: async () => [HANDLE_A, HANDLE_B],
+			read: async (handle) => {
+				if (handle === HANDLE_B) throw new Error("database is locked");
+				return [atTime("a1", "claude", T1)];
+			},
+		});
+		expect(await runCli([], r.deps)).toBe(EXIT_OK);
+		const told = r.stderr;
+		expect(told).toContain(HANDLE_B.path);
+		await versionOf(r);
+		await versionOf(r);
+		expect(r.stderr).toBe(told);
+	});
+
+	it("names a database that failed along with all the others once the others read again", async () => {
+		let mode: "ok" | "all" | "partial" = "ok";
+		const r = record({
+			now: () => NOW,
+			discover: async () => [HANDLE_A, HANDLE_B],
+			read: async (handle) => {
+				if (mode === "all" || (mode === "partial" && handle === HANDLE_B))
+					throw new Error("database is locked");
+				return [atTime(handle === HANDLE_A ? "a1" : "b1", "claude", T1)];
+			},
+		});
+		expect(await runCli([], r.deps)).toBe(EXIT_OK);
+		mode = "all";
+		await versionOf(r);
+		expect(r.stderr).not.toContain(HANDLE_B.path);
+		mode = "partial";
+		await versionOf(r);
+		expect(servedPayload(r).skipped).toEqual({ skipped: 1, total: 2 });
+		expect(r.stderr).toContain(HANDLE_B.path);
+		const told = r.stderr;
+		await versionOf(r);
+		expect(r.stderr).toBe(told);
 	});
 });

@@ -68,6 +68,21 @@ describe("loadUsage", () => {
 		]);
 	});
 
+	it("asks for a custom range by its two days, then the source", async () => {
+		const requested: string[] = [];
+		const fetchImpl = async (url: string) => {
+			requested.push(url);
+			return new Response(JSON.stringify(PAYLOAD));
+		};
+		const range = { from: "2026-03-01", to: "2026-03-10" };
+		await loadUsage(fetchImpl, range);
+		await loadUsage(fetchImpl, range, "a&b c");
+		expect(requested).toEqual([
+			"/api/usage.json?window=custom&from=2026-03-01&to=2026-03-10",
+			"/api/usage.json?window=custom&from=2026-03-01&to=2026-03-10&source=a%26b%20c",
+		]);
+	});
+
 	it("rejects on a non-2xx status, naming it", async () => {
 		await expect(
 			loadUsage(

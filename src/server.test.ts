@@ -18,7 +18,7 @@ import {
 	type Site,
 	startServer,
 } from "./server.js";
-import type { UsageWindow } from "./usage-window.js";
+import type { DateRange, UsageWindow } from "./usage-window.js";
 
 // Non-ASCII on purpose: content-length must be the byte length, not the character count.
 const HTML =
@@ -557,5 +557,152 @@ describe("startServer", () => {
 		signals.emit("SIGINT");
 		await server.close();
 		await server.closed;
+	});
+});
+
+// Custom date range (myusage-gow.27): `window=custom&from=YYYY-MM-DD&to=YYYY-MM-DD` on the data
+// route. A good range reaches the payload as the range; a bad one is a 400 that says why, so a
+// hand-edited link is told rather than silently shown some other window.
+describe("reply: custom date range", () => {
+	type Asked = [UsageWindow | DateRange, string | null];
+	// Records what the route asked the payload for, and answers with it as JSON.
+	function recordingSite(now?: () => Date): { site: Site; asked: Asked[] } {
+		const asked: Asked[] = [];
+		const site: Site = {
+			files: SITE.files,
+			data: (window, source) => {
+				asked.push([window, source]);
+				return JSON.stringify({ window, source });
+			},
+			...(now ? { now } : {}),
+		};
+		return { site, asked };
+	}
+	const march15 = () => new Date(2026, 2, 15, 22, 30);
+	const range = (query: string) => `${DATA_PATH}?${query}`;
+
+	it("hands a good range to the payload, with the source", () => {
+		const { site, asked } = recordingSite(march15);
+		const r = reply(
+			"GET",
+			range("window=custom&from=2026-03-01&to=2026-03-10"),
+			OK_HOST,
+			site,
+		);
+		expect(r.status).toBe(200);
+		expect(r.headers["content-type"]).toBe("application/json; charset=utf-8");
+		expect(asked).toEqual([[{ from: "2026-03-01", to: "2026-03-10" }, null]]);
+		reply(
+			"GET",
+			range("source=claude&window=custom&from=2026-03-01&to=2026-03-01"),
+			OK_HOST,
+			site,
+		);
+		expect(asked.at(-1)).toEqual([
+			{ from: "2026-03-01", to: "2026-03-01" },
+			"claude",
+		]);
+	});
+
+	it("takes today from the real clock when the site has none", () => {
+		const { site, asked } = recordingSite();
+		const r = reply(
+			"GET",
+			range("window=custom&from=2020-01-01&to=2020-01-10"),
+			OK_HOST,
+			site,
+		);
+		expect(r.status).toBe(200);
+		expect(asked).toEqual([[{ from: "2020-01-01", to: "2020-01-10" }, null]]);
+		// Far enough ahead that no real clock has reached it.
+		expect(
+			reply(
+				"GET",
+				range("window=custom&from=2999-01-01&to=2999-01-10"),
+				OK_HOST,
+				site,
+			).status,
+		).toBe(400);
+	});
+
+	it.each([
+		["an end before the start", "from=2026-03-10&to=2026-03-01", /before/i],
+		["more than a year", "from=2025-03-14&to=2026-03-15", /year/i],
+		["an end in the future", "from=2026-03-10&to=2026-03-16", /future/i],
+		["a start that is not a date", "from=yesterday&to=2026-03-10", /start/i],
+		["an impossible day", "from=2026-02-30&to=2026-03-10", /start/i],
+		["an end that is not a date", "from=2026-03-01&to=soon", /end/i],
+		["no start", "to=2026-03-10", /start/i],
+		["no end", "from=2026-03-01", /end/i],
+		["neither date", "", /YYYY-MM-DD/],
+	])("%s is a 400 that says why, and reads no data", (_name, dates, why) => {
+		const { site, asked } = recordingSite(march15);
+		const r = reply(
+			"GET",
+			range(`window=custom${dates ? `&${dates}` : ""}`),
+			OK_HOST,
+			site,
+		);
+		expect(r.status).toBe(400);
+		expect(r.headers["content-type"]).toBe("text/plain; charset=utf-8");
+		expect(r.headers["cache-control"]).toBe("no-store");
+		expect(r.headers["content-length"]).toBe(String(r.body.length));
+		expect(text(r)).toMatch(why);
+		expect(asked).toEqual([]);
+	});
+
+	it("a HEAD of a bad range is the same 400 with no body", () => {
+		const { site } = recordingSite(march15);
+		const url = range("window=custom&from=2026-03-10&to=2026-03-01");
+		const get = reply("GET", url, OK_HOST, site);
+		const head = reply("HEAD", url, OK_HOST, site);
+		expect(head.status).toBe(400);
+		expect(head.headers["content-length"]).toBe(get.headers["content-length"]);
+		expect(head.body.length).toBe(0);
+	});
+
+	it("ignores from and to unless the window is custom", () => {
+		const { site, asked } = recordingSite(march15);
+		reply("GET", range("window=7d&from=junk&to=junk"), OK_HOST, site);
+		reply("GET", range("from=2026-03-01&to=2026-03-10"), OK_HOST, site);
+		expect(asked).toEqual([
+			["7d", null],
+			["30d", null],
+		]);
+	});
+
+	it("a bad range from an off-origin Host is still the 403, before the range is read", () => {
+		const { site, asked } = recordingSite(march15);
+		const r = reply(
+			"GET",
+			range("window=custom&from=bad&to=bad"),
+			"evil.example",
+			site,
+		);
+		expect(r.status).toBe(403);
+		expect(asked).toEqual([]);
+	});
+
+	it("serves a custom range and explains a bad one over a real connection", async () => {
+		const { site, asked } = recordingSite(march15);
+		const running = await startServer(site, {
+			host: LOOPBACK_HOST,
+			port: 0,
+			signals: new EventEmitter(),
+		});
+		try {
+			const good = await fetch(
+				`${running.url}api/usage.json?window=custom&from=2026-03-01&to=2026-03-10`,
+			);
+			expect(good.status).toBe(200);
+			const bad = await fetch(
+				`${running.url}api/usage.json?window=custom&from=2026-03-10&to=2026-03-01`,
+			);
+			expect(bad.status).toBe(400);
+			expect(await bad.text()).toMatch(/before/i);
+			expect(asked).toHaveLength(1);
+		} finally {
+			await running.close();
+		}
 	});
 });

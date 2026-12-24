@@ -11,7 +11,7 @@ import {
 import { StrictMode } from "react";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { DayBucket, SessionTotals, UsagePayload } from "../usage-payload";
-import type { UsageWindow } from "../usage-window";
+import type { DateRange, UsageWindow } from "../usage-window";
 import { App, errorText } from "./App";
 
 beforeEach(() => {
@@ -933,7 +933,7 @@ function pressed(name: string): string | null {
 }
 
 describe("App: the time-window picker", () => {
-	it("offers 7, 30 and 90 days and month to date, with the default (30 days) selected", async () => {
+	it("offers 7, 30 and 90 days, month to date and a custom range, with the default (30 days) selected", async () => {
 		const { requested, load } = recordingLoad();
 		render(<App save={noSave} load={load} />);
 		const group = screen.getByRole("group", { name: "Time window" });
@@ -941,8 +941,9 @@ describe("App: the time-window picker", () => {
 			within(group)
 				.getAllByRole("button")
 				.map((b) => b.textContent),
-		).toEqual(["7 days", "30 days", "90 days", "Month to date"]);
+		).toEqual(["7 days", "30 days", "90 days", "Month to date", "Custom"]);
 		expect(pressed("30 days")).toBe("true");
+		expect(pressed("Custom")).toBe("false");
 		expect(pressed("7 days")).toBe("false");
 		await screen.findByRole("region", { name: "Notional Cost" });
 		expect(requested).toEqual(["30d"]);
@@ -1414,5 +1415,203 @@ describe("App: the source filter", () => {
 		fireEvent.click(screen.getByRole("button", { name: "All" }));
 		await kpiCost("$10.00");
 		expect(screen.queryByRole("alert")).toBeNull();
+	});
+});
+
+// Custom date range (myusage-gow.27): a Custom choice in the picker that opens a start and an end
+// date, kept in the URL like the fixed windows, with a bad range explained beside the fields.
+describe("App: the custom date range", () => {
+	const clock = () => new Date(2026, 2, 15, 13);
+	type Asked = UsageWindow | DateRange;
+
+	/** A load that records each request; a custom range's payload costs $11 (so it can be told apart). */
+	function rangeLoad() {
+		const requested: Asked[] = [];
+		const load = async (window: Asked) => {
+			requested.push(window);
+			return payloadFor("30d", typeof window === "string" ? COSTS[window] : 11);
+		};
+		return { requested, load };
+	}
+
+	const startField = () => screen.getByLabelText("Start date");
+	const endField = () => screen.getByLabelText("End date");
+	const fill = (from: string, to: string) => {
+		fireEvent.change(startField(), { target: { value: from } });
+		fireEvent.change(endField(), { target: { value: to } });
+	};
+	const apply = () =>
+		fireEvent.click(screen.getByRole("button", { name: "Apply" }));
+	const open = () =>
+		fireEvent.click(screen.getByRole("button", { name: "Custom" }));
+	const inline = () => screen.getByRole("alert").textContent ?? "";
+
+	it("opens a start and an end date on Custom without asking for any data yet", async () => {
+		const { requested, load } = rangeLoad();
+		render(<App save={noSave} load={load} now={clock} />);
+		await screen.findByRole("region", { name: "Notional Cost" });
+		expect(screen.queryByLabelText("Start date")).toBeNull();
+		open();
+		expect(startField()).toBeTruthy();
+		expect(endField()).toBeTruthy();
+		expect(screen.queryByRole("alert")).toBeNull();
+		expect(requested).toEqual(["30d"]);
+		expect(window.location.search).toBe("");
+	});
+
+	it("applying a good range loads it, keeps it in the URL, and every section names it", async () => {
+		const { requested, load } = rangeLoad();
+		render(<App save={noSave} load={load} now={clock} />);
+		await screen.findByRole("region", { name: "Notional Cost" });
+		open();
+		fill("2026-03-01", "2026-03-10");
+		apply();
+		await kpiCost("$11.00");
+		expect(requested).toEqual([
+			"30d",
+			{ from: "2026-03-01", to: "2026-03-10" },
+		]);
+		expect(new URLSearchParams(window.location.search).get("window")).toBe(
+			"custom",
+		);
+		expect(new URLSearchParams(window.location.search).get("from")).toBe(
+			"2026-03-01",
+		);
+		expect(new URLSearchParams(window.location.search).get("to")).toBe(
+			"2026-03-10",
+		);
+		expect(pressed("Custom")).toBe("true");
+		expect(pressed("30 days")).toBe("false");
+		const kpi = screen.getByRole("region", { name: "Notional Cost" });
+		expect(kpi.textContent).toContain("2026-03-01 to 2026-03-10");
+		const chart = screen.getByRole("region", { name: "Daily Cost" });
+		expect(chart.textContent).toContain("2026-03-01 to 2026-03-10");
+		expect(chart.textContent).not.toMatch(/Last \d+ days/);
+		expect(screen.queryByRole("alert")).toBeNull();
+	});
+
+	it("accepts a one-day range and a range ending today", async () => {
+		const { requested, load } = rangeLoad();
+		render(<App save={noSave} load={load} now={clock} />);
+		await screen.findByRole("region", { name: "Notional Cost" });
+		open();
+		fill("2026-03-15", "2026-03-15");
+		apply();
+		await kpiCost("$11.00");
+		expect(requested.at(-1)).toEqual({ from: "2026-03-15", to: "2026-03-15" });
+	});
+
+	it("starts on the range named in the URL, with the fields filled in, so a reload keeps it", async () => {
+		window.history.replaceState(
+			null,
+			"",
+			"/?window=custom&from=2026-03-01&to=2026-03-10",
+		);
+		const { requested, load } = rangeLoad();
+		render(<App save={noSave} load={load} now={clock} />);
+		await kpiCost("$11.00");
+		expect(requested).toEqual([{ from: "2026-03-01", to: "2026-03-10" }]);
+		expect(pressed("Custom")).toBe("true");
+		expect((startField() as HTMLInputElement).value).toBe("2026-03-01");
+		expect((endField() as HTMLInputElement).value).toBe("2026-03-10");
+	});
+
+	it.each([
+		["an end before the start", "2026-03-10", "2026-03-01", /before/i],
+		["more than a year", "2025-03-14", "2026-03-15", /year/i],
+		["an end in the future", "2026-03-10", "2026-03-16", /future/i],
+		["no start", "", "2026-03-10", /start/i],
+		["no end", "2026-03-01", "", /end/i],
+	])("explains %s inline and loads nothing", async (_name, from, to, why) => {
+		const { requested, load } = rangeLoad();
+		render(<App save={noSave} load={load} now={clock} />);
+		await screen.findByRole("region", { name: "Notional Cost" });
+		const entries = window.history.length;
+		open();
+		fill(from, to);
+		apply();
+		expect(inline()).toMatch(why);
+		expect(requested).toEqual(["30d"]);
+		expect(window.location.search).toBe("");
+		expect(window.history.length).toBe(entries);
+		expect(pressed("30 days")).toBe("true");
+		// What was typed stays, to be fixed in place.
+		expect((startField() as HTMLInputElement).value).toBe(from);
+		expect((endField() as HTMLInputElement).value).toBe(to);
+	});
+
+	it("takes the explanation away once the range is fixed and applied", async () => {
+		const { requested, load } = rangeLoad();
+		render(<App save={noSave} load={load} now={clock} />);
+		await screen.findByRole("region", { name: "Notional Cost" });
+		open();
+		fill("2026-03-10", "2026-03-01");
+		apply();
+		expect(inline()).toMatch(/before/i);
+		fill("2026-03-01", "2026-03-10");
+		apply();
+		await kpiCost("$11.00");
+		expect(screen.queryByRole("alert")).toBeNull();
+		expect(requested).toEqual([
+			"30d",
+			{ from: "2026-03-01", to: "2026-03-10" },
+		]);
+	});
+
+	it("explains a bad range in the URL beside its fields, loads nothing, and recovers when fixed", async () => {
+		window.history.replaceState(
+			null,
+			"",
+			"/?window=custom&from=2026-03-10&to=2026-03-01",
+		);
+		const { requested, load } = rangeLoad();
+		render(<App save={noSave} load={load} now={clock} />);
+		expect(inline()).toMatch(/before/i);
+		expect((startField() as HTMLInputElement).value).toBe("2026-03-10");
+		expect((endField() as HTMLInputElement).value).toBe("2026-03-01");
+		expect(requested).toEqual([]);
+		fill("2026-03-01", "2026-03-10");
+		apply();
+		await kpiCost("$11.00");
+		expect(requested).toEqual([{ from: "2026-03-01", to: "2026-03-10" }]);
+		expect(screen.queryByRole("alert")).toBeNull();
+	});
+
+	it("choosing a fixed window after a range refetches it and drops the range from the URL", async () => {
+		window.history.replaceState(
+			null,
+			"",
+			"/?keep=1&window=custom&from=2026-03-01&to=2026-03-10",
+		);
+		const { requested, load } = rangeLoad();
+		render(<App save={noSave} load={load} now={clock} />);
+		await kpiCost("$11.00");
+		fireEvent.click(screen.getByRole("button", { name: "7 days" }));
+		await kpiCost("$7.00");
+		expect(requested).toEqual([{ from: "2026-03-01", to: "2026-03-10" }, "7d"]);
+		expect(
+			Object.fromEntries(new URLSearchParams(window.location.search)),
+		).toEqual({ keep: "1", window: "7d" });
+		expect(pressed("Custom")).toBe("false");
+		expect(screen.queryByLabelText("Start date")).toBeNull();
+	});
+
+	it("the back button returns to the range", async () => {
+		const { requested, load } = rangeLoad();
+		render(<App save={noSave} load={load} now={clock} />);
+		await screen.findByRole("region", { name: "Notional Cost" });
+		open();
+		fill("2026-03-01", "2026-03-10");
+		apply();
+		await kpiCost("$11.00");
+		fireEvent.click(screen.getByRole("button", { name: "7 days" }));
+		await kpiCost("$7.00");
+		await act(async () => {
+			window.history.back();
+		});
+		await waitFor(() => expect(pressed("Custom")).toBe("true"));
+		await kpiCost("$11.00");
+		expect(requested.at(-1)).toEqual({ from: "2026-03-01", to: "2026-03-10" });
+		expect(pressed("Custom")).toBe("true");
 	});
 });

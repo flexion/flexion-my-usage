@@ -132,18 +132,23 @@ describe("LatencySection", () => {
 		expect(section().textContent).toContain("opencode: 5 of 5 responses");
 		expect(section().textContent).not.toMatch(/other: (0|7)/);
 		expect(section().textContent).not.toMatch(/NaN/);
-		// The one table is the models', and the other source added no row to it.
-		expect(screen.getAllByRole("table")).toHaveLength(1);
-		expect(screen.getAllByRole("row")).toHaveLength(2);
+		// No figures appear next to "other": no row for it, and nothing after its name but the note.
+		expect(section().textContent).not.toMatch(/other\s*:?\s*\d/);
+		expect(
+			screen
+				.getAllByRole("row")
+				.some((row) => row.textContent?.includes("other")),
+		).toBe(false);
 	});
 
-	it("when a source reports for none of its responses in the window, says not reported rather than 0 of N", () => {
+	it("says the figures pool every source, and that sources time a response differently", () => {
 		renderSection({
-			sources: [source("claude", 4, 0)],
-			byModel: [],
+			sources: [source("opencode", 1, 1)],
+			byModel: [model({ model: "m" })],
 		});
-		expect(section().textContent).toContain("claude: not reported");
-		expect(section().textContent).not.toContain("0 of 4");
+		expect(section().textContent).toContain("pool every source");
+		expect(section().textContent).toContain("creation to completion");
+		expect(section().textContent).toContain("last line");
 	});
 
 	it("when no source in the window has durations, says so, with no table, no zero and no percentages", () => {
@@ -159,6 +164,7 @@ describe("LatencySection", () => {
 		);
 		expect(section().textContent).toContain("claude: not reported");
 		expect(section().textContent).toContain("other: not reported");
+		expect(section().textContent).not.toContain("0 of 4");
 		expect(screen.queryByRole("table")).toBeNull();
 		expect(section().textContent).not.toMatch(/\b0 (ms|s)\b|NaN|%/);
 	});

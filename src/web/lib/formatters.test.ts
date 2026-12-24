@@ -73,12 +73,18 @@ describe("formatDuration", () => {
 		[60_000, "1 min 0 s"],
 		[90_000, "1 min 30 s"],
 		[125_400, "2 min 5 s"],
+		// Rounding that crosses a unit boundary carries into the larger unit.
+		[999.6, "1.0 s"],
+		[59_960, "1 min 0 s"],
+		[119_600, "2 min 0 s"],
 	])("%d ms reads as %s", (ms, expected) => {
 		expect(formatDuration(ms)).toBe(expected);
 	});
 
-	it("is total: a figure that is not a duration reads as 0 ms, never NaN", () => {
-		expect(formatDuration(Number.NaN)).toBe("0 ms");
-		expect(formatDuration(0)).toBe("0 ms");
+	it("reads a figure that is not a duration as not reported, like formatPercent(null)", () => {
+		expect(formatDuration(Number.NaN)).toBe("-");
+		expect(formatDuration(0)).toBe("-");
+		expect(formatDuration(-5)).toBe("-");
+		expect(formatDuration(Number.POSITIVE_INFINITY)).toBe("-");
 	});
 });

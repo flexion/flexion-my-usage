@@ -137,6 +137,38 @@ describe("price: cost model", () => {
 	});
 });
 
+describe("price: reasoningUnreported", () => {
+	// A source with no reasoning split flags its rows; pricing must carry the flag through every
+	// path it can take, since the Efficiency section reads it off the priced rows.
+	it.each([
+		["priced", { provider: "anthropic", model: "claude-sonnet-4-5" }],
+		["unpriced", { provider: "anthropic", model: "no-such-model" }],
+		[
+			"first-party fallback",
+			{ provider: "github-copilot", model: "claude-opus-5" },
+		],
+	])(
+		"keeps the flag on a %s row, and leaves it absent when the source set none",
+		async (_path, who) => {
+			const flagged = usageRow({
+				...who,
+				source: "claude",
+				messageId: "flagged",
+				tokens: { input: 10 },
+			});
+			flagged.reasoningUnreported = true;
+			const plain = usageRow({
+				...who,
+				messageId: "plain",
+				tokens: { input: 10 },
+			});
+			const [out, outPlain] = await priceWith([flagged, plain]);
+			expect(out?.reasoningUnreported).toBe(true);
+			expect(outPlain && "reasoningUnreported" in outPlain).toBe(false);
+		},
+	);
+});
+
 describe("price: warn never throws", () => {
 	it("resolves normally even when the injected warn function throws", async () => {
 		// A fetch failure with no cache is the path that reports through warn.

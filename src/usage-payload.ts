@@ -62,6 +62,8 @@ export interface TokenMix {
 	 * share toward a 0% nobody measured. See efficiencyOf.
 	 */
 	reasoningReportedOutput: number;
+	/** How many of the window's responses came from a source reporting reasoning separately. */
+	reasoningReportedResponses: number;
 	cacheRead: number;
 	cacheWrite: number;
 }
@@ -79,8 +81,15 @@ export interface Efficiency {
 	 * window is measured only where a split exists. Null when that basis is empty.
 	 */
 	reasoningShare: number | null;
-	/** False when no source in the window reports reasoning, so the page says so instead of 0%. */
+	/**
+	 * Whether any response in the window came from a source that reports reasoning separately,
+	 * independent of its token totals: a reporting source whose responses carry no output yet has
+	 * no share (null) but did report. False only when every source lacks the split, so the page
+	 * says "not reported" instead of 0%.
+	 */
 	reasoningReported: boolean;
+	/** True when some of the window's responses came from sources that don't report reasoning. */
+	reasoningPartial: boolean;
 }
 
 /** `part` over `whole`, or null when there is no whole to divide by. */
@@ -104,7 +113,8 @@ export function efficiencyOf(mix: TokenMix): Efficiency | null {
 		avgInputPerResponse: inputSide / mix.responses,
 		avgOutputPerResponse: outputSide / mix.responses,
 		reasoningShare: ratio(mix.reasoning, reasoningBasis),
-		reasoningReported: reasoningBasis > 0,
+		reasoningReported: mix.reasoningReportedResponses > 0,
+		reasoningPartial: mix.reasoningReportedResponses < mix.responses,
 	};
 }
 

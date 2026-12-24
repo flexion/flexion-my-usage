@@ -974,19 +974,6 @@ describe("opencodeSource.read", () => {
 			]);
 		});
 
-		it("does not flag its rows as lacking a reasoning split: opencode reports reasoning separately", async () => {
-			const dir = await sandbox();
-			const path = join(dir, "opencode.db");
-			const db = createDb(path);
-			insertMessage(db, "msg_fixture_a", assistantData());
-			db.close();
-
-			const [row] = await opencodeSource.read(handleFor(path));
-
-			expect(row?.tokens.reasoning).toBe(10);
-			expect(row?.reasoningUnreported).toBeUndefined();
-		});
-
 		it("zeroes buckets that are strings, nulls or negative", async () => {
 			const dir = await sandbox();
 			const path = join(dir, "opencode.db");

@@ -617,6 +617,7 @@ describe("aggregateTokenMix", () => {
 			output: 0,
 			reasoning: 0,
 			reasoningReportedOutput: 0,
+			reasoningReportedResponses: 0,
 			cacheRead: 0,
 			cacheWrite: 0,
 		});
@@ -640,6 +641,7 @@ describe("aggregateTokenMix", () => {
 			output: 34,
 			reasoning: 68,
 			reasoningReportedOutput: 34,
+			reasoningReportedResponses: 2,
 			cacheRead: 8,
 			cacheWrite: 128,
 		});
@@ -661,6 +663,18 @@ describe("aggregateTokenMix", () => {
 		expect(total.output).toBe(1010);
 		expect(total.reasoning).toBe(5);
 		expect(total.reasoningReportedOutput).toBe(10);
+		expect(total.reasoningReportedResponses).toBe(1);
+		expect(total.responses).toBe(2);
+	});
+
+	it("counts a reporting source's input-only responses as reporting, though they carry no output", () => {
+		const total = mix([
+			pricedRow({ timestamp: at(2026, 9, 17), tokens: { input: 10 } }),
+			pricedRow({ timestamp: at(2026, 9, 18), tokens: { input: 20 } }),
+		]);
+		expect(total.reasoningReportedResponses).toBe(2);
+		expect(total.reasoningReportedOutput).toBe(0);
+		expect(total.reasoning).toBe(0);
 	});
 
 	it("leaves out responses before the window's first local day and after today", () => {

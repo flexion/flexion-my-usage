@@ -12,6 +12,7 @@ const mix = (over: Partial<TokenMix>): TokenMix => ({
 	output: 0,
 	reasoning: 0,
 	reasoningReportedOutput: 0,
+	reasoningReportedResponses: 0,
 	cacheRead: 0,
 	cacheWrite: 0,
 	...over,
@@ -33,6 +34,7 @@ describe("EfficiencySection", () => {
 				output: 3_000,
 				reasoning: 1_000,
 				reasoningReportedOutput: 3_000,
+				reasoningReportedResponses: 10,
 			}),
 		);
 		expect(within(tile("Cache hit rate")).getByText("80.0%")).toBeTruthy();
@@ -84,13 +86,14 @@ describe("EfficiencySection", () => {
 				input: 100,
 				output: 50,
 				reasoningReportedOutput: 50,
+				reasoningReportedResponses: 2,
 			}),
 		);
 		expect(within(tile("Cache hit rate")).getByText("0.0%")).toBeTruthy();
 		expect(within(tile("Reasoning share")).getByText("0.0%")).toBeTruthy();
 	});
 
-	it("says reasoning is not reported, rather than 0.0%, when the output came from a source with no reasoning split", () => {
+	it("says reasoning is not reported, rather than 0.0%, when every response came from a source with no reasoning split", () => {
 		// Claude Code counts thinking tokens inside output, so its reasoning is always 0.
 		renderSection(
 			mix({
@@ -99,6 +102,7 @@ describe("EfficiencySection", () => {
 				output: 8_000,
 				reasoning: 0,
 				reasoningReportedOutput: 0,
+				reasoningReportedResponses: 0,
 			}),
 		);
 		const share = tile("Reasoning share");
@@ -111,18 +115,38 @@ describe("EfficiencySection", () => {
 		).toBeTruthy();
 	});
 
-	it("in a mixed window, measures reasoning only over the output of sources that report it", () => {
+	it("an opencode-style window of input-only responses shows no share but does not say reasoning is not reported", () => {
+		renderSection(
+			mix({ responses: 3, input: 900, reasoningReportedResponses: 3 }),
+		);
+		const share = tile("Reasoning share");
+		expect(within(share).getByText("-")).toBeTruthy();
+		expect(share.textContent).toContain("no output yet");
+		expect(share.textContent).not.toContain("not reported");
+	});
+
+	it("a reporting source whose output-side tokens are all reasoning shows 100.0%", () => {
+		renderSection(
+			mix({ responses: 1, reasoning: 500, reasoningReportedResponses: 1 }),
+		);
+		const share = tile("Reasoning share");
+		expect(within(share).getByText("100.0%")).toBeTruthy();
+		expect(share.textContent).toContain("of output plus reasoning tokens");
+	});
+
+	it("in a mixed window, measures reasoning only over the output of sources that report it and says so", () => {
 		renderSection(
 			mix({
 				responses: 3,
 				output: 10_000,
 				reasoning: 1_000,
 				reasoningReportedOutput: 1_000,
+				reasoningReportedResponses: 1,
 			}),
 		);
 		const share = tile("Reasoning share");
 		expect(within(share).getByText("50.0%")).toBeTruthy();
 		expect(share.textContent).not.toContain("not reported");
-		expect(share.textContent).toContain("sources that report it");
+		expect(share.textContent).toContain("for sources that report it");
 	});
 });

@@ -304,6 +304,7 @@ describe("runCli: the happy path", () => {
 			output: 2,
 			reasoning: 4,
 			reasoningReportedOutput: 2,
+			reasoningReportedResponses: 2,
 			cacheRead: 8,
 			cacheWrite: 32,
 		});
@@ -317,7 +318,7 @@ describe("runCli: the happy path", () => {
 		});
 	});
 
-	it("keeps output from a source with no reasoning split out of the reasoning basis, through pricing", async () => {
+	it("keeps output from a source with no reasoning split out of the reasoning basis in the served payload", async () => {
 		const reporting = row("with-split", 0);
 		reporting.tokens = { ...reporting.tokens, output: 10, reasoning: 5 };
 		const unreporting = row("no-split", 0);
@@ -333,6 +334,7 @@ describe("runCli: the happy path", () => {
 			output: 1_010,
 			reasoning: 5,
 			reasoningReportedOutput: 10,
+			reasoningReportedResponses: 1,
 		});
 	});
 
@@ -348,6 +350,7 @@ describe("runCli: the happy path", () => {
 			output: 0,
 			reasoning: 0,
 			reasoningReportedOutput: 0,
+			reasoningReportedResponses: 0,
 			cacheRead: 0,
 			cacheWrite: 0,
 		});

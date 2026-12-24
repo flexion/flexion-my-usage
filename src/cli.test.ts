@@ -22,6 +22,8 @@ import type { NormalizedUsageRow, SourceHandle } from "./sources/types.js";
 import type { UsagePayload } from "./usage-payload.js";
 import type { UsageWindow } from "./usage-window.js";
 
+type TokenBuckets = NormalizedUsageRow["tokens"];
+
 const HANDLE_A: SourceHandle = {
 	source: "opencode",
 	path: "/data/opencode.db",
@@ -276,6 +278,55 @@ describe("runCli: the happy path", () => {
 		// ...though the 30-day window, reaching back to 14 February, still has it.
 		expect(total("30d")).toBe(20);
 		expect(total("7d")).toBe(10);
+	});
+
+	it("serves each window's token mix: responses and the five token buckets summed over its days", async () => {
+		const at = (month: number, day: number, tokens: Partial<TokenBuckets>) => {
+			const r = row(`m${month}-d${day}`, 0);
+			r.timestamp = new Date(2026, month - 1, day, 12);
+			r.tokens = { ...r.tokens, ...tokens };
+			return r;
+		};
+		const r = record({
+			now: () => new Date(2026, 2, 15, 13),
+			discover: async () => [HANDLE_A],
+			read: async () => [
+				at(3, 15, { input: 1, output: 2, reasoning: 4, cacheRead: 8 }),
+				at(3, 14, { input: 16, cacheWrite: 32 }),
+				at(3, 1, { input: 64 }), // in mtd and 30d, not 7d
+				at(2, 28, { input: 128 }), // in 30d only
+			],
+		});
+		expect(await runCli([], r.deps)).toBe(EXIT_OK);
+		expect(servedPayload(r, "7d").efficiency).toEqual({
+			responses: 2,
+			input: 17,
+			output: 2,
+			reasoning: 4,
+			cacheRead: 8,
+			cacheWrite: 32,
+		});
+		expect(servedPayload(r, "mtd").efficiency).toMatchObject({
+			responses: 3,
+			input: 81,
+		});
+		expect(servedPayload(r, "30d").efficiency).toMatchObject({
+			responses: 4,
+			input: 209,
+		});
+	});
+
+	it("serves an empty token mix, not a missing one, when a window has no responses", async () => {
+		const r = record({ discover: async () => [HANDLE_A], read: async () => [] });
+		expect(await runCli([], r.deps)).toBe(EXIT_OK);
+		expect(servedPayload(r).efficiency).toEqual({
+			responses: 0,
+			input: 0,
+			output: 0,
+			reasoning: 0,
+			cacheRead: 0,
+			cacheWrite: 0,
+		});
 	});
 
 	it("serves the totals of the previous window of the same length beside each window", async () => {

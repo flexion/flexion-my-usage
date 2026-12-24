@@ -44,6 +44,14 @@ const PAYLOAD: UsagePayload = {
 		},
 	],
 	previous: { notionalCost: 1, tokens: 400, responses: 2 },
+	efficiency: {
+		responses: 2,
+		input: 100,
+		output: 240,
+		reasoning: 60,
+		cacheRead: 300,
+		cacheWrite: 0,
+	},
 	skipped: { skipped: 0, total: 1 },
 };
 
@@ -75,6 +83,35 @@ describe("App", () => {
 		expect(screen.getByRole("table").textContent).toContain("alpha");
 		// Nothing skipped, so no callout.
 		expect(screen.queryByRole("status")).toBeNull();
+	});
+
+	it("shows the window's efficiency: cache hit rate, averages per response, reasoning share", async () => {
+		render(<App load={async () => PAYLOAD} />);
+		const section = await screen.findByRole("region", { name: "Efficiency" });
+		expect(within(section).getByRole("heading", { name: "Efficiency" })).toBeTruthy();
+		expect(within(section).getByText("75.0%")).toBeTruthy();
+		expect(within(section).getByText("20.0%")).toBeTruthy();
+	});
+
+	it("says so, rather than showing zeros, when the window has no responses", async () => {
+		render(
+			<App
+				load={async () => ({
+					...PAYLOAD,
+					efficiency: {
+						responses: 0,
+						input: 0,
+						output: 0,
+						reasoning: 0,
+						cacheRead: 0,
+						cacheWrite: 0,
+					},
+				})}
+			/>,
+		);
+		const section = await screen.findByRole("region", { name: "Efficiency" });
+		expect(section.textContent).toContain("No responses in this window");
+		expect(within(section).queryByText("0.0%")).toBeNull();
 	});
 
 	it("names skipped databases on the page itself", async () => {
@@ -122,6 +159,14 @@ function payloadFor(window: UsageWindow, cost: number): UsagePayload {
 			},
 		],
 		previous: { notionalCost: cost / 2, tokens: 10, responses: 1 },
+		efficiency: {
+			responses: 1,
+			input: 10,
+			output: 0,
+			reasoning: 0,
+			cacheRead: 0,
+			cacheWrite: 0,
+		},
 		skipped: { skipped: 0, total: 1 },
 	};
 }

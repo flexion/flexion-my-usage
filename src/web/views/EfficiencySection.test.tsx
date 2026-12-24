@@ -1,0 +1,77 @@
+// @vitest-environment jsdom
+import { cleanup, render, screen, within } from "@testing-library/react";
+import { afterEach, describe, expect, it } from "vitest";
+import type { TokenMix } from "../../usage-payload";
+import { EfficiencySection } from "./EfficiencySection";
+
+afterEach(cleanup);
+
+const mix = (over: Partial<TokenMix>): TokenMix => ({
+	responses: 0,
+	input: 0,
+	output: 0,
+	reasoning: 0,
+	cacheRead: 0,
+	cacheWrite: 0,
+	...over,
+});
+
+const renderSection = (tokenMix: TokenMix) =>
+	render(<EfficiencySection mix={tokenMix} windowLabel="Last 30 days" />);
+
+const tile = (name: string) => screen.getByRole("region", { name });
+
+describe("EfficiencySection", () => {
+	it("shows cache hit rate, average input and output per response, and reasoning share", () => {
+		renderSection(
+			mix({
+				responses: 10,
+				input: 1_000,
+				cacheRead: 8_000,
+				cacheWrite: 1_000,
+				output: 3_000,
+				reasoning: 1_000,
+			}),
+		);
+		expect(
+			within(tile("Cache hit rate")).getByText("80.0%"),
+		).toBeTruthy();
+		// 10,000 input-side tokens over 10 responses.
+		expect(within(tile("Avg input per response")).getByText("1.0k")).toBeTruthy();
+		// 4,000 output-side tokens (output plus reasoning) over 10 responses.
+		expect(within(tile("Avg output per response")).getByText("400")).toBeTruthy();
+		expect(within(tile("Reasoning share")).getByText("25.0%")).toBeTruthy();
+		expect(screen.getByRole("heading", { name: "Efficiency" })).toBeTruthy();
+	});
+
+	it("names the window on each figure", () => {
+		renderSection(mix({ responses: 1, input: 5, output: 5 }));
+		expect(within(tile("Cache hit rate")).getByText(/Last 30 days/)).toBeTruthy();
+	});
+
+	it("a window with no responses gets an honest empty state: no tiles, no zeros", () => {
+		const { container } = render(
+			<EfficiencySection mix={mix({})} windowLabel="Last 7 days" />,
+		);
+		expect(screen.getByRole("heading", { name: "Efficiency" })).toBeTruthy();
+		expect(
+			screen.getByText("No responses in this window, so there is no efficiency to show."),
+		).toBeTruthy();
+		expect(screen.queryByRole("region", { name: "Cache hit rate" })).toBeNull();
+		expect(container.textContent).not.toMatch(/0\.0%|NaN/);
+	});
+
+	it("a figure that can't be measured reads as a dash, not 0%", () => {
+		// Responses with no input-side tokens and no output-side tokens.
+		renderSection(mix({ responses: 3 }));
+		expect(within(tile("Cache hit rate")).getByText("-")).toBeTruthy();
+		expect(within(tile("Reasoning share")).getByText("-")).toBeTruthy();
+		expect(within(tile("Avg input per response")).getByText("0")).toBeTruthy();
+	});
+
+	it("a real 0% is shown as 0.0%: no cache reads against fresh input is a measurement", () => {
+		renderSection(mix({ responses: 2, input: 100, output: 50 }));
+		expect(within(tile("Cache hit rate")).getByText("0.0%")).toBeTruthy();
+		expect(within(tile("Reasoning share")).getByText("0.0%")).toBeTruthy();
+	});
+});

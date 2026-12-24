@@ -1,7 +1,9 @@
 import { describe, expect, it } from "vitest";
 import {
 	type DayBucket,
+	efficiencyOf,
 	periodTotals,
+	type TokenMix,
 	type UsagePayload,
 	usagePayloadJson,
 } from "./usage-payload.js";
@@ -27,6 +29,14 @@ describe("usagePayloadJson", () => {
 				},
 			],
 			previous: { notionalCost: 0.5, tokens: 400, responses: 1 },
+			efficiency: {
+				responses: 2,
+				input: 600,
+				output: 300,
+				reasoning: 100,
+				cacheRead: 0,
+				cacheWrite: 0,
+			},
 			skipped: { skipped: 1, total: 3 },
 		};
 		expect(JSON.parse(usagePayloadJson(payload))).toEqual(payload);
@@ -51,5 +61,58 @@ describe("periodTotals", () => {
 			tokens: 0,
 			responses: 0,
 		});
+	});
+});
+
+describe("efficiencyOf", () => {
+	const mix = (over: Partial<TokenMix>): TokenMix => ({
+		responses: 1,
+		input: 0,
+		output: 0,
+		reasoning: 0,
+		cacheRead: 0,
+		cacheWrite: 0,
+		...over,
+	});
+
+	it("is null for a window with no responses, never a row of zeros", () => {
+		expect(efficiencyOf(mix({ responses: 0 }))).toBeNull();
+	});
+
+	it("cache hit rate is cache reads over all input-side tokens: fresh input, cache reads and cache writes", () => {
+		expect(
+			efficiencyOf(mix({ input: 100, cacheRead: 600, cacheWrite: 300 }))
+				?.cacheHitRate,
+		).toBe(0.6);
+	});
+
+	it("cache hit rate is null, not zero, when there were no input-side tokens at all", () => {
+		expect(efficiencyOf(mix({ output: 50 }))?.cacheHitRate).toBeNull();
+	});
+
+	it("averages input-side tokens and output-side tokens (output plus reasoning) per response", () => {
+		const figures = efficiencyOf(
+			mix({
+				responses: 4,
+				input: 100,
+				cacheRead: 200,
+				cacheWrite: 100,
+				output: 60,
+				reasoning: 20,
+			}),
+		);
+		expect(figures?.avgInputPerResponse).toBe(100);
+		expect(figures?.avgOutputPerResponse).toBe(20);
+	});
+
+	it("reasoning share is reasoning over output-side tokens", () => {
+		expect(
+			efficiencyOf(mix({ output: 75, reasoning: 25 }))?.reasoningShare,
+		).toBe(0.25);
+	});
+
+	it("reasoning share is a real zero when the model answered with no reasoning, null when it produced nothing", () => {
+		expect(efficiencyOf(mix({ output: 10 }))?.reasoningShare).toBe(0);
+		expect(efficiencyOf(mix({ input: 10 }))?.reasoningShare).toBeNull();
 	});
 });

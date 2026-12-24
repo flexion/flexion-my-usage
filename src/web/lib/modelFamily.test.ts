@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { familyOf, groupModelFamilies } from "./modelFamily";
+import type { RankMeasure } from "./modelRanking";
 import type { ModelRow } from "./modelStacks";
 
 function row(
@@ -60,12 +61,15 @@ describe("familyOf", () => {
 });
 
 describe("groupModelFamilies", () => {
+	const group = (models: ModelRow[], measure: RankMeasure = "cost") =>
+		groupModelFamilies(models, measure);
+
 	it("is empty for no models", () => {
-		expect(groupModelFamilies([])).toEqual([]);
+		expect(group([])).toEqual([]);
 	});
 
 	it("groups versions of one family and sums their tokens, cost and unpriced tokens", () => {
-		const [family, ...rest] = groupModelFamilies([
+		const [family, ...rest] = group([
 			row("anthropic", "claude-sonnet-4-5-20250929", 3, 1_000, 10),
 			row("anthropic", "claude-sonnet-4-20250514", 1, 500, 5),
 		]);
@@ -81,7 +85,7 @@ describe("groupModelFamilies", () => {
 	});
 
 	it("sums the versions' responses too", () => {
-		const [family] = groupModelFamilies([
+		const [family] = group([
 			row("p", "claude-sonnet-4-5", 3, 10, 0, 7),
 			row("p", "claude-sonnet-4", 1, 10, 0, 5),
 		]);
@@ -89,9 +93,7 @@ describe("groupModelFamilies", () => {
 	});
 
 	it("a lone model is a family of one, with its own totals", () => {
-		const [family, ...rest] = groupModelFamilies([
-			row("p", "claude-opus-4-1", 2, 30, 3),
-		]);
+		const [family, ...rest] = group([row("p", "claude-opus-4-1", 2, 30, 3)]);
 		expect(rest).toEqual([]);
 		expect(family?.name).toBe("Claude Opus");
 		expect(family?.models).toHaveLength(1);
@@ -101,7 +103,7 @@ describe("groupModelFamilies", () => {
 	});
 
 	it("merges the same family across providers, keeping each provider's row", () => {
-		const [family] = groupModelFamilies([
+		const [family] = group([
 			row("anthropic", "claude-sonnet-4-5", 2, 100),
 			row("openrouter", "anthropic/claude-sonnet-4-5", 1, 50),
 		]);
@@ -111,7 +113,7 @@ describe("groupModelFamilies", () => {
 	});
 
 	it("orders families by total cost, even when a single model outranks each version of a bigger family", () => {
-		const families = groupModelFamilies([
+		const families = group([
 			row("anthropic", "claude-opus-4-1", 3, 10),
 			row("anthropic", "claude-sonnet-4-5", 2, 20),
 			row("anthropic", "claude-sonnet-4", 2, 20),
@@ -125,7 +127,7 @@ describe("groupModelFamilies", () => {
 	});
 
 	it("breaks a cost tie by tokens, then by name, so the order is stable", () => {
-		const byTokens = groupModelFamilies([
+		const byTokens = group([
 			row("anthropic", "claude-haiku-4-5", 0, 5),
 			row("anthropic", "claude-opus-4-1", 0, 50),
 		]);
@@ -133,7 +135,7 @@ describe("groupModelFamilies", () => {
 			"Claude Opus",
 			"Claude Haiku",
 		]);
-		const byName = groupModelFamilies([
+		const byName = group([
 			row("anthropic", "claude-sonnet-4-5", 0, 5),
 			row("anthropic", "claude-opus-4-1", 0, 5),
 		]);
@@ -141,7 +143,7 @@ describe("groupModelFamilies", () => {
 	});
 
 	it("keeps the input order of versions inside a family, even when it isn't cost order", () => {
-		const [family] = groupModelFamilies([
+		const [family] = group([
 			row("p", "claude-sonnet-4-5", 1, 1),
 			row("p", "claude-sonnet-4", 5, 1),
 			row("p", "claude-3-5-sonnet-20241022", 3, 1),
@@ -154,7 +156,7 @@ describe("groupModelFamilies", () => {
 	});
 
 	it("collects unrecognised models into one Other family, apart from known ones", () => {
-		const families = groupModelFamilies([
+		const families = group([
 			row("p", "claude-sonnet-4-5", 4, 1),
 			row("p", "mystery-a", 0, 7, 7),
 			row("p", "mystery-b", 1, 3),
@@ -170,7 +172,7 @@ describe("groupModelFamilies", () => {
 	});
 
 	it("ranks Other by cost like any family, so it can lead", () => {
-		const families = groupModelFamilies([
+		const families = group([
 			row("p", "claude-sonnet-4-5", 2, 1),
 			row("p", "gpt-5", 3, 1),
 			row("p", "grok-4", 2, 1),
@@ -187,8 +189,8 @@ describe("groupModelFamilies", () => {
 			row("p", "claude-sonnet-4-5", 5, 20, 0, 2),
 			row("p", "claude-haiku-4-5", 1, 5, 0, 30),
 		];
-		const names = (measure?: "cost" | "tokens" | "responses") =>
-			groupModelFamilies(input, measure).map((f) => f.name);
+		const names = (measure: RankMeasure = "cost") =>
+			group(input, measure).map((f) => f.name);
 		expect(names()).toEqual(["Claude Opus", "Claude Sonnet", "Claude Haiku"]);
 		expect(names("cost")).toEqual([
 			"Claude Opus",
@@ -211,7 +213,7 @@ describe("groupModelFamilies", () => {
 		const names = (
 			measure: "tokens" | "responses",
 			input: ReturnType<typeof row>[],
-		) => groupModelFamilies(input, measure).map((f) => f.name);
+		) => group(input, measure).map((f) => f.name);
 		// Equal tokens: the dearer family first.
 		expect(
 			names("tokens", [
@@ -248,7 +250,7 @@ describe("groupModelFamilies", () => {
 			row("p", "claude-opus-4-1", 1.5, 40),
 			row("p", "mystery", 0, 9, 9),
 		];
-		const families = groupModelFamilies(input);
+		const families = group(input);
 		const sum = (pick: (f: (typeof families)[number]) => number) =>
 			families.reduce((acc, f) => acc + pick(f), 0);
 		expect(sum((f) => f.tokens)).toBe(149);

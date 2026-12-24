@@ -32,12 +32,12 @@ export function familyOf(model: string): string {
 
 /**
  * Groups ranked model rows by family. Versions keep their input order; families come out by
- * the chosen measure descending (cost unless said otherwise), then cost, tokens and responses,
- * then name, so the order is stable.
+ * the chosen measure descending, then cost, tokens and responses, then name, so the order is
+ * stable.
  */
 export function groupModelFamilies(
 	models: ModelRow[],
-	measure: RankMeasure = "cost",
+	measure: RankMeasure,
 ): ModelFamily[] {
 	const families = new Map<string, ModelFamily>();
 	for (const row of models) {

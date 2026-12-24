@@ -116,8 +116,9 @@ export interface ModelRow extends ModelTotals {
 
 /**
  * Every model with usage in `days`, summed across them: the By Model table's rows, and (given a
- * single day) the day detail's. Largest cost first, then most tokens, then key - so unpriced
- * models (cost 0) still rank among themselves by volume instead of arbitrarily.
+ * single day) the day detail's. Largest cost first, then most tokens, then most responses, then
+ * key - so unpriced models (cost 0) still rank among themselves by volume instead of
+ * arbitrarily.
  */
 export function rankModels(days: DayBucket[]): ModelRow[] {
 	const rows = new Map<string, ModelRow>();

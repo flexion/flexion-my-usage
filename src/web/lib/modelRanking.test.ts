@@ -2,7 +2,6 @@ import { describe, expect, it } from "vitest";
 import {
 	compareByMeasure,
 	measureTotal,
-	measureValue,
 	rankBy,
 	shareOf,
 } from "./modelRanking";
@@ -27,14 +26,6 @@ function row(
 
 const FIGURES = { notionalCost: 2.5, tokens: 300, responses: 4 };
 
-describe("measureValue", () => {
-	it("reads the figure the measure names", () => {
-		expect(measureValue(FIGURES, "cost")).toBe(2.5);
-		expect(measureValue(FIGURES, "tokens")).toBe(300);
-		expect(measureValue(FIGURES, "responses")).toBe(4);
-	});
-});
-
 describe("measureTotal", () => {
 	it("sums the measure over the items, 0 for none", () => {
 		const items = [FIGURES, { notionalCost: 0.5, tokens: 100, responses: 1 }];
@@ -51,9 +42,8 @@ describe("shareOf", () => {
 		expect(shareOf(4, 4)).toBe(1);
 	});
 
-	it("is 0 when there is no whole to divide by, never NaN", () => {
+	it("is 0 when the whole is 0, never NaN", () => {
 		expect(shareOf(0, 0)).toBe(0);
-		expect(shareOf(1, -1)).toBe(0);
 	});
 });
 

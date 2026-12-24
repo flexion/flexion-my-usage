@@ -90,6 +90,15 @@ const sonnetAndOpus = () => [
 	row("claude-opus-4-1", 3, 20, 0, 10),
 ];
 
+// Every model moves each KPI's displayed total: leave out any one (the unpriced one included,
+// whose 6,000 tokens turn 3.45M into 3.46M) and the figure changes.
+const kpiModels = () => [
+	row("claude-opus-4-1", 4, 3_000_000, 0, 4_000),
+	row("claude-sonnet-4-5", 2, 400_000, 0, 300),
+	row("claude-sonnet-4", 1, 50_000, 0, 20),
+	row("mystery", 0, 6_000, 6_000, 1),
+];
+
 const shows = (text: string) => rowTexts().some((t) => t.includes(text));
 
 describe("ModelTableSection", () => {
@@ -106,13 +115,13 @@ describe("ModelTableSection", () => {
 		expect(document.querySelectorAll("[aria-expanded]")).toHaveLength(0);
 	});
 
-	it("shows the window's invocations and tokens as KPIs, summed over every model", () => {
-		section(sonnetAndOpus());
+	it("shows the window's invocations and tokens as KPIs, summed over every model, priced or not", () => {
+		section(kpiModels());
 		const invocations = screen.getByRole("region", { name: "Invocations" });
-		expect(invocations.textContent).toContain("19");
+		expect(invocations.textContent).toContain("4,321");
 		expect(invocations.textContent).toContain(WINDOW);
 		const tokens = screen.getByRole("region", { name: "Tokens" });
-		expect(tokens.textContent).toContain("1.5k");
+		expect(tokens.textContent).toContain("3.46M");
 		expect(tokens.textContent).toContain(WINDOW);
 	});
 
@@ -176,19 +185,26 @@ describe("ModelTableSection", () => {
 		).toEqual(["Tokens"]);
 	});
 
-	it("ranking by responses reorders families and the versions inside them, and takes the share of responses", () => {
-		section(sonnetAndOpus());
+	it("ranking by responses reorders families and, inside a family, versions that cost order puts the other way", () => {
+		section([
+			row("claude-sonnet-4-5", 4, 1_000, 0, 3),
+			row("claude-sonnet-4", 1, 500, 0, 6),
+			row("claude-opus-4-1", 3, 20, 0, 10),
+		]);
+		fireEvent.click(familyButton("Claude Sonnet"));
+		expect(bodyLabels()).toEqual([
+			"Claude Sonnet",
+			"claude-sonnet-4-5",
+			"claude-sonnet-4",
+			"claude-opus-4-1",
+		]);
 		rankBy("Responses");
 		expect(sortedColumn()).toEqual([["Responses", "descending"]]);
 		expect(table().slice(1)).toEqual([
 			["claude-opus-4-1", "10", "20", "$3.00", "52.6%"],
 			["Claude Sonnet", "9", "1.5k", "$5.00", "47.4%"],
-		]);
-		fireEvent.click(familyButton("Claude Sonnet"));
-		expect(table().slice(2)).toEqual([
-			["Claude Sonnet", "9", "1.5k", "$5.00", "47.4%"],
-			["claude-sonnet-4-5", "6", "1.0k", "$4.00", "31.6%"],
-			["claude-sonnet-4", "3", "500", "$1.00", "15.8%"],
+			["claude-sonnet-4", "6", "500", "$1.00", "31.6%"],
+			["claude-sonnet-4-5", "3", "1.0k", "$4.00", "15.8%"],
 		]);
 	});
 
@@ -215,14 +231,16 @@ describe("ModelTableSection", () => {
 	});
 
 	it("keeps the KPIs the same whichever measure ranks the table", () => {
-		section(sonnetAndOpus());
-		rankBy("Responses");
-		expect(
-			screen.getByRole("region", { name: "Invocations" }).textContent,
-		).toContain("19");
-		expect(
-			screen.getByRole("region", { name: "Tokens" }).textContent,
-		).toContain("1.5k");
+		section(kpiModels());
+		for (const measure of ["Cost", "Tokens", "Responses"] as const) {
+			rankBy(measure);
+			expect(
+				screen.getByRole("region", { name: "Invocations" }).textContent,
+			).toContain("4,321");
+			expect(
+				screen.getByRole("region", { name: "Tokens" }).textContent,
+			).toContain("3.46M");
+		}
 	});
 
 	it("draws each row's share as a bar filled to the share, and says the measure it is a share of", () => {

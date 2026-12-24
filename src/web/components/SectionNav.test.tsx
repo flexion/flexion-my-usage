@@ -18,6 +18,7 @@ describe("SectionNav", () => {
 			["Overview", "#overview"],
 			["Daily cost", "#daily-cost"],
 			["By model", "#by-model"],
+			["Needs pricing", "#needs-pricing"],
 			["Efficiency", "#efficiency"],
 		]);
 	});

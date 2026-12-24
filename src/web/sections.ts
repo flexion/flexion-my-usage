@@ -7,6 +7,7 @@ export const SECTION_IDS = {
 	overview: "overview",
 	dailyCost: "daily-cost",
 	byModel: "by-model",
+	needsPricing: "needs-pricing",
 	efficiency: "efficiency",
 } as const;
 
@@ -16,6 +17,7 @@ export const SECTIONS: readonly Section[] = [
 	{ id: SECTION_IDS.overview, label: "Overview" },
 	{ id: SECTION_IDS.dailyCost, label: "Daily cost" },
 	{ id: SECTION_IDS.byModel, label: "By model" },
+	{ id: SECTION_IDS.needsPricing, label: "Needs pricing" },
 	{ id: SECTION_IDS.efficiency, label: "Efficiency" },
 ];
 

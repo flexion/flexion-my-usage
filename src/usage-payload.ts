@@ -26,6 +26,44 @@ export interface DayBucket {
 	responses: number;
 }
 
+/** A model with usage no published rate covered, its unpriced tokens summed over the window. */
+export interface UnpricedModel {
+	provider: string;
+	model: string;
+	tokens: number;
+}
+
+/**
+ * Every model with unpriced usage anywhere in `days`, tokens summed across days, largest first
+ * (ties broken by model id, then provider). Moved here from aggregate.ts (myusage-gow.8) so the
+ * page can list them: the figures are the same, only the file changed.
+ */
+export function unpricedModels(days: DayBucket[]): UnpricedModel[] {
+	const totals = new Map<string, UnpricedModel>();
+	for (const day of days) {
+		for (const series of Object.values(day.byModel)) {
+			if (series.unpricedTokens === 0) continue;
+			const key = `${series.provider}\u0000${series.model}`;
+			const existing = totals.get(key);
+			if (existing) {
+				existing.tokens += series.unpricedTokens;
+			} else {
+				totals.set(key, {
+					provider: series.provider,
+					model: series.model,
+					tokens: series.unpricedTokens,
+				});
+			}
+		}
+	}
+	return [...totals.values()].sort(
+		(a, b) =>
+			b.tokens - a.tokens ||
+			a.model.localeCompare(b.model) ||
+			a.provider.localeCompare(b.provider),
+	);
+}
+
 /** A stretch of days' headline figures: what the KPI tiles show, summed over the days. */
 export interface PeriodTotals {
 	notionalCost: number;

@@ -9,7 +9,7 @@ import {
 	within,
 } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import type { UsagePayload } from "../usage-payload";
+import type { DayBucket, UsagePayload } from "../usage-payload";
 import type { UsageWindow } from "../usage-window";
 import { App, errorText } from "./App";
 
@@ -92,6 +92,8 @@ describe("App", () => {
 		overview: (t) => within(t).getByRole("region", { name: "Notional Cost" }),
 		"daily-cost": (t) => within(t).getByRole("heading", { name: "Daily Cost" }),
 		"by-model": (t) => within(t).getByRole("heading", { name: "By Model" }),
+		"needs-pricing": (t) =>
+			within(t).getByRole("heading", { name: "Needs pricing" }),
 		efficiency: (t) => within(t).getByRole("heading", { name: "Efficiency" }),
 	};
 
@@ -116,6 +118,7 @@ describe("App", () => {
 			"Overview",
 			"Daily cost",
 			"By model",
+			"Needs pricing",
 			"Efficiency",
 		]);
 		expect(nav.style.position).toBe("sticky");
@@ -260,6 +263,53 @@ describe("App", () => {
 		const section = await screen.findByRole("region", { name: "Efficiency" });
 		expect(section.textContent).toContain("No responses in this window");
 		expect(within(section).queryByText("0.0%")).toBeNull();
+	});
+
+	it("lists a model with no published price and its tokens, and says its cost is not counted", async () => {
+		render(
+			<App
+				load={async () => ({
+					...PAYLOAD,
+					days: [
+						{
+							...(PAYLOAD.days[0] as DayBucket),
+							byModel: {
+								"p\u0000alpha": {
+									provider: "p",
+									model: "alpha",
+									notionalCost: 1.25,
+									tokens: 400,
+									unpricedTokens: 0,
+								},
+								"gw\u0000mystery": {
+									provider: "gw",
+									model: "mystery",
+									notionalCost: 0,
+									tokens: 2_500,
+									unpricedTokens: 2_500,
+								},
+							},
+						},
+					],
+				})}
+			/>,
+		);
+		const section = await screen.findByRole("region", {
+			name: "Needs pricing",
+		});
+		expect(section.textContent).toContain("cost is not counted");
+		const rows = within(section).getAllByRole("row").slice(1);
+		expect(rows.map((row) => row.textContent)).toEqual(["mystery2.5k"]);
+	});
+
+	it("says every model has a price when none lacks one", async () => {
+		render(<App load={async () => PAYLOAD} />);
+		const section = await screen.findByRole("region", {
+			name: "Needs pricing",
+		});
+		expect(section.textContent).toContain(
+			"Every model in this window has a published price.",
+		);
 	});
 
 	it("names skipped databases on the page itself", async () => {

@@ -17,7 +17,13 @@ import {
 import { USAGE } from "./cli-args.js";
 import { NODE_FLOOR } from "./node-version.js";
 import type { PricedRow } from "./pricing.js";
-import type { RunningServer, Site, StaticFile } from "./server.js";
+import {
+	DATA_PATH,
+	type RunningServer,
+	reply,
+	type Site,
+	type StaticFile,
+} from "./server.js";
 import type { NormalizedUsageRow, SourceHandle } from "./sources/types.js";
 import type { UsagePayload } from "./usage-payload.js";
 import type { DateRange, UsageWindow } from "./usage-window.js";
@@ -916,6 +922,20 @@ describe("runCli: the happy path", () => {
 				"2026-03-10",
 			]);
 			expect(days.map((d) => d.tokens)).toEqual([8, 0, 0, 0, 0, 0, 4]);
+		});
+
+		it("checks a range's end against the clock the server was given, so a day not yet reached is a 400", async () => {
+			const r = await serve();
+			const site = r.served?.site as Site;
+			const ask = (query: string) =>
+				reply("GET", `${DATA_PATH}?${query}`, "127.0.0.1:1", site);
+			// The clock says 15 March: the 15th is today, the 20th is the future.
+			expect(ask("window=custom&from=2026-03-10&to=2026-03-15").status).toBe(
+				200,
+			);
+			const future = ask("window=custom&from=2026-03-10&to=2026-03-20");
+			expect(future.status).toBe(400);
+			expect(future.body.toString()).toMatch(/future/i);
 		});
 
 		it("serves a single day", async () => {

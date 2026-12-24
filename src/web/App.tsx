@@ -17,6 +17,7 @@ import {
 	WINDOW_OPTIONS,
 	type WindowSelection,
 } from "../usage-window";
+import { UsageRequestError } from "./api";
 import { MeasureToggle, type ToggleOption } from "./components/MeasureToggle";
 import { RangeForm } from "./components/RangeForm";
 import { SectionNav } from "./components/SectionNav";
@@ -43,7 +44,12 @@ type State =
 	| { status: "loading" }
 	/** The range in the URL can't be shown, so nothing is loading and nothing is on show. */
 	| { status: "idle" }
-	| { status: "error"; message: string }
+	| {
+			status: "error";
+			message: string;
+			/** The server answered and said no (a 4xx): it is running, so there is no hint to check. */
+			refused: boolean;
+	  }
 	| {
 			status: "ready";
 			payload: UsagePayload;
@@ -242,7 +248,9 @@ function Body({
 					borderRadius: "var(--radius-lg)",
 				}}
 			>
-				{state.message} - is the my-usage process still running?
+				{state.refused
+					? state.message
+					: `${state.message} - is the my-usage process still running?`}
 			</p>
 		);
 	}
@@ -287,6 +295,14 @@ export function App({
 	// Custom was pressed with no range applied yet: its fields are open, the data is unchanged.
 	const [opening, setOpening] = useState(false);
 	const custom = typeof selection !== "string";
+	// Whatever moves the selection (a pick, Back, Forward) puts the half-opened fields away: they
+	// were opened beside the selection that was there, not this one.
+	const selectionKey = custom ? `${selection.from}|${selection.to}` : selection;
+	const [seenKey, setSeenKey] = useState(selectionKey);
+	if (seenKey !== selectionKey) {
+		setSeenKey(selectionKey);
+		setOpening(false);
+	}
 	// The sources the last answer listed: the picker stays up while another one loads.
 	const [sources, setSources] = useState<string[]>([]);
 	// A source in the URL that nothing was read from (an old link, an edit) is all of them: the
@@ -321,7 +337,16 @@ export function App({
 				});
 			},
 			(error: unknown) => {
-				if (current) setState({ status: "error", message: errorText(error) });
+				if (current) {
+					setState({
+						status: "error",
+						message: errorText(error),
+						refused:
+							error instanceof UsageRequestError &&
+							error.status >= 400 &&
+							error.status < 500,
+					});
+				}
 			},
 		);
 		return () => {
@@ -397,7 +422,7 @@ export function App({
 			</header>
 			{(custom || opening) && (
 				<RangeForm
-					key={custom ? `${selection.from}|${selection.to}` : "new"}
+					key={custom ? selectionKey : "new"}
 					initial={custom ? selection : NO_RANGE}
 					problem={problem}
 					now={now}

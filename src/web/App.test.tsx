@@ -13,6 +13,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { DayBucket, SessionTotals, UsagePayload } from "../usage-payload";
 import type { UsageWindow, WindowSelection } from "../usage-window";
 import { App, errorText } from "./App";
+import { loadUsage } from "./api";
 
 beforeEach(() => {
 	window.history.replaceState(null, "", "/");
@@ -1127,6 +1128,7 @@ function payloadForSource(
 	source: string | null,
 	sources = ["opencode", "claude", "codex"],
 ): UsagePayload {
+	const name = typeof window === "string" ? window : "custom";
 	const known = source !== null && sources.includes(source);
 	const cost = SOURCE_COSTS[known ? source : "all"] as number;
 	const base = payloadFor(window, cost);
@@ -1674,6 +1676,193 @@ describe("App: the custom date range", () => {
 		expect(window.history.length).toBe(entries);
 		expect(screen.queryByLabelText("Loading usage")).toBeNull();
 		expect(screen.getByRole("region", { name: "Notional Cost" })).toBeTruthy();
+	});
+
+	it("applying a second range replaces the first, and back returns to the first with its dates in the fields", async () => {
+		const { requested, load } = rangeLoad();
+		render(<App save={noSave} load={load} now={clock} />);
+		await screen.findByRole("region", { name: "Notional Cost" });
+		open();
+		fill("2026-03-01", "2026-03-10");
+		apply();
+		await kpiCost("$11.00");
+		fill("2026-03-05", "2026-03-12");
+		apply();
+		await waitFor(() => expect(requested).toHaveLength(3));
+		expect(requested.at(-1)).toEqual({ from: "2026-03-05", to: "2026-03-12" });
+		expect(
+			Object.fromEntries(new URLSearchParams(window.location.search)),
+		).toEqual({ window: "custom", from: "2026-03-05", to: "2026-03-12" });
+		await act(async () => {
+			window.history.back();
+		});
+		await waitFor(() => expect(requested).toHaveLength(4));
+		expect(requested.at(-1)).toEqual({ from: "2026-03-01", to: "2026-03-10" });
+		expect(new URLSearchParams(window.location.search).get("from")).toBe(
+			"2026-03-01",
+		);
+		expect((startField() as HTMLInputElement).value).toBe("2026-03-01");
+		expect((endField() as HTMLInputElement).value).toBe("2026-03-10");
+		await kpiCost("$11.00");
+	});
+
+	it("a history entry that only adds a #hash, then back, asks for nothing again", async () => {
+		window.history.replaceState(
+			null,
+			"",
+			"/?window=custom&from=2026-03-01&to=2026-03-10",
+		);
+		const { requested, load } = rangeLoad();
+		render(<App save={noSave} load={load} now={clock} />);
+		await kpiCost("$11.00");
+		window.history.pushState(null, "", `${window.location.search}#overview`);
+		await act(async () => {
+			window.history.back();
+		});
+		await waitFor(() => expect(window.location.hash).toBe(""));
+		await act(async () => {});
+		expect(requested).toEqual([{ from: "2026-03-01", to: "2026-03-10" }]);
+		expect(screen.queryByLabelText("Loading usage")).toBeNull();
+		expect(pressed("Custom")).toBe("true");
+	});
+
+	it("puts the opened fields away when a fixed window is picked without applying a range", async () => {
+		const { requested, load } = rangeLoad();
+		render(<App save={noSave} load={load} now={clock} />);
+		await kpiCost("$30.00");
+		// The window that is already selected: nothing changes but the fields.
+		open();
+		expect(startField()).toBeTruthy();
+		fireEvent.click(screen.getByRole("button", { name: "30 days" }));
+		expect(screen.queryByLabelText("Start date")).toBeNull();
+		expect(pressed("30 days")).toBe("true");
+		// Another one.
+		open();
+		fireEvent.click(screen.getByRole("button", { name: "7 days" }));
+		expect(screen.queryByLabelText("Start date")).toBeNull();
+		await kpiCost("$7.00");
+		expect(requested).toEqual(["30d", "7d"]);
+	});
+
+	it("a new refusal replaces the explanation the URL's range came with", async () => {
+		window.history.replaceState(
+			null,
+			"",
+			"/?window=custom&from=2026-03-10&to=2026-03-01",
+		);
+		const { requested, load } = rangeLoad();
+		render(<App save={noSave} load={load} now={clock} />);
+		expect(inline()).toMatch(/before/i);
+		fill("2026-03-01", "2026-03-20");
+		apply();
+		expect(screen.getAllByRole("alert")).toHaveLength(1);
+		expect(inline()).toMatch(/future/i);
+		expect(inline()).not.toMatch(/before/i);
+		expect(requested).toEqual([]);
+	});
+
+	it("applying the same range again after a bad one clears the explanation and the marks, with nothing new asked or kept", async () => {
+		const { requested, load } = rangeLoad();
+		render(<App save={noSave} load={load} now={clock} />);
+		await screen.findByRole("region", { name: "Notional Cost" });
+		open();
+		fill("2026-03-01", "2026-03-10");
+		apply();
+		await kpiCost("$11.00");
+		const entries = window.history.length;
+		fill("2026-03-10", "2026-03-01");
+		apply();
+		expect(inline()).toMatch(/before/i);
+		expect(startField().getAttribute("aria-invalid")).toBe("true");
+		fill("2026-03-01", "2026-03-10");
+		apply();
+		await act(async () => {});
+		expect(screen.queryByRole("alert")).toBeNull();
+		for (const field of [startField(), endField()]) {
+			expect(field.getAttribute("aria-invalid")).not.toBe("true");
+			expect(field.getAttribute("aria-describedby")).toBeNull();
+		}
+		expect(requested).toHaveLength(2);
+		expect(window.history.length).toBe(entries);
+	});
+
+	it("a range whose end was in the future loads once the clock passes midnight, without a second history entry for the same address", async () => {
+		window.history.replaceState(
+			null,
+			"",
+			"/?window=custom&from=2026-03-10&to=2026-03-16",
+		);
+		let today = new Date(2026, 2, 15, 23, 50);
+		const { requested, load } = rangeLoad();
+		render(<App save={noSave} load={load} now={() => today} />);
+		expect(inline()).toMatch(/future/i);
+		expect(requested).toEqual([]);
+		today = new Date(2026, 2, 16, 0, 10);
+		const entries = window.history.length;
+		const address = window.location.search;
+		apply();
+		await kpiCost("$11.00");
+		expect(requested).toEqual([{ from: "2026-03-10", to: "2026-03-16" }]);
+		expect(screen.queryByRole("alert")).toBeNull();
+		expect(window.history.length).toBe(entries);
+		expect(window.location.search).toBe(address);
+	});
+
+	it("Back to the window before closes a half-opened form with its explanation", async () => {
+		const { load } = rangeLoad();
+		render(<App save={noSave} load={load} now={clock} />);
+		await kpiCost("$30.00");
+		fireEvent.click(screen.getByRole("button", { name: "7 days" }));
+		await kpiCost("$7.00");
+		open();
+		fill("2026-03-10", "2026-03-01");
+		apply();
+		expect(inline()).toMatch(/before/i);
+		await act(async () => {
+			window.history.back();
+		});
+		await kpiCost("$30.00");
+		expect(pressed("30 days")).toBe("true");
+		expect(screen.queryByLabelText("Start date")).toBeNull();
+		expect(screen.queryByRole("alert")).toBeNull();
+	});
+
+	describe("when the server refuses what the page accepted", () => {
+		/** The real loader over a fetch that answers a custom range with `status` and `reason`. */
+		const refusing =
+			(status: number, reason: string) => (selection: WindowSelection) =>
+				loadUsage(
+					async () =>
+						typeof selection === "string"
+							? new Response(JSON.stringify(payloadFor(selection, 30)))
+							: new Response(reason, { status }),
+					selection,
+				);
+
+		it("shows the server's reason, and no hint to check the process, for a 400", async () => {
+			const reason = "The end date is in the future: pick today or earlier.";
+			render(
+				<App save={noSave} load={refusing(400, `${reason}\n`)} now={clock} />,
+			);
+			await kpiCost("$30.00");
+			open();
+			fill("2026-03-01", "2026-03-10");
+			apply();
+			const alert = await screen.findByRole("alert");
+			expect(alert.textContent).toBe(reason);
+			expect(screen.queryByText(/still running/)).toBeNull();
+		});
+
+		it("still asks whether the process is running when the server itself failed", async () => {
+			render(<App save={noSave} load={refusing(500, "boom")} now={clock} />);
+			await kpiCost("$30.00");
+			open();
+			fill("2026-03-01", "2026-03-10");
+			apply();
+			expect((await screen.findByRole("alert")).textContent).toBe(
+				"couldn't load usage data (HTTP 500) - is the my-usage process still running?",
+			);
+		});
 	});
 
 	it("ties the explanation to both fields, and marks them only while it shows", async () => {

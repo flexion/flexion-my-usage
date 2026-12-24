@@ -416,3 +416,42 @@ describe("custom date ranges", () => {
 		});
 	});
 });
+
+// A zone far ahead of UTC (Kiritimati, UTC+14, no daylight saving): local and UTC days disagree for
+// most of the day, so a range worked out in UTC fails here and passes in New York.
+describe("custom date ranges in a zone ahead of UTC", () => {
+	let ambientTz: string | undefined;
+	beforeEach(() => {
+		ambientTz = process.env.TZ;
+		process.env.TZ = "Pacific/Kiritimati";
+		expect(new Date(2026, 6, 1, 12).getTimezoneOffset()).toBe(-840);
+	});
+	afterEach(() => {
+		if (ambientTz === undefined) delete process.env.TZ;
+		else process.env.TZ = ambientTz;
+	});
+
+	it("takes today as the local day: early on the 15th there, it is still the 14th in UTC", () => {
+		const earlyOnThe15th = new Date(2026, 2, 15, 1);
+		expect(earlyOnThe15th.toISOString().slice(0, 10)).toBe("2026-03-14");
+		expect(checkRange("2026-03-15", "2026-03-15", earlyOnThe15th).ok).toBe(
+			true,
+		);
+		expect(checkRange("2026-03-15", "2026-03-16", earlyOnThe15th).ok).toBe(
+			false,
+		);
+	});
+
+	it("ends a custom range at noon on its last local day", () => {
+		const { dayCount, end } = windowSpan(
+			{ from: "2026-03-04", to: "2026-03-10" },
+			new Date(2026, 2, 15, 1),
+		);
+		expect(dayCount).toBe(7);
+		expect([end.getFullYear(), end.getMonth() + 1, end.getDate()]).toEqual([
+			2026, 3, 10,
+		]);
+		// Noon there is the evening before in UTC: the local day is the one that counts.
+		expect(end.toISOString()).toBe("2026-03-09T22:00:00.000Z");
+	});
+});

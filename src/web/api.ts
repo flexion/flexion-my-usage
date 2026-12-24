@@ -7,9 +7,19 @@ import {
 	type WindowSelection,
 } from "../usage-window";
 
+/** A non-2xx answer: its status, so the page can tell a refused request from a server that is down. */
+export class UsageRequestError extends Error {
+	constructor(
+		message: string,
+		readonly status: number,
+	) {
+		super(message);
+	}
+}
+
 /**
- * Fetches the payload for one time window (or custom date range) and one source (null for all of them); rejects on a non-2xx status, naming it, rather than
- * parsing an error page.
+ * Fetches the payload for one time window (or custom date range) and one source (null for all of them); rejects on a non-2xx status, naming it (or, for a 400, with the
+ * reason the route gave), rather than parsing an error page.
  */
 export async function loadUsage(
 	fetchImpl: (url: string) => Promise<Response>,
@@ -21,12 +31,18 @@ export async function loadUsage(
 	const chosen =
 		typeof window === "string"
 			? window
-			: `${CUSTOM_WINDOW}&from=${window.from}&to=${window.to}`;
+			: `${CUSTOM_WINDOW}&from=${encodeURIComponent(window.from)}&to=${encodeURIComponent(window.to)}`;
 	const res = await fetchImpl(
 		`${DATA_PATH}?${WINDOW_PARAM}=${chosen}${filter}`,
 	);
 	if (!res.ok) {
-		throw new Error(`couldn't load usage data (HTTP ${res.status})`);
+		// A 400 is the route saying why it won't answer (a date range it can't read): that reason,
+		// in its own words, is the message. Any other failure is named by its status.
+		const reason = res.status === 400 ? (await res.text()).trim() : "";
+		throw new UsageRequestError(
+			reason === "" ? `couldn't load usage data (HTTP ${res.status})` : reason,
+			res.status,
+		);
 	}
 	return (await res.json()) as UsagePayload;
 }

@@ -1,6 +1,6 @@
 // A choice kept in the page URL's query string, so a reload (or a shared link) lands on the same
 // one: the time window (useWindowParam) and the usage source (useSourceParam). Choosing adds a
-// history entry, and the browser's back/forward buttons move between them, so the hook listens for
+// history entry (unless the URL would not change), and the browser's back/forward buttons move between them, so the hook listens for
 // `popstate` too. The two choices share the query string, each writing only its own parameter.
 import { useCallback, useEffect, useState } from "react";
 
@@ -27,11 +27,12 @@ export function useUrlParam<T>(
 		(next: T) => {
 			if (same(next, selected)) return;
 			const { pathname, search, hash } = window.location;
-			window.history.pushState(
-				null,
-				"",
-				`${pathname}${write(search, next)}${hash}`,
-			);
+			const written = write(search, next);
+			// A choice that differs only in what the page knows about it (a range that was refused
+			// and now is not) leaves the URL as it is: that is no new place to go back to.
+			if (written === search)
+				window.history.replaceState(null, "", `${pathname}${written}${hash}`);
+			else window.history.pushState(null, "", `${pathname}${written}${hash}`);
 			setSelected(next);
 		},
 		[selected, write, same],

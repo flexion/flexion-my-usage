@@ -83,6 +83,15 @@ export function periodTotals(days: DayBucket[]): PeriodTotals {
 	);
 }
 
+/** How many times one tool was called in the window: its name, never anything sent to it. */
+export interface ToolCount {
+	tool: string;
+	calls: number;
+}
+
+/** How many tools the Efficiency section lists. */
+export const TOP_TOOLS = 5;
+
 /**
  * What the window's responses were made of: the response count and each token bucket summed over
  * the window (myusage-gow.4). The raw sums, not rates, so the page derives its figures from one
@@ -104,6 +113,12 @@ export interface TokenMix {
 	reasoningReportedResponses: number;
 	cacheRead: number;
 	cacheWrite: number;
+	/** How many of the window's responses came from a source that records tool calls. */
+	toolReportingResponses: number;
+	/** Of those, the ones that called at least one tool. */
+	toolUsingResponses: number;
+	/** Every tool those responses called, most calls first, then by name (myusage-gow.19). */
+	toolCalls: ToolCount[];
 }
 
 /** The Efficiency section's figures. A ratio is null when its denominator is zero. */
@@ -128,6 +143,17 @@ export interface Efficiency {
 	reasoningReported: boolean;
 	/** True when some of the window's responses came from sources that don't report reasoning. */
 	reasoningPartial: boolean;
+	/**
+	 * The share of the responses from sources that record tool calls that called a tool; null
+	 * when no source in the window records them (shown as "not reported", never as 0%).
+	 */
+	toolUseRate: number | null;
+	/** Whether any response in the window came from a source that records tool calls. */
+	toolsReported: boolean;
+	/** True when some of the window's responses came from sources that don't record tool calls. */
+	toolsPartial: boolean;
+	/** The most-called tools, at most TOP_TOOLS of them. */
+	topTools: ToolCount[];
 }
 
 /** `part` over `whole`, or null when there is no whole to divide by. */
@@ -153,6 +179,10 @@ export function efficiencyOf(mix: TokenMix): Efficiency | null {
 		reasoningShare: ratio(mix.reasoning, reasoningBasis),
 		reasoningReported: mix.reasoningReportedResponses > 0,
 		reasoningPartial: mix.reasoningReportedResponses < mix.responses,
+		toolUseRate: ratio(mix.toolUsingResponses, mix.toolReportingResponses),
+		toolsReported: mix.toolReportingResponses > 0,
+		toolsPartial: mix.toolReportingResponses < mix.responses,
+		topTools: mix.toolCalls.slice(0, TOP_TOOLS),
 	};
 }
 

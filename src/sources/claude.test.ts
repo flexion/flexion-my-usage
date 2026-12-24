@@ -575,7 +575,7 @@ describe("claudeSource.read: tools", () => {
 						toolUse(undefined, "toolu_1"),
 						toolUse("", "toolu_2"),
 						toolUse(7, "toolu_3"),
-						toolUse("NoId", undefined),
+						toolUse("NoId", null),
 						toolUse("EmptyId", ""),
 						{ type: "tool_result", tool_use_id: "toolu_4", name: "NotACall" },
 						"not an object",

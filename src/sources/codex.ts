@@ -14,7 +14,7 @@ import type { NormalizedUsageRow, SourceHandle, UsageSource } from "./types.js";
 // The format was read from rollouts that codex-cli 0.175.0 wrote against a loopback stub provider
 // and checked against openai/codex tag rust-v0.175.0 (codex-rs/protocol/src/protocol.rs and
 // codex-rs/codex-api/src/sse/responses.rs). Each line is { timestamp, ordinal, type, payload }.
-// Only these are read; everything else (message text, instructions, tool calls, any other path, an event
+// Only these are read; everything else (message text, instructions, tool arguments, any other path, an event
 // type this reader has never heard of) is parsed past and never inspected or kept:
 //
 //   session_meta        the first one: payload.id (the thread) and payload.model_provider. Its
@@ -26,6 +26,11 @@ import type { NormalizedUsageRow, SourceHandle, UsageSource } from "./types.js";
 //                       usage. `turn_token_usage` and `thread_token_usage` beside it are running
 //                       totals; only the latter is read, to recognize the token_count that
 //                       repeats it.
+//   response_item       only to name a tool call: payload.type "function_call" or
+//                       "custom_tool_call" (payload.name), "local_shell_call" ("local_shell") or
+//                       "web_search_call" ("web_search"). A call belongs to the response whose usage
+//                       record or token_count comes next; the arguments or input the model sent, and
+//                       every other response_item (the message text), are never read.
 //   event_msg           with payload.type "token_count": payload.info.last_token_usage is the
 //                       latest response's usage and info.total_token_usage the running total.
 //                       Every response writes one right after its token_usage_record, so it is
@@ -54,6 +59,12 @@ const DEFAULT_PROVIDER = "openai";
 const ROLLOUT = /^rollout-.+\.jsonl(?:\.zst)?$/;
 const COMPRESSED = /\.zst$/;
 const ROLLOUT_SUFFIX = /\.jsonl(?:\.zst)?$/;
+// response_item types that are a tool call named by `payload.name`, and those with a fixed name.
+const NAMED_CALLS = new Set(["function_call", "custom_tool_call"]);
+const FIXED_NAME_CALLS = new Map([
+	["local_shell_call", "local_shell"],
+	["web_search_call", "web_search"],
+]);
 
 function codexHome(): string {
 	return process.env.CODEX_HOME || join(homedir(), ".codex");
@@ -83,6 +94,15 @@ function parseRecord(line: string): Record<string, unknown> | undefined {
 	} catch {
 		return undefined;
 	}
+}
+
+/** The name of the tool a response_item calls, or undefined when it is not a (nameable) call. */
+function toolNameOf(payload: Record<string, unknown>): string | undefined {
+	const type = text(payload.type);
+	if (type === undefined) return undefined;
+	const fixed = FIXED_NAME_CALLS.get(type);
+	if (fixed !== undefined) return fixed;
+	return NAMED_CALLS.has(type) ? text(payload.name) : undefined;
 }
 
 /** The disjoint buckets of one usage object; see the overlap note at the top of this file. */
@@ -130,6 +150,7 @@ function parseRow(
 	model: string | undefined,
 	record: Record<string, unknown>,
 	usage: Record<string, unknown>,
+	tools: string[],
 ): NormalizedUsageRow | undefined {
 	const rawTimestamp = text(record.timestamp);
 	if (!model || !rawTimestamp) return undefined;
@@ -155,6 +176,8 @@ function parseRow(
 		sessionId: context.sessionId,
 		messageId,
 		...(context.project === undefined ? {} : { project: context.project }),
+		toolsReported: true,
+		...(tools.length === 0 ? {} : { toolCalls: tools }),
 		tokens,
 	};
 }
@@ -246,6 +269,8 @@ export const codexSource = {
 		// The thread total the pending record carries, whose count repeats it; undefined when the
 		// record has none, and then only its position pairs it with its count.
 		let pendingTotal: string | undefined;
+		// The tool calls named since the last response's usage, for the response that comes next.
+		let calls: string[] = [];
 		for (const record of records) {
 			const payload = asRecord(record.payload);
 			if (!payload) continue;
@@ -255,6 +280,9 @@ export const codexSource = {
 			} else if (record.type === "turn_context") {
 				model = text(payload.model) ?? model;
 				context.project = text(payload.cwd) ?? context.project;
+			} else if (record.type === "response_item") {
+				const name = toolNameOf(payload);
+				if (name !== undefined) calls.push(name);
 			} else if (record.type === "token_usage_record") {
 				const responseId = text(payload.response_id);
 				const usage = asRecord(payload.usage);
@@ -266,9 +294,11 @@ export const codexSource = {
 								text(payload.model) ?? model,
 								record,
 								usage,
+								calls,
 							)
 						: undefined;
 				keep(row);
+				calls = [];
 				// A record that produced no row leaves its token_count to be read as a legacy one.
 				awaitingCount = row !== undefined;
 				const thread = asRecord(payload.thread_token_usage);
@@ -302,8 +332,10 @@ export const codexSource = {
 						model,
 						record,
 						last,
+						calls,
 					),
 				);
+				calls = [];
 			}
 		}
 		return [...byMessageId.values()];

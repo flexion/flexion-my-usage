@@ -650,6 +650,9 @@ describe("aggregateTokenMix", () => {
 			reasoningReportedResponses: 2,
 			cacheRead: 8,
 			cacheWrite: 128,
+			toolReportingResponses: 0,
+			toolUsingResponses: 0,
+			toolCalls: [],
 		});
 	});
 

@@ -164,6 +164,35 @@ describe("exit code constants", () => {
 	});
 });
 
+describe("runCli: --plan", () => {
+	it("hands the monthly price to the page in every window's payload", async () => {
+		const r = record();
+		expect(await runCli(["--plan", "20"], r.deps)).toBe(EXIT_OK);
+		for (const window of ["7d", "30d", "90d", "mtd"] as const) {
+			expect(servedPayload(r, window).planMonthlyPrice, window).toBe(20);
+		}
+	});
+
+	it("adds the prices when --plan is repeated", async () => {
+		const r = record();
+		await runCli(["--plan", "20", "--plan=100"], r.deps);
+		expect(servedPayload(r).planMonthlyPrice).toBe(120);
+	});
+
+	it("serves no price when none was given, so the page shows no plan tile", async () => {
+		const r = record();
+		await runCli([], r.deps);
+		expect(servedPayload(r).planMonthlyPrice).toBeNull();
+	});
+
+	it("a bad price is a usage error before anything is scanned", async () => {
+		const r = record();
+		expect(await runCli(["--plan", "free"], r.deps)).toBe(EXIT_USAGE);
+		expect(r.calls).toEqual([]);
+		expect(r.stderr).toContain("--plan must be a monthly price in dollars");
+	});
+});
+
 describe("runCli: the happy path", () => {
 	it("loads the page, scans, prices, serves page + data on an OS-chosen port, opens the browser, exits 0", async () => {
 		const r = record();

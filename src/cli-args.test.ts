@@ -2,7 +2,7 @@
 // every malformed input the CLI turns into a usage error. No process.argv, no stdout.
 import { readFile } from "node:fs/promises";
 import { describe, expect, it } from "vitest";
-import { parseCliArgs, parsePort, USAGE } from "./cli-args.js";
+import { parseCliArgs, parsePlan, parsePort, USAGE } from "./cli-args.js";
 
 const DEFAULTS = {
 	help: false,
@@ -11,6 +11,7 @@ const DEFAULTS = {
 	noPriceRefresh: false,
 	open: true,
 	port: 0,
+	plan: null,
 };
 
 describe("parseCliArgs: defaults", () => {
@@ -143,6 +144,86 @@ describe("parseCliArgs: each flag", () => {
 	});
 });
 
+describe("parseCliArgs: --plan", () => {
+	it("--plan <usd> is the monthly subscription price", () => {
+		expect(parseCliArgs(["--plan", "20"])).toEqual({
+			ok: true,
+			options: { ...DEFAULTS, plan: 20 },
+		});
+	});
+
+	it("--plan=<usd> as one token, with cents", () => {
+		expect(parseCliArgs(["--plan=17.5"])).toEqual({
+			ok: true,
+			options: { ...DEFAULTS, plan: 17.5 },
+		});
+	});
+
+	it("repeating --plan adds the subscriptions up: one price for everything the person pays", () => {
+		expect(parseCliArgs(["--plan", "20", "--plan", "100"])).toEqual({
+			ok: true,
+			options: { ...DEFAULTS, plan: 120 },
+		});
+	});
+
+	it.each([
+		"",
+		"abc",
+		"0",
+		"0.00",
+		"-5",
+		"1e3",
+		"$20",
+		"20 ",
+		"1.",
+		"Infinity",
+	])('--plan "%s" is a usage error naming the value', (raw) => {
+		const result = parseCliArgs([`--plan=${raw}`]);
+		expect(result.ok).toBe(false);
+		if (result.ok) return;
+		expect(result.message).toContain(
+			`--plan must be a monthly price in dollars above zero, such as 20 or 17.50, not "${raw}"`,
+		);
+		expect(result.message).toContain("Run my-usage --help for usage.");
+	});
+
+	it("one bad --plan among good ones is still an error", () => {
+		const result = parseCliArgs(["--plan", "20", "--plan", "free"]);
+		expect(result.ok).toBe(false);
+	});
+
+	it("--plan with no value is a usage error", () => {
+		const result = parseCliArgs(["--plan"]);
+		expect(result.ok).toBe(false);
+		if (result.ok) return;
+		expect(result.message).toContain("--plan");
+	});
+});
+
+describe("parsePlan", () => {
+	it.each([
+		["20", 20],
+		["17.50", 17.5],
+		["0.99", 0.99],
+		["007", 7],
+	])("%s -> %d", (raw, expected) => {
+		expect(parsePlan(raw)).toBe(expected);
+	});
+
+	it.each(["0", "0.0", "-1", "1e3", ".5", "5.", " 5", "x", ""])(
+		"%s -> undefined",
+		(raw) => {
+			expect(parsePlan(raw)).toBeUndefined();
+		},
+	);
+});
+
+describe("parsePlan: past what a number can hold", () => {
+	it("a price too long to be finite is rejected rather than shown as Infinity", () => {
+		expect(parsePlan("9".repeat(400))).toBeUndefined();
+	});
+});
+
 describe("parseCliArgs: usage errors", () => {
 	function expectUsageError(argv: string[], ...fragments: string[]): void {
 		const result = parseCliArgs(argv);
@@ -227,6 +308,7 @@ describe("USAGE", () => {
 	it("documents every flag the parser accepts, and the stop instruction", () => {
 		for (const flag of [
 			"--port <n>",
+			"--plan <usd>",
 			"--no-open",
 			"--refresh-prices",
 			"--no-price-refresh",

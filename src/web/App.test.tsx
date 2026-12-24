@@ -1723,7 +1723,8 @@ describe("App: the custom date range", () => {
 		open();
 		fill("2026-03-01", "2026-03-10");
 		apply();
-		await kpiCost("$11.00");
+		// Two days of $11 each.
+		await kpiCost("$22.00");
 		expect(announced()).toBe("Usage loaded: 2026-03-01 to 2026-03-10");
 		fireEvent.click(screen.getByRole("button", { name: "Download CSV" }));
 		expect(saved).toEqual(["my-usage-custom-2026-03-01-to-2026-03-10.csv"]);

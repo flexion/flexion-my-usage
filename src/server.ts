@@ -5,7 +5,9 @@
 //   up by exact path. Nothing here ever touches the filesystem per request, so there is no path
 //   to traverse: a request for anything not in the map is a 404.
 // - DATA_PATH - the usage payload as JSON (see usage-payload.ts) for the time window named in
-//   the `window` query parameter (see usage-window.ts; a missing or unknown one is the default),
+//   the `window` query parameter (see usage-window.ts; a missing or unknown one is the default,
+//   and `window=custom` with `from` and `to` days is a date range, refused with a 400 and the
+//   reason when it can't be read),
 //   and, with a `source` parameter, for one usage source only (see usage-source.ts).
 //
 // Two halves, like browser.ts: `reply` is the pure routing decision (method, path and Host header
@@ -34,7 +36,7 @@ import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { DATA_PATH } from "./usage-payload.js";
 import { sourceFromSearch } from "./usage-source.js";
-import { type UsageWindow, windowFromSearch } from "./usage-window.js";
+import { selectionFromSearch, type WindowSelection } from "./usage-window.js";
 
 export { DATA_PATH };
 
@@ -57,10 +59,12 @@ export interface Site {
 	/** Keyed by URL path, leading slash included: "/index.html", "/assets/index-abc.js". */
 	files: ReadonlyMap<string, StaticFile>;
 	/**
-	 * The data route's body for one window and one source, or all of them when null (see
-	 * usage-payload.ts, usage-window.ts, usage-source.ts).
+	 * The data route's body for one window (a fixed one, or a checked custom date range) and one
+	 * source, or all of them when null (see usage-payload.ts, usage-window.ts, usage-source.ts).
 	 */
-	data(window: UsageWindow, source: string | null): string;
+	data(window: WindowSelection, source: string | null): string;
+	/** The clock a custom range is checked against (its end can't be after today). */
+	now(): Date;
 }
 
 /** What "/" serves. */
@@ -119,7 +123,8 @@ function textReply(
  * them: an off-origin Host is refused outright (403) before anything else is looked at, then
  * the method (405, with the allowed ones named), then the path (404 for anything that isn't
  * DATA_PATH or a built file; "/" means INDEX_PATH; the query string is ignored, except that
- * DATA_PATH reads its `window` and `source` parameters). A HEAD carries
+ * DATA_PATH reads its `window` (with `from` and `to` for a custom range, 400 when they
+ * can't be read) and `source` parameters). A HEAD carries
  * the same headers as the GET - including the full content-length - and an empty body.
  *
  * Everything is `no-store`: the data changes every run, and the whole site is a few hundred
@@ -144,17 +149,23 @@ export function reply(
 	// nothing a real client relies on - and a Map lookup can't be walked out of the build dir.
 	const path = url.replace(/\?.*$/s, "");
 	// URLSearchParams never throws, whatever the bytes: a malformed query just parses as junk
-	// keys, which windowFromSearch turns into the default window.
+	// keys, which selectionFromSearch turns into the default window.
 	const search = url.slice(path.length);
-	const file: StaticFile | undefined =
-		path === DATA_PATH
-			? {
-					contentType: "application/json; charset=utf-8",
-					body: Buffer.from(
-						site.data(windowFromSearch(search), sourceFromSearch(search)),
-					),
-				}
-			: site.files.get(path === "/" ? INDEX_PATH : path);
+	let file: StaticFile | undefined;
+	if (path === DATA_PATH) {
+		const read = selectionFromSearch(search, site.now());
+		// A custom range that can't be read is told why (400), never shown as some other window.
+		if (!read.ok) {
+			const refusal = textReply(400, `${read.message}\n`, {});
+			return method === "HEAD"
+				? { ...refusal, body: Buffer.alloc(0) }
+				: refusal;
+		}
+		file = {
+			contentType: "application/json; charset=utf-8",
+			body: Buffer.from(site.data(read.selection, sourceFromSearch(search))),
+		};
+	} else file = site.files.get(path === "/" ? INDEX_PATH : path);
 	if (file === undefined) return textReply(404, NOT_FOUND, {});
 	const csp: Record<string, string> = file.contentType.startsWith("text/html")
 		? { "content-security-policy": CONTENT_SECURITY_POLICY }

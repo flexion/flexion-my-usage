@@ -7,18 +7,25 @@ import { useCallback, useEffect, useState } from "react";
 export function useUrlParam<T>(
 	read: (search: string) => T,
 	write: (search: string, next: T) => string,
+	/** Whether two choices are the same one; choices made of objects need this, strings don't. */
+	same: (a: T, b: T) => boolean = Object.is,
 ): [T, (next: T) => void] {
 	const [selected, setSelected] = useState(() => read(window.location.search));
 
 	useEffect(() => {
-		const onPopState = () => setSelected(read(window.location.search));
+		// The one already held when the choice is unchanged, so nothing downstream sees a new value.
+		const onPopState = () =>
+			setSelected((held) => {
+				const next = read(window.location.search);
+				return same(held, next) ? held : next;
+			});
 		window.addEventListener("popstate", onPopState);
 		return () => window.removeEventListener("popstate", onPopState);
-	}, [read]);
+	}, [read, same]);
 
 	const choose = useCallback(
 		(next: T) => {
-			if (next === selected) return;
+			if (same(next, selected)) return;
 			const { pathname, search, hash } = window.location;
 			window.history.pushState(
 				null,
@@ -27,7 +34,7 @@ export function useUrlParam<T>(
 			);
 			setSelected(next);
 		},
-		[selected, write],
+		[selected, write, same],
 	);
 
 	return [selected, choose];

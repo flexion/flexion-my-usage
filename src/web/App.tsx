@@ -9,8 +9,16 @@ import {
 	unpricedModels,
 } from "../usage-payload";
 import { sourceLabel } from "../usage-source";
-import { type UsageWindow, WINDOW_OPTIONS, windowLabel } from "../usage-window";
+import {
+	CUSTOM_WINDOW,
+	type DateRange,
+	selectionLabel,
+	type UsageWindow,
+	WINDOW_OPTIONS,
+	type WindowSelection,
+} from "../usage-window";
 import { MeasureToggle, type ToggleOption } from "./components/MeasureToggle";
+import { RangeForm } from "./components/RangeForm";
 import { SectionNav } from "./components/SectionNav";
 import { SkeletonChart, SkeletonKpiRow } from "./components/Skeleton";
 import { csvFilename } from "./lib/csv";
@@ -33,12 +41,14 @@ import { UsageKpis } from "./views/UsageKpis";
 
 type State =
 	| { status: "loading" }
+	/** The range in the URL can't be shown, so nothing is loading and nothing is on show. */
+	| { status: "idle" }
 	| { status: "error"; message: string }
 	| {
 			status: "ready";
 			payload: UsagePayload;
 			/** The window and source (null: all) this payload answers, not whatever is picked now. */
-			window: UsageWindow;
+			window: WindowSelection;
 			source: string | null;
 	  };
 
@@ -90,7 +100,7 @@ function Dashboard({
 	save,
 }: {
 	payload: UsagePayload;
-	window: UsageWindow;
+	window: WindowSelection;
 	/** The source the payload is filtered to, or null for all of them. */
 	source: string | null;
 	save: (filename: string, text: string) => void;
@@ -120,43 +130,49 @@ function Dashboard({
 					previous={previous}
 					previousDays={days.length}
 					planMonthlyPrice={payload.planMonthlyPrice}
-					windowLabel={windowLabel(window)}
+					windowLabel={selectionLabel(window)}
 				/>
 			</div>
 			<DailyCostSection
 				days={days}
 				labelFor={labelFor}
-				windowLabel={windowLabel(window)}
+				windowLabel={selectionLabel(window)}
 				sources={payload.sources}
 			/>
-			<DistributionSection days={days} windowLabel={windowLabel(window)} />
+			<DistributionSection days={days} windowLabel={selectionLabel(window)} />
 			<ModelTableSection
 				models={rankModels(days)}
 				labelFor={labelFor}
-				windowLabel={windowLabel(window)}
+				windowLabel={selectionLabel(window)}
 			/>
 			<UnpricedSection models={unpricedModels(days)} labelFor={labelFor} />
-			<ProjectsSection projects={projects} windowLabel={windowLabel(window)} />
+			<ProjectsSection
+				projects={projects}
+				windowLabel={selectionLabel(window)}
+			/>
 			<SessionsSection
 				sessions={sessions}
 				labelFor={labelFor}
-				windowLabel={windowLabel(window)}
+				windowLabel={selectionLabel(window)}
 			/>
-			<EfficiencySection mix={efficiency} windowLabel={windowLabel(window)} />
+			<EfficiencySection
+				mix={efficiency}
+				windowLabel={selectionLabel(window)}
+			/>
 			<SkillsSection
 				skills={skills}
 				totalResponses={efficiency.responses}
-				windowLabel={windowLabel(window)}
+				windowLabel={selectionLabel(window)}
 			/>
 			<LatencySection
 				latency={latency}
 				labelFor={labelFor}
-				windowLabel={windowLabel(window)}
+				windowLabel={selectionLabel(window)}
 			/>
 			<ExportSection
 				rows={breakdown}
 				filename={csvFilename(window, days, source)}
-				windowLabel={windowLabel(window)}
+				windowLabel={selectionLabel(window)}
 				save={save}
 			/>
 		</>
@@ -179,17 +195,17 @@ const VISUALLY_HIDDEN: CSSProperties = {
 /**
  * What a reader of assistive tech hears when the page reloads under them (a new window or source
  * replaces every section): the one live region on the page, always mounted so a change to its text
- * is announced. Silent while an error shows - the error is its own alert.
+ * is announced. Silent while an error shows (the error is its own alert) or a bad range is explained.
  */
 export function announcement(state: State): string {
 	if (state.status === "loading") return "Loading usage";
-	if (state.status === "error") return "";
+	if (state.status !== "ready") return "";
 	const which = state.source
 		? `${sourceLabel(state.source)} only`
 		: state.payload.sources.length > 1
 			? "all sources"
 			: "";
-	return `Usage loaded: ${[windowLabel(state.window), which].filter(Boolean).join(", ")}`;
+	return `Usage loaded: ${[selectionLabel(state.window), which].filter(Boolean).join(", ")}`;
 }
 
 function Body({
@@ -199,7 +215,7 @@ function Body({
 	save,
 }: {
 	state: State;
-	window: UsageWindow;
+	window: WindowSelection;
 	source: string | null;
 	save: (filename: string, text: string) => void;
 }) {
@@ -213,6 +229,7 @@ function Body({
 			</section>
 		);
 	}
+	if (state.status === "idle") return null;
 	if (state.status === "error") {
 		return (
 			<p
@@ -239,18 +256,37 @@ function Body({
 	);
 }
 
+/** The page's clock unless a test sets one: asked on every read of the URL, never held. */
+const realNow = () => new Date();
+
+/** The picker's value for a custom range: its button, beside the fixed windows. */
+const WINDOW_PICKER_OPTIONS: ToggleOption<
+	UsageWindow | typeof CUSTOM_WINDOW
+>[] = [...WINDOW_OPTIONS, { value: CUSTOM_WINDOW, label: "Custom" }];
+
+const NO_RANGE: DateRange = { from: "", to: "" };
+
 export function App({
 	load,
 	save,
+	now = realNow,
 }: {
-	/** The payload for one window and one source (null: all of them). */
-	load: (window: UsageWindow, source: string | null) => Promise<UsagePayload>;
+	/** The payload for one window or date range and one source (null: all of them). */
+	load: (
+		window: WindowSelection,
+		source: string | null,
+	) => Promise<UsagePayload>;
 	/** Hands a file to the browser to save (see saveFile.ts); the CSV export's one way out. */
 	save: (filename: string, text: string) => void;
+	/** Today, for checking a custom range's end; the real clock unless a test passes one. */
+	now?: () => Date;
 }) {
-	const [selected, choose] = useWindowParam();
+	const [{ selection, problem }, choose] = useWindowParam(now);
 	const [requestedSource, chooseSource] = useSourceParam();
 	const [state, setState] = useState<State>({ status: "loading" });
+	// Custom was pressed with no range applied yet: its fields are open, the data is unchanged.
+	const [opening, setOpening] = useState(false);
+	const custom = typeof selection !== "string";
 	// The sources the last answer listed: the picker stays up while another one loads.
 	const [sources, setSources] = useState<string[]>([]);
 	// A source in the URL that nothing was read from (an old link, an edit) is all of them: the
@@ -261,17 +297,22 @@ export function App({
 			: null;
 	useScrollToHash(state.status === "ready");
 	useEffect(() => {
+		// A range that can't be shown is explained beside its fields; there is nothing to ask for.
+		if (problem !== null) {
+			setState({ status: "idle" });
+			return;
+		}
 		// An answer for a window the reader has since left must not replace the current one.
 		let current = true;
 		setState({ status: "loading" });
-		load(selected, requestedSource).then(
+		load(selection, requestedSource).then(
 			(payload) => {
 				if (!current) return;
 				setSources(payload.sources);
 				setState({
 					status: "ready",
 					payload,
-					window: selected,
+					window: selection,
 					source:
 						requestedSource !== null &&
 						payload.sources.includes(requestedSource)
@@ -286,7 +327,7 @@ export function App({
 		return () => {
 			current = false;
 		};
-	}, [load, selected, requestedSource]);
+	}, [load, selection, problem, requestedSource]);
 	return (
 		<main
 			style={{
@@ -342,16 +383,34 @@ export function App({
 					)}
 					<MeasureToggle
 						label="Time window"
-						value={selected}
-						onChange={choose}
-						options={WINDOW_OPTIONS}
+						value={custom ? CUSTOM_WINDOW : selection}
+						onChange={(next) => {
+							if (next === CUSTOM_WINDOW) setOpening(true);
+							else {
+								setOpening(false);
+								choose(next);
+							}
+						}}
+						options={WINDOW_PICKER_OPTIONS}
 					/>
 				</div>
 			</header>
+			{(custom || opening) && (
+				<RangeForm
+					key={custom ? `${selection.from}|${selection.to}` : "new"}
+					initial={custom ? selection : NO_RANGE}
+					problem={problem}
+					now={now}
+					onApply={(range) => {
+						setOpening(false);
+						choose(range);
+					}}
+				/>
+			)}
 			<div aria-live="polite" style={VISUALLY_HIDDEN}>
 				{announcement(state)}
 			</div>
-			<Body state={state} window={selected} source={source} save={save} />
+			<Body state={state} window={selection} source={source} save={save} />
 		</main>
 	);
 }

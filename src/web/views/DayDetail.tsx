@@ -4,12 +4,20 @@
 // only has the day's per-model totals (and, being one local user's data, no user column).
 //
 // Like that drawer it closes on Escape, and focus goes into it on open and back to whatever
-// opened it on close. There's no backdrop: the chart stays clickable, so another bar swaps the
-// day and the open one's bar toggles it shut.
+// opened it on close. There's no backdrop and no focus trap: while it's open it reserves its own
+// width as padding on the page (see DRAWER_WIDTH), so nothing sits under it and the chart, the
+// window picker and the Jump-to-day input all stay usable. Another bar swaps the day and the open
+// one's bar toggles it shut.
 import { type RefObject, useEffect, useRef } from "react";
 import type { DayBucket } from "../../usage-payload";
 import { formatCurrency, formatInt, formatTokens } from "../lib/formatters";
 import { rankModels } from "../lib/modelStacks";
+
+/**
+ * The drawer's width, and the page padding reserved while it is open. Capped at 60vw so on a
+ * narrow screen the page keeps a usable strip instead of collapsing to nothing.
+ */
+const DRAWER_WIDTH = "min(26rem, 60vw)";
 
 export function DayDetail({
 	day,
@@ -30,14 +38,31 @@ export function DayDetail({
 	const models = rankModels([day]);
 	const closeButton = useRef<HTMLButtonElement>(null);
 
+	// Reserve the drawer's width beside the page while it is open, so the fixed panel covers
+	// nothing (at 1440px it would otherwise sit over the window picker and the latest bars).
+	useEffect(() => {
+		const before = document.body.style.paddingRight;
+		document.body.style.paddingRight = DRAWER_WIDTH;
+		return () => {
+			document.body.style.paddingRight = before;
+		};
+	}, []);
+
 	// Focus goes in on open and back out on close. The opener is read before focus moves, and a
 	// later day swap keeps the drawer mounted, so it stays the original opener.
 	useEffect(() => {
 		const active = document.activeElement;
 		const opener =
 			active instanceof HTMLElement && active !== document.body ? active : null;
-		closeButton.current?.focus();
+		// When the opener is the fallback (the Jump-to-day input) focus stays put: moving it to
+		// Close would break typing a date and arrow-stepping after the first valid day.
+		if (opener === null || opener !== fallbackFocus?.current)
+			closeButton.current?.focus();
 		return () => {
+			// Closing from another control (the Tokens toggle, say) must not steal its focus: only
+			// restore when focus has nowhere else to be, as when the focused Close button is removed.
+			const current = document.activeElement;
+			if (current !== null && current !== document.body) return;
 			const target = opener?.isConnected ? opener : fallbackFocus?.current;
 			target?.focus();
 		};
@@ -61,7 +86,7 @@ export function DayDetail({
 				right: 0,
 				bottom: 0,
 				zIndex: 20,
-				width: "min(26rem, 100vw)",
+				width: DRAWER_WIDTH,
 				overflowY: "auto",
 				boxSizing: "border-box",
 				padding: "1rem",

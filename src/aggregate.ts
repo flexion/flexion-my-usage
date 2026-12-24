@@ -122,6 +122,7 @@ export function aggregateTokenMix(
 		input: 0,
 		output: 0,
 		reasoning: 0,
+		reasoningReportedOutput: 0,
 		cacheRead: 0,
 		cacheWrite: 0,
 	};
@@ -132,6 +133,9 @@ export function aggregateTokenMix(
 		mix.input += row.tokens.input;
 		mix.output += row.tokens.output;
 		mix.reasoning += row.tokens.reasoning;
+		if (!row.reasoningUnreported) {
+			mix.reasoningReportedOutput += row.tokens.output;
+		}
 		mix.cacheRead += row.tokens.cacheRead;
 		mix.cacheWrite += row.tokens.cacheWrite;
 	}

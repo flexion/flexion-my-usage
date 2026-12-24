@@ -96,6 +96,27 @@ describe("App", () => {
 		expect(within(section).getByText("20.0%")).toBeTruthy();
 	});
 
+	it("shows reasoning share as not reported, not 0.0%, for a window whose output has no reasoning split", async () => {
+		render(
+			<App
+				load={async () => ({
+					...PAYLOAD,
+					efficiency: {
+						...PAYLOAD.efficiency,
+						reasoning: 0,
+						reasoningReportedOutput: 0,
+					},
+				})}
+			/>,
+		);
+		const section = await screen.findByRole("region", { name: "Efficiency" });
+		const share = within(section).getByRole("region", {
+			name: "Reasoning share",
+		});
+		expect(within(share).getByText("-")).toBeTruthy();
+		expect(share.textContent).toContain("not reported");
+	});
+
 	it("says so, rather than showing zeros, when the window has no responses", async () => {
 		render(
 			<App
@@ -183,6 +204,7 @@ function payloadFor(window: UsageWindow, cost: number): UsagePayload {
 			input: 10,
 			output: 0,
 			reasoning: 0,
+			reasoningReportedOutput: 0,
 			cacheRead: 0,
 			cacheWrite: 0,
 		},

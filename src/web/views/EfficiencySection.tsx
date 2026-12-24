@@ -56,7 +56,11 @@ export function EfficiencySection({
 					<KpiCard
 						label="Reasoning share"
 						value={formatPercent(efficiency.reasoningShare)}
-						sub={`${windowLabel} · reasoning over output-side tokens`}
+						sub={
+							efficiency.reasoningReported
+								? `${windowLabel} · reasoning over the output of sources that report it`
+								: `${windowLabel} · not reported by this window's sources`
+						}
 					/>
 				</div>
 			)}

@@ -1,10 +1,22 @@
-// The page: fetch the usage payload once, then lay out the ported sections - KPI row, daily
-// chart, per-model table - in the forked dashboard's per-person page order.
+// The page: fetch the usage payload for the chosen time window (kept in the URL, see
+// useWindowParam), then lay out the ported sections - KPI row, daily chart, per-model table - in
+// the forked dashboard's per-person page order.
 import { useEffect, useState } from "react";
-import type { SkippedDatabases, UsagePayload } from "../usage-payload";
+import {
+	periodTotals,
+	type SkippedDatabases,
+	type UsagePayload,
+} from "../usage-payload";
+import { type UsageWindow, WINDOW_OPTIONS, windowLabel } from "../usage-window";
+import { MeasureToggle } from "./components/MeasureToggle";
+import { SectionNav } from "./components/SectionNav";
 import { SkeletonChart, SkeletonKpiRow } from "./components/Skeleton";
-import { modelLabeler, rankModels, windowTotals } from "./lib/modelStacks";
+import { modelLabeler, rankModels } from "./lib/modelStacks";
+import { useScrollToHash } from "./lib/useScrollToHash";
+import { useWindowParam } from "./lib/useWindowParam";
+import { SECTION_IDS, SECTION_SCROLL_MARGIN } from "./sections";
 import { DailyCostSection } from "./views/DailyCostSection";
+import { EfficiencySection } from "./views/EfficiencySection";
 import { ModelTableSection } from "./views/ModelTableSection";
 import { UsageKpis } from "./views/UsageKpis";
 
@@ -43,21 +55,42 @@ function SkipNote({ skipped }: { skipped: SkippedDatabases }) {
 	);
 }
 
-function Dashboard({ payload }: { payload: UsagePayload }) {
-	const { days, skipped } = payload;
-	const windowLabel = `Last ${days.length} days`;
+function Dashboard({
+	payload,
+	window,
+}: {
+	payload: UsagePayload;
+	window: UsageWindow;
+}) {
+	const { days, previous, efficiency, skipped } = payload;
 	const labelFor = modelLabeler(days);
 	return (
 		<>
+			<SectionNav />
 			<SkipNote skipped={skipped} />
-			<UsageKpis totals={windowTotals(days)} windowLabel={windowLabel} />
-			<DailyCostSection days={days} labelFor={labelFor} />
+			<div
+				id={SECTION_IDS.overview}
+				style={{ scrollMarginTop: SECTION_SCROLL_MARGIN }}
+			>
+				<UsageKpis
+					totals={periodTotals(days)}
+					previous={previous}
+					previousDays={days.length}
+					windowLabel={windowLabel(window)}
+				/>
+			</div>
+			<DailyCostSection
+				days={days}
+				labelFor={labelFor}
+				windowLabel={windowLabel(window)}
+			/>
 			<ModelTableSection models={rankModels(days)} labelFor={labelFor} />
+			<EfficiencySection mix={efficiency} windowLabel={windowLabel(window)} />
 		</>
 	);
 }
 
-function Body({ state }: { state: State }) {
+function Body({ state, window }: { state: State; window: UsageWindow }) {
 	if (state.status === "loading") {
 		return (
 			<section aria-busy="true" aria-label="Loading usage">
@@ -84,18 +117,33 @@ function Body({ state }: { state: State }) {
 			</p>
 		);
 	}
-	return <Dashboard payload={state.payload} />;
+	return <Dashboard payload={state.payload} window={window} />;
 }
 
-export function App({ load }: { load: () => Promise<UsagePayload> }) {
+export function App({
+	load,
+}: {
+	load: (window: UsageWindow) => Promise<UsagePayload>;
+}) {
+	const [selected, choose] = useWindowParam();
 	const [state, setState] = useState<State>({ status: "loading" });
+	useScrollToHash(state.status === "ready");
 	useEffect(() => {
-		load().then(
-			(payload) => setState({ status: "ready", payload }),
-			(error: unknown) =>
-				setState({ status: "error", message: errorText(error) }),
+		// An answer for a window the reader has since left must not replace the current one.
+		let current = true;
+		setState({ status: "loading" });
+		load(selected).then(
+			(payload) => {
+				if (current) setState({ status: "ready", payload });
+			},
+			(error: unknown) => {
+				if (current) setState({ status: "error", message: errorText(error) });
+			},
 		);
-	}, [load]);
+		return () => {
+			current = false;
+		};
+	}, [load, selected]);
 	return (
 		<main
 			style={{
@@ -107,22 +155,38 @@ export function App({ load }: { load: () => Promise<UsagePayload> }) {
 				gap: "1.25rem",
 			}}
 		>
-			<header>
-				<h1 style={{ margin: 0, fontSize: "1.25rem", fontWeight: 700 }}>
-					my-usage
-				</h1>
-				<p
-					style={{
-						margin: "0.25rem 0 0",
-						fontSize: "0.8125rem",
-						color: "var(--color-text-subtle)",
-					}}
-				>
-					Your opencode usage, read from this machine and priced at published
-					rates. Nothing leaves it.
-				</p>
+			<header
+				style={{
+					display: "flex",
+					justifyContent: "space-between",
+					alignItems: "flex-start",
+					flexWrap: "wrap",
+					gap: "0.75rem",
+				}}
+			>
+				<div>
+					<h1 style={{ margin: 0, fontSize: "1.25rem", fontWeight: 700 }}>
+						my-usage
+					</h1>
+					<p
+						style={{
+							margin: "0.25rem 0 0",
+							fontSize: "0.8125rem",
+							color: "var(--color-text-subtle)",
+						}}
+					>
+						Your opencode usage, read from this machine and priced at published
+						rates. Nothing leaves it.
+					</p>
+				</div>
+				<MeasureToggle
+					label="Time window"
+					value={selected}
+					onChange={choose}
+					options={WINDOW_OPTIONS}
+				/>
 			</header>
-			<Body state={state} />
+			<Body state={state} window={selected} />
 		</main>
 	);
 }

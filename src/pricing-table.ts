@@ -324,14 +324,14 @@ async function fetchTable(
 			if (agent) {
 				// Node's global fetch (globalThis.fetch) is backed by an internal undici fork
 				// bundled with Node itself, a different build from the "undici" package this
-				// ProxyAgent comes from. On this repo's Node floor (22.13.0) the two are not
+				// ProxyAgent comes from. On Node 22 (this repo's floor before it moved to 26.13.0) the two were not
 				// dispatcher-interface-compatible: passing this ProxyAgent as globalThis.fetch's
 				// `dispatcher` throws synchronously, "invalid onRequestStart method" - confirmed
 				// directly against node:22.13.0-bookworm and node:22-bookworm (both fail), while
 				// node:26-bookworm passes, so this is a Node-version skew, not a platform one.
 				// The npm "undici" package's own fetch() always matches its own ProxyAgent
 				// because they ship from the same install - reproduced directly: swapping only
-				// this call from globalThis.fetch to undici's fetch on 22.13.0 makes the CONNECT
+				// this call from globalThis.fetch to undici's fetch on 22.13.0 made the CONNECT
 				// arrive at a real local proxy exactly as expected. Scoped to only the proxied
 				// path so the far more common no-proxy path keeps using globalThis.fetch
 				// unchanged.

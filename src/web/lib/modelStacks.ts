@@ -109,24 +109,6 @@ export function totalRows(
 	}));
 }
 
-export interface WindowTotals {
-	notionalCost: number;
-	tokens: number;
-	responses: number;
-}
-
-/** The KPI row's figures: each day's totals summed over the window. */
-export function windowTotals(days: DayBucket[]): WindowTotals {
-	return days.reduce(
-		(sum, day) => ({
-			notionalCost: sum.notionalCost + day.notionalCost,
-			tokens: sum.tokens + day.tokens,
-			responses: sum.responses + day.responses,
-		}),
-		{ notionalCost: 0, tokens: 0, responses: 0 },
-	);
-}
-
 export interface ModelRow extends ModelTotals {
 	key: string;
 }

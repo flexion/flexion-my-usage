@@ -11,6 +11,7 @@ import {
 	EXIT_OK,
 	EXIT_USAGE,
 	errorMessage,
+	READ_CONCURRENCY,
 	runCli,
 } from "./cli.js";
 import { USAGE } from "./cli-args.js";
@@ -19,6 +20,9 @@ import type { PricedRow } from "./pricing.js";
 import type { RunningServer, Site, StaticFile } from "./server.js";
 import type { NormalizedUsageRow, SourceHandle } from "./sources/types.js";
 import type { UsagePayload } from "./usage-payload.js";
+import type { UsageWindow } from "./usage-window.js";
+
+type TokenBuckets = NormalizedUsageRow["tokens"];
 
 const HANDLE_A: SourceHandle = {
 	source: "opencode",
@@ -66,8 +70,8 @@ const FILES: ReadonlyMap<string, StaticFile> = new Map([
 ]);
 
 /** The data route's body as served, parsed back into the wire shape. */
-function servedPayload(r: Recorded): UsagePayload {
-	return JSON.parse(r.served?.site.data ?? "null") as UsagePayload;
+function servedPayload(r: Recorded, window: UsageWindow = "30d"): UsagePayload {
+	return JSON.parse(r.served?.site.data(window) ?? "null") as UsagePayload;
 }
 
 /** Every model id with any usage anywhere in the served payload's window. */
@@ -131,6 +135,7 @@ function record(overrides: Partial<CliDeps> = {}): Recorded {
 				r.calls.push(`open ${url}`);
 				r.opened = url;
 			},
+			now: () => new Date(),
 			stdout: (text) => {
 				r.stdout += text;
 			},
@@ -210,6 +215,259 @@ describe("runCli: the happy path", () => {
 		expect(r.stdout).toContain(
 			"my-usage: 1 responses in the last 30 days (2 scanned in total)",
 		);
+	});
+
+	it("serves the same scan under each window the data route can ask for", async () => {
+		const tenDaysAgo = row("ten", 7);
+		tenDaysAgo.timestamp = new Date(Date.now() - 10 * 24 * 60 * 60 * 1000);
+		const sixtyDaysAgo = row("sixty", 9);
+		sixtyDaysAgo.timestamp = new Date(Date.now() - 60 * 24 * 60 * 60 * 1000);
+		let reads = 0;
+		const r = record({
+			// One of the two databases can't be read: the page's skipped note must reach every window.
+			discover: async () => [HANDLE_A, HANDLE_B],
+			read: async (handle) => {
+				if (handle === HANDLE_B) throw new Error("bad");
+				reads += 1;
+				return [row("now", 10), tenDaysAgo, sixtyDaysAgo];
+			},
+		});
+		expect(await runCli([], r.deps)).toBe(EXIT_OK);
+
+		const total = (window: UsageWindow) =>
+			servedPayload(r, window).days.reduce((n, day) => n + day.tokens, 0);
+		expect(servedPayload(r, "7d").days).toHaveLength(7);
+		expect(total("7d")).toBe(10);
+		expect(servedPayload(r, "30d").days).toHaveLength(30);
+		expect(total("30d")).toBe(17);
+		expect(servedPayload(r, "90d").days).toHaveLength(90);
+		expect(total("90d")).toBe(26);
+		for (const window of ["7d", "30d", "90d", "mtd"] as const) {
+			expect(servedPayload(r, window).skipped, window).toEqual({
+				skipped: 1,
+				total: 2,
+			});
+		}
+		// One scan and one pricing pass, however many windows are asked for.
+		expect(r.calls.filter((c) => c.startsWith("price"))).toHaveLength(1);
+		expect(reads).toBe(1);
+	});
+
+	it("month to date runs from the 1st of the local month through today", async () => {
+		// Local wall-clock times (never epoch ms), so the days are the same in any zone.
+		const lastOfPrevious = row("feb-28", 7);
+		lastOfPrevious.timestamp = new Date(2026, 1, 28, 12);
+		const firstOfMonth = row("mar-01", 3);
+		firstOfMonth.timestamp = new Date(2026, 2, 1, 12);
+		const today = row("mar-15", 10);
+		today.timestamp = new Date(2026, 2, 15, 12);
+		const r = record({
+			now: () => new Date(2026, 2, 15, 13),
+			discover: async () => [HANDLE_A],
+			read: async () => [lastOfPrevious, firstOfMonth, today],
+		});
+		expect(await runCli([], r.deps)).toBe(EXIT_OK);
+		const total = (window: UsageWindow) =>
+			servedPayload(r, window).days.reduce((n, day) => n + day.tokens, 0);
+		const { days } = servedPayload(r, "mtd");
+		expect(days).toHaveLength(15);
+		expect(days[0]?.day).toBe("2026-03-01");
+		expect(days.at(-1)?.day).toBe("2026-03-15");
+		// 1 March through today: the last day of February is left out...
+		expect(total("mtd")).toBe(13);
+		// ...though the 30-day window, reaching back to 14 February, still has it.
+		expect(total("30d")).toBe(20);
+		expect(total("7d")).toBe(10);
+	});
+
+	it("serves each window's token mix: responses and the five token buckets summed over its days", async () => {
+		const at = (month: number, day: number, tokens: Partial<TokenBuckets>) => {
+			const r = row(`m${month}-d${day}`, 0);
+			r.timestamp = new Date(2026, month - 1, day, 12);
+			r.tokens = { ...r.tokens, ...tokens };
+			return r;
+		};
+		const r = record({
+			now: () => new Date(2026, 2, 15, 13),
+			discover: async () => [HANDLE_A],
+			read: async () => [
+				at(3, 15, { input: 1, output: 2, reasoning: 4, cacheRead: 8 }),
+				at(3, 14, { input: 16, cacheWrite: 32 }),
+				at(3, 1, { input: 64 }), // in mtd and 30d, not 7d
+				at(2, 28, { input: 128 }), // in 30d only
+			],
+		});
+		expect(await runCli([], r.deps)).toBe(EXIT_OK);
+		expect(servedPayload(r, "7d").efficiency).toEqual({
+			responses: 2,
+			input: 17,
+			output: 2,
+			reasoning: 4,
+			reasoningReportedOutput: 2,
+			reasoningReportedResponses: 2,
+			cacheRead: 8,
+			cacheWrite: 32,
+		});
+		expect(servedPayload(r, "mtd").efficiency).toMatchObject({
+			responses: 3,
+			input: 81,
+		});
+		expect(servedPayload(r, "30d").efficiency).toMatchObject({
+			responses: 4,
+			input: 209,
+		});
+	});
+
+	it("keeps output from a source with no reasoning split out of the reasoning basis in the served payload", async () => {
+		const reporting = row("with-split", 0);
+		reporting.tokens = { ...reporting.tokens, output: 10, reasoning: 5 };
+		const unreporting = row("no-split", 0);
+		unreporting.source = "claude";
+		unreporting.reasoningUnreported = true;
+		unreporting.tokens = { ...unreporting.tokens, output: 1_000 };
+		const r = record({
+			discover: async () => [HANDLE_A],
+			read: async () => [reporting, unreporting],
+		});
+		expect(await runCli([], r.deps)).toBe(EXIT_OK);
+		expect(servedPayload(r).efficiency).toMatchObject({
+			output: 1_010,
+			reasoning: 5,
+			reasoningReportedOutput: 10,
+			reasoningReportedResponses: 1,
+		});
+	});
+
+	it("serves an empty token mix, not a missing one, when a window has no responses", async () => {
+		const r = record({
+			discover: async () => [HANDLE_A],
+			read: async () => [],
+		});
+		expect(await runCli([], r.deps)).toBe(EXIT_OK);
+		expect(servedPayload(r).efficiency).toEqual({
+			responses: 0,
+			input: 0,
+			output: 0,
+			reasoning: 0,
+			reasoningReportedOutput: 0,
+			reasoningReportedResponses: 0,
+			cacheRead: 0,
+			cacheWrite: 0,
+		});
+	});
+
+	it("serves the totals of the previous window of the same length beside each window", async () => {
+		// Local wall-clock times, so the days are the same in any zone. Today is 15 March.
+		const at = (month: number, day: number, input: number) => {
+			const r = row(`m${month}-d${day}`, input);
+			r.timestamp = new Date(2026, month - 1, day, 12);
+			return r;
+		};
+		const rows = [
+			at(3, 15, 10), // today: in every window
+			at(3, 9, 20), // 7d window starts 9 Mar
+			at(3, 8, 40), // previous 7d: 2-8 Mar
+			at(3, 2, 80), // previous 7d, first day
+			at(3, 1, 160), // before it, but inside mtd
+			at(2, 28, 320), // previous mtd: 14-28 Feb
+			at(2, 14, 640), // previous mtd, first day
+			at(2, 13, 1280), // previous 30d: 15 Jan - 13 Feb
+		];
+		const r = record({
+			now: () => new Date(2026, 2, 15, 13),
+			discover: async () => [HANDLE_A],
+			read: async () => rows,
+		});
+		expect(await runCli([], r.deps)).toBe(EXIT_OK);
+		const previous = (window: UsageWindow) => servedPayload(r, window).previous;
+		// The fake prices every row at 0.5, so two rows are worth 1.
+		expect(previous("7d")).toMatchObject({
+			tokens: 40 + 80,
+			responses: 2,
+			notionalCost: 1,
+		});
+		expect(previous("mtd")).toMatchObject({
+			tokens: 320 + 640,
+			responses: 2,
+		});
+		expect(previous("30d")).toMatchObject({ tokens: 1280, responses: 1 });
+		// Nothing 90 days back of the 90 days: an empty previous window, not a missing one.
+		expect(previous("90d")).toEqual({
+			notionalCost: 0,
+			tokens: 0,
+			responses: 0,
+		});
+	});
+
+	it("measures every data request from the clock at that moment, not from when the server started", async () => {
+		const evening = row("evening", 10);
+		evening.timestamp = new Date(2026, 2, 15, 12);
+		// Inside the previous 7 days once it is the 16th (3-9 Mar), outside it on the 15th (2-8 Mar).
+		const earlier = row("earlier", 5);
+		earlier.timestamp = new Date(2026, 2, 9, 12);
+		let clock = new Date(2026, 2, 15, 23, 59);
+		const r = record({
+			now: () => clock,
+			discover: async () => [HANDLE_A],
+			read: async () => [evening, earlier],
+		});
+		expect(await runCli([], r.deps)).toBe(EXIT_OK);
+		expect(servedPayload(r, "7d").days.at(-1)).toMatchObject({
+			day: "2026-03-15",
+			tokens: 10,
+		});
+		expect(servedPayload(r, "7d").previous.tokens).toBe(0);
+
+		clock = new Date(2026, 2, 16, 0, 1);
+		const { days, previous } = servedPayload(r, "7d");
+		expect(previous).toMatchObject({ tokens: 5, responses: 1 });
+		expect(days).toHaveLength(7);
+		expect(days.map((d) => d.day)).toEqual([
+			"2026-03-10",
+			"2026-03-11",
+			"2026-03-12",
+			"2026-03-13",
+			"2026-03-14",
+			"2026-03-15",
+			"2026-03-16",
+		]);
+		expect(days.at(-1)?.tokens).toBe(0);
+		expect(days.at(-2)?.tokens).toBe(10);
+	});
+
+	it("reads the clock once per data request, so a request at midnight never mixes two days", async () => {
+		const at = (month: number, day: number, input: number) => {
+			const x = row(`m${month}-d${day}`, input);
+			x.timestamp = new Date(2026, month - 1, day, 12);
+			return x;
+		};
+		let clock = new Date(2026, 2, 15, 23, 59, 59);
+		let advancing = false;
+		const r = record({
+			// Once switched on, every read of the clock moves it a day on: a request that reads it
+			// twice would measure its window from one day and the previous window from the next.
+			now: () => {
+				const reading = clock;
+				if (advancing) clock = new Date(2026, 2, clock.getDate() + 1, 0, 0, 1);
+				return reading;
+			},
+			discover: async () => [HANDLE_A],
+			read: async () => [at(3, 15, 10), at(3, 8, 40), at(3, 2, 80)],
+		});
+		expect(await runCli([], r.deps)).toBe(EXIT_OK);
+		advancing = true;
+		const { days, previous } = servedPayload(r, "7d");
+		expect(days.map((d) => d.day)).toEqual([
+			"2026-03-09",
+			"2026-03-10",
+			"2026-03-11",
+			"2026-03-12",
+			"2026-03-13",
+			"2026-03-14",
+			"2026-03-15",
+		]);
+		// 2-8 Mar, adjacent to 9-15 Mar: both of its rows, none of today's.
+		expect(previous).toMatchObject({ tokens: 40 + 80, responses: 2 });
 	});
 
 	it("prints the URL before trying to open the browser, so it's visible even if opening hangs", async () => {
@@ -355,7 +613,7 @@ describe("runCli: Node preflight", () => {
 	it("an older Node prints the upgrade message, exits 1, and never touches the reader", async () => {
 		const r = record({ nodeVersion: "20.11.1" });
 		expect(await runCli([], r.deps)).toBe(EXIT_FAILURE);
-		expect(r.stderr).toContain("my-usage needs Node 22.13.0 or newer");
+		expect(r.stderr).toContain("my-usage needs Node 26.13.0 or newer");
 		expect(r.stderr).toContain("This is Node 20.11.1");
 		expect(r.calls).toEqual([]);
 	});
@@ -380,9 +638,10 @@ describe("runCli: no data", () => {
 		// Hardcoded, not built from the imported NO_DATA_HINT constant (myusage-4xu.76): a
 		// self-comparison against the same constant would still pass if its wording were gutted.
 		expect(r.stderr).toBe(
-			"my-usage: no opencode database found - looked under $XDG_DATA_HOME/opencode (or " +
-				"~/.local/share/opencode when XDG_DATA_HOME is unset). If opencode keeps its data " +
-				"somewhere else, point OPENCODE_DB at the file.\n",
+			"my-usage: no usage data found - looked for opencode under $XDG_DATA_HOME/opencode (or " +
+				"~/.local/share/opencode when XDG_DATA_HOME is unset) and for Claude Code under " +
+				"$CLAUDE_CONFIG_DIR/projects (or ~/.claude/projects when it is unset). If opencode " +
+				"keeps its data somewhere else, point OPENCODE_DB at the file.\n",
 		);
 		expect(r.calls).toEqual([
 			"loadAssets",
@@ -579,5 +838,171 @@ describe("errorMessage", () => {
 		expect(errorMessage("text")).toBe("text");
 		expect(errorMessage(42)).toBe("42");
 		expect(errorMessage(undefined)).toBe("undefined");
+	});
+});
+
+describe("runCli: bounded reads (myusage-gow.10)", () => {
+	it("never has more than READ_CONCURRENCY handles being read at once, and still reads them all", async () => {
+		const handles = Array.from(
+			{ length: READ_CONCURRENCY * 5 + 3 },
+			(_, i): SourceHandle => ({ source: "claude", path: `/t/${i}.jsonl` }),
+		);
+		let inFlight = 0;
+		let maxInFlight = 0;
+		const started: string[] = [];
+		const r = record({
+			discover: async () => handles,
+			read: async (handle) => {
+				started.push(handle.path);
+				inFlight++;
+				maxInFlight = Math.max(maxInFlight, inFlight);
+				// Yield a few turns so concurrent reads genuinely overlap.
+				for (let i = 0; i < 3; i++) await new Promise((r) => setImmediate(r));
+				inFlight--;
+				return [{ ...row(handle.path, 1), source: "claude" }];
+			},
+		});
+
+		const code = await runCli([], r.deps);
+
+		expect(code).toBe(EXIT_OK);
+		expect(maxInFlight).toBe(READ_CONCURRENCY);
+		expect(started.sort()).toEqual(handles.map((h) => h.path).sort());
+		expect(r.calls).toContain(`price ${handles.length}`);
+		expect(servedPayload(r).skipped).toEqual({
+			skipped: 0,
+			total: handles.length,
+		});
+	});
+
+	it("keeps rows in discovery order however the reads finish", async () => {
+		const handles = [0, 1, 2].map(
+			(i): SourceHandle => ({ source: "claude", path: `/t/${i}.jsonl` }),
+		);
+		let priced: string[] = [];
+		const r = record({
+			discover: async () => handles,
+			read: async (handle) => {
+				// The first handle finishes last.
+				const turns = handle === handles[0] ? 5 : 0;
+				for (let i = 0; i < turns; i++)
+					await new Promise((r) => setImmediate(r));
+				return [row(handle.path, 1)];
+			},
+			price: async (rows) => {
+				priced = rows.map((x) => x.messageId);
+				return rows.map(
+					(x): PricedRow => ({ ...x, notionalCost: 0, unpriced: false }),
+				);
+			},
+		});
+
+		await runCli([], r.deps);
+
+		expect(priced).toEqual(handles.map((h) => h.path));
+	});
+});
+
+describe("runCli: a response copied across transcripts (myusage-gow.9)", () => {
+	const TRANSCRIPT_1: SourceHandle = { source: "claude", path: "/p/one.jsonl" };
+	const TRANSCRIPT_2: SourceHandle = { source: "claude", path: "/p/two.jsonl" };
+
+	function claudeRow(
+		messageId: string,
+		sessionId: string,
+		output: number,
+	): NormalizedUsageRow {
+		return {
+			...row(messageId, 10),
+			source: "claude",
+			sessionId,
+			tokens: { ...row(messageId, 10).tokens, output },
+		};
+	}
+
+	it("prices and counts a message id seen in two transcripts of one source once", async () => {
+		let priced: NormalizedUsageRow[] = [];
+		const r = record({
+			discover: async () => [TRANSCRIPT_1, TRANSCRIPT_2],
+			read: async (handle) =>
+				handle === TRANSCRIPT_1
+					? [claudeRow("m1", "one", 5), claudeRow("m2", "one", 5)]
+					: [claudeRow("m2", "two", 5), claudeRow("m3", "two", 5)],
+			price: async (rows) => {
+				priced = rows;
+				return rows.map(
+					(x): PricedRow => ({ ...x, notionalCost: 1, unpriced: false }),
+				);
+			},
+		});
+
+		await runCli([], r.deps);
+
+		expect(priced.map((x) => x.messageId)).toEqual(["m1", "m2", "m3"]);
+		expect(servedPayload(r).days.at(-1)).toMatchObject({ responses: 3 });
+		expect(r.stdout).toContain("3 responses in the last 30 days (3 scanned");
+	});
+
+	it("keeps the copy with the fuller output when the copies disagree", async () => {
+		let priced: NormalizedUsageRow[] = [];
+		const r = record({
+			discover: async () => [TRANSCRIPT_1, TRANSCRIPT_2],
+			read: async (handle) =>
+				handle === TRANSCRIPT_1
+					? [claudeRow("m1", "one", 3)]
+					: [claudeRow("m1", "two", 9)],
+			price: async (rows) => {
+				priced = rows;
+				return rows.map(
+					(x): PricedRow => ({ ...x, notionalCost: 1, unpriced: false }),
+				);
+			},
+		});
+
+		await runCli([], r.deps);
+
+		expect(priced).toHaveLength(1);
+		expect(priced[0]).toMatchObject({ sessionId: "two" });
+		expect(priced[0]?.tokens.output).toBe(9);
+	});
+
+	it("keeps the first copy when the copies report the same output", async () => {
+		let priced: NormalizedUsageRow[] = [];
+		const r = record({
+			discover: async () => [TRANSCRIPT_1, TRANSCRIPT_2],
+			read: async (handle) =>
+				handle === TRANSCRIPT_1
+					? [claudeRow("m1", "one", 4)]
+					: [claudeRow("m1", "two", 4)],
+			price: async (rows) => {
+				priced = rows;
+				return rows.map(
+					(x): PricedRow => ({ ...x, notionalCost: 1, unpriced: false }),
+				);
+			},
+		});
+
+		await runCli([], r.deps);
+
+		expect(priced.map((x) => x.sessionId)).toEqual(["one"]);
+	});
+
+	it("does not merge equal message ids that come from different sources", async () => {
+		let priced: NormalizedUsageRow[] = [];
+		const r = record({
+			discover: async () => [TRANSCRIPT_1, HANDLE_A],
+			read: async (handle) =>
+				handle === TRANSCRIPT_1 ? [claudeRow("m1", "one", 4)] : [row("m1", 10)],
+			price: async (rows) => {
+				priced = rows;
+				return rows.map(
+					(x): PricedRow => ({ ...x, notionalCost: 1, unpriced: false }),
+				);
+			},
+		});
+
+		await runCli([], r.deps);
+
+		expect(priced.map((x) => x.source)).toEqual(["claude", "opencode"]);
 	});
 });

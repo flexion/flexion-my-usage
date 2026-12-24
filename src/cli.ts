@@ -8,14 +8,21 @@
 // called and what was written. src/index.ts is the only place the real dependencies are wired
 // in, and it does nothing else; that split is what keeps index.ts a logic-free composition root
 // (see vitest.config.ts's coverage.exclude and scripts/branch-guard.ts).
-import { aggregateDaily } from "./aggregate.js";
+import { aggregateDaily, aggregateTokenMix } from "./aggregate.js";
 import { parseCliArgs, USAGE } from "./cli-args.js";
 import { NODE_FLOOR, nodeUpgradeMessage } from "./node-version.js";
 import { parsePackageVersion } from "./package-version.js";
 import type { PricedRow } from "./pricing.js";
 import type { RunningServer, Site, StaticFile } from "./server.js";
+import { dedupeRows } from "./sources/dedupe.js";
 import type { NormalizedUsageRow, SourceHandle } from "./sources/types.js";
-import { usagePayloadJson } from "./usage-payload.js";
+import { periodTotals, usagePayloadJson } from "./usage-payload.js";
+import {
+	DEFAULT_WINDOW,
+	previousWindowEnd,
+	type UsageWindow,
+	windowDayCount,
+} from "./usage-window.js";
 
 export interface CliDeps {
 	/** `process.versions.node` for real; any "X.Y.Z" string in tests. */
@@ -33,8 +40,38 @@ export interface CliDeps {
 	/** Starts serving `site` on `port` (0 = any free port) and resolves once it's listening. */
 	serve(site: Site, port: number): Promise<RunningServer>;
 	openBrowser(url: string): Promise<void>;
+	/** The current time; asked per data request, so a long-running server rolls past midnight. */
+	now(): Date;
 	stdout(text: string): void;
 	stderr(text: string): void;
+}
+
+/**
+ * How many handles are read at once. Reading every handle in one `Promise.all` held every
+ * transcript's text in memory together and opened every file at once (a reviewer saw 2.2 GB
+ * peak over 60 x 20 MB transcripts, and EMFILE over 3000 files under a 1024 fd limit,
+ * myusage-gow.10). A small fixed pool keeps both bounded and still overlaps the I/O.
+ */
+export const READ_CONCURRENCY = 8;
+
+/** `fn` over `items` with at most `limit` calls in flight; results keep the items' order. */
+async function mapBounded<T, R>(
+	items: readonly T[],
+	limit: number,
+	fn: (item: T) => Promise<R>,
+): Promise<R[]> {
+	const results = new Array<R>(items.length);
+	let next = 0;
+	const worker = async (): Promise<void> => {
+		while (next < items.length) {
+			const index = next++;
+			results[index] = await fn(items[index] as T);
+		}
+	};
+	await Promise.all(
+		Array.from({ length: Math.min(limit, items.length) }, worker),
+	);
+	return results;
 }
 
 /** Exit codes: the conventional 0 / 1 / 2 split (ok / failed / called wrong). */
@@ -48,9 +85,10 @@ export const PRE_1_3_16_NOTE =
 	"or correct affected rows after the fact.\n";
 
 export const NO_DATA_HINT =
-	"my-usage: no opencode database found - looked under $XDG_DATA_HOME/opencode (or " +
-	"~/.local/share/opencode when XDG_DATA_HOME is unset). If opencode keeps its data " +
-	"somewhere else, point OPENCODE_DB at the file.\n";
+	"my-usage: no usage data found - looked for opencode under $XDG_DATA_HOME/opencode (or " +
+	"~/.local/share/opencode when XDG_DATA_HOME is unset) and for Claude Code under " +
+	"$CLAUDE_CONFIG_DIR/projects (or ~/.claude/projects when it is unset). If opencode " +
+	"keeps its data somewhere else, point OPENCODE_DB at the file.\n";
 
 /** The one line printed for a failure: an Error's own message, or anything else as text. */
 export function errorMessage(error: unknown): string {
@@ -132,20 +170,22 @@ export async function runCli(
 		const files = await deps.loadAssets();
 		const handles = await deps.discover();
 		if (handles.length === 0) deps.stderr(NO_DATA_HINT);
-		// Each handle's read is caught right here, not left to reject out of this Promise.all: a
+		// Each handle's read is caught right here, not left to reject out of this pool: a
 		// promise that always resolves (to an ok/error result) can never abort the run its sibling
 		// reads are part of. If every handle fails, that's the EXIT_FAILURE case checked for below
 		// (myusage-4xu.97) - distinct from handles.length === 0 above, which means no database was
 		// ever found. The per-handle warnings already say why each one failed, so nothing further
 		// is needed here.
-		const reads = await Promise.all(
-			handles.map(async (handle): Promise<ReadResult> => {
+		const reads = await mapBounded(
+			handles,
+			READ_CONCURRENCY,
+			async (handle): Promise<ReadResult> => {
 				try {
 					return { ok: true, rows: await deps.read(handle) };
 				} catch (error) {
 					return { ok: false, handle, error };
 				}
-			}),
+			},
 		);
 		// A genuine failure, not "nothing to show": at least one database was discovered and every
 		// single one of them failed to read. Distinct from handles.length === 0 (no database
@@ -155,16 +195,20 @@ export async function runCli(
 		// "continuing with what's left" is only accurate when something actually is left
 		// (myusage-4xu.102) - when every database failed, the run is about to exit 1, not continue.
 		const allFailed = handles.length > 0 && reads.every((result) => !result.ok);
-		const rows = reads.flatMap((result) => {
-			if (result.ok) return result.rows;
-			deps.stderr(
-				`my-usage: couldn't read ${result.handle.path} (${errorMessage(result.error)}) - ` +
-					(allFailed
-						? "skipping it.\n"
-						: "skipping it, continuing with what's left.\n"),
-			);
-			return [];
-		});
+		// A response
+		// copied into a second transcript (resume, fork) is counted once (myusage-gow.9).
+		const rows = dedupeRows(
+			reads.flatMap((result) => {
+				if (result.ok) return result.rows;
+				deps.stderr(
+					`my-usage: couldn't read ${result.handle.path} (${errorMessage(result.error)}) - ` +
+						(allFailed
+							? "skipping it.\n"
+							: "skipping it, continuing with what's left.\n"),
+				);
+				return [];
+			}),
+		);
 		if (allFailed) {
 			deps.stderr(
 				"my-usage: every discovered database failed to read - nothing to show.\n",
@@ -175,7 +219,22 @@ export async function runCli(
 			refresh: options.refreshPrices,
 			noPriceRefresh: options.noPriceRefresh,
 		});
-		const days = aggregateDaily(priced);
+		// One scan and one pricing pass serve every window: the data route asks for a window per
+		// request (myusage-gow.2), and each answer is the already-priced rows rolled into that
+		// window's days. The window is measured from the moment of the request (`deps.now()` is
+		// asked every time), so a server left running past midnight doesn't keep showing
+		// yesterday's "today". A request reads the clock once and hands that moment to both its
+		// window and the previous one, so a request at midnight can't straddle two days.
+		const daysFor = (window: UsageWindow, now: Date) =>
+			aggregateDaily(priced, windowDayCount(window, now), now);
+		// The window just before it, of the same length, for the tiles' change badges (myusage-gow.3).
+		const previousFor = (window: UsageWindow, now: Date) => {
+			const dayCount = windowDayCount(window, now);
+			return periodTotals(
+				aggregateDaily(priced, dayCount, previousWindowEnd(now, dayCount)),
+			);
+		};
+		const days = daysFor(DEFAULT_WINDOW, deps.now());
 		// Names the skip count on the rendered page itself (myusage-4xu.98): the per-database
 		// warnings above already went to stderr, but once the browser opens, stderr is out of
 		// sight - without this, a partial dashboard renders with zero on-page sign anything was
@@ -183,10 +242,16 @@ export async function runCli(
 		// denominator: it's every database this run discovered, the same population `reads` -
 		// and its failures - was built from.
 		const skippedCount = reads.filter((result) => !result.ok).length;
-		const data = usagePayloadJson({
-			days,
-			skipped: { skipped: skippedCount, total: handles.length },
-		});
+		const skipped = { skipped: skippedCount, total: handles.length };
+		const data = (window: UsageWindow) => {
+			const now = deps.now();
+			return usagePayloadJson({
+				days: daysFor(window, now),
+				previous: previousFor(window, now),
+				efficiency: aggregateTokenMix(priced, windowDayCount(window, now), now),
+				skipped,
+			});
+		};
 
 		const server = await deps.serve({ files, data }, options.port);
 		// Report what the page shows (the window's responses), and separately how many rows were

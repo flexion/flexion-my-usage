@@ -4,7 +4,8 @@
 //   /assets/) - static files, loaded into memory once at startup (see web-assets.ts) and looked
 //   up by exact path. Nothing here ever touches the filesystem per request, so there is no path
 //   to traverse: a request for anything not in the map is a 404.
-// - DATA_PATH - the usage payload as JSON (see usage-payload.ts), computed once per run.
+// - DATA_PATH - the usage payload as JSON (see usage-payload.ts) for the time window named in
+//   the `window` query parameter (see usage-window.ts; a missing or unknown one is the default).
 //
 // Two halves, like browser.ts: `reply` is the pure routing decision (method, path and Host header
 // in; status, headers and body out), specified with plain values, and `startServer` is the
@@ -31,6 +32,7 @@
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { DATA_PATH } from "./usage-payload.js";
+import { type UsageWindow, windowFromSearch } from "./usage-window.js";
 
 export { DATA_PATH };
 
@@ -52,8 +54,8 @@ export interface StaticFile {
 export interface Site {
 	/** Keyed by URL path, leading slash included: "/index.html", "/assets/index-abc.js". */
 	files: ReadonlyMap<string, StaticFile>;
-	/** The data route's body (see usage-payload.ts). */
-	data: string;
+	/** The data route's body for one window (see usage-payload.ts, usage-window.ts). */
+	data(window: UsageWindow): string;
 }
 
 /** What "/" serves. */
@@ -111,7 +113,8 @@ function textReply(
  * The response for one request. Checks run in the order a client would want to hear about
  * them: an off-origin Host is refused outright (403) before anything else is looked at, then
  * the method (405, with the allowed ones named), then the path (404 for anything that isn't
- * DATA_PATH or a built file; "/" means INDEX_PATH; the query string is ignored). A HEAD carries
+ * DATA_PATH or a built file; "/" means INDEX_PATH; the query string is ignored, except that
+ * DATA_PATH reads its `window` parameter). A HEAD carries
  * the same headers as the GET - including the full content-length - and an empty body.
  *
  * Everything is `no-store`: the data changes every run, and the whole site is a few hundred
@@ -135,11 +138,14 @@ export function reply(
 	// process. Every browser normalizes "/./" and friends before sending, so exact-match loses
 	// nothing a real client relies on - and a Map lookup can't be walked out of the build dir.
 	const path = url.replace(/\?.*$/s, "");
+	// URLSearchParams never throws, whatever the bytes: a malformed query just parses as junk
+	// keys, which windowFromSearch turns into the default window.
+	const search = url.slice(path.length);
 	const file: StaticFile | undefined =
 		path === DATA_PATH
 			? {
 					contentType: "application/json; charset=utf-8",
-					body: Buffer.from(site.data),
+					body: Buffer.from(site.data(windowFromSearch(search))),
 				}
 			: site.files.get(path === "/" ? INDEX_PATH : path);
 	if (file === undefined) return textReply(404, NOT_FOUND, {});
@@ -185,10 +191,10 @@ export interface RunningServer {
 	/**
 	 * Stops accepting connections and drops the open ones, then resolves once the listener is
 	 * closed. An idle keep-alive connection - one that already finished a request - closes on
-	 * its own on every Node version this supports (>=22.13.0). What this actually forces shut is
+	 * its own on every Node version this supports (>=26.13.0). What this actually forces shut is
 	 * a connection the client is still holding open without a finished response: a request
-	 * received but not yet finished on any version, or - on Node versions before 26, measured
-	 * directly on the 22.13.0 floor - even one that was accepted but never sent anything at all
+	 * received but not yet finished, or - on some Node versions (observed on 22.x, before this
+	 * repo's floor moved to 26.13.0) - even one that was accepted but never sent anything at all
 	 * (a browser's speculative preconnect, say). Without this call, close() would wait on that
 	 * connection instead of ending it. Idempotent: a second call just returns the same `closed`
 	 * promise.

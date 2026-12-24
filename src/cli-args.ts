@@ -3,7 +3,7 @@
 // flag and every malformed input is specified with plain string arrays in cli-args.test.ts.
 //
 // Node's own `util.parseArgs` does the tokenizing (it has been stable since Node 20, well under
-// this repo's 22.13.0 floor); this module owns the option table, the port validation, the usage
+// this repo's 26.13.0 floor); this module owns the option table, the port validation, the usage
 // text, and the shape of a usage error. Its thrown errors are caught right here and turned into
 // a `{ ok: false }` result, so the CLI never has to know how Node phrases a bad flag.
 import { parseArgs as nodeParseArgs } from "node:util";
@@ -37,8 +37,7 @@ export interface CliOptions {
 }
 
 export type ParsedArgs =
-	| { ok: true; options: CliOptions }
-	| { ok: false; message: string };
+	{ ok: true; options: CliOptions } | { ok: false; message: string };
 
 export const USAGE = `Usage: my-usage [options]
 

@@ -1,9 +1,9 @@
 import type { PricedRow } from "./pricing.js";
-import type { DayBucket } from "./usage-payload.js";
+import type { DayBucket, TokenMix } from "./usage-payload.js";
 
 // The bucket shapes live in usage-payload.ts, the data route's wire contract, so the page and
 // this aggregation share one definition. Re-exported so existing importers keep one entry point.
-export type { DayBucket, ModelTotals } from "./usage-payload.js";
+export type { DayBucket, ModelTotals, TokenMix } from "./usage-payload.js";
 
 export interface UnpricedModel {
 	provider: string;
@@ -103,6 +103,45 @@ export function aggregateDaily(
 	}
 
 	return [...days.values()];
+}
+
+/**
+ * The response count and each token bucket summed over the same rolling window of local calendar
+ * days `aggregateDaily` covers (same bounds, same day arithmetic), for the Efficiency section.
+ * Tracked: myusage-gow.4.
+ */
+export function aggregateTokenMix(
+	rows: PricedRow[],
+	windowDays = 30,
+	now: Date = new Date(),
+): TokenMix {
+	const lastDay = dayNumber(now);
+	const firstDay = lastDay - (windowDays - 1);
+	const mix: TokenMix = {
+		responses: 0,
+		input: 0,
+		output: 0,
+		reasoning: 0,
+		reasoningReportedOutput: 0,
+		reasoningReportedResponses: 0,
+		cacheRead: 0,
+		cacheWrite: 0,
+	};
+	for (const row of rows) {
+		const day = dayNumber(row.timestamp);
+		if (day < firstDay || day > lastDay) continue;
+		mix.responses += 1;
+		mix.input += row.tokens.input;
+		mix.output += row.tokens.output;
+		mix.reasoning += row.tokens.reasoning;
+		if (!row.reasoningUnreported) {
+			mix.reasoningReportedResponses += 1;
+			mix.reasoningReportedOutput += row.tokens.output;
+		}
+		mix.cacheRead += row.tokens.cacheRead;
+		mix.cacheWrite += row.tokens.cacheWrite;
+	}
+	return mix;
 }
 
 /**

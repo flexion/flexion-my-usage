@@ -1,6 +1,6 @@
 // The one warning we drop while importing node:sqlite.
 //
-// node:sqlite prints an ExperimentalWarning on import in Node 22.x. Whether it prints at all
+// node:sqlite prints an ExperimentalWarning on import in some Node versions (22.x). Whether it prints at all
 // depends on the Node version, so the decision, the wrapper and the install/restore around a
 // load live here where tests call them directly with a fake loader, instead of relying on the
 // import to emit the warning.

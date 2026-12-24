@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { KpiCard } from "./KpiCard";
 import { MeasureToggle } from "./MeasureToggle";
 import { SectionHeader } from "./SectionHeader";
+import { TrendBadge } from "./TrendBadge";
 
 afterEach(cleanup);
 
@@ -13,6 +14,56 @@ describe("KpiCard", () => {
 		render(<KpiCard label="Responses" value="3" />);
 		const card = screen.getByRole("region", { name: "Responses" });
 		expect(card.textContent).toBe("Responses3");
+	});
+});
+
+describe("KpiCard delta", () => {
+	it("shows what it's given between the value and the sub-line", () => {
+		render(
+			<KpiCard
+				label="Responses"
+				value="3"
+				delta={<b>+1</b>}
+				sub="Last 7 days"
+			/>,
+		);
+		expect(screen.getByRole("region", { name: "Responses" }).textContent).toBe(
+			"Responses3+1Last 7 days",
+		);
+	});
+});
+
+describe("TrendBadge", () => {
+	const badgeFor = (tone: "alert" | "good" | "neutral") => {
+		render(
+			<TrendBadge
+				trend={{ direction: "up", percent: 12, tone }}
+				comparedTo="previous 7 days"
+			/>,
+		);
+		return screen.getByRole("img");
+	};
+
+	it("says what it compares against", () => {
+		expect(badgeFor("neutral").textContent).toBe("▲ 12% vs previous 7 days");
+	});
+
+	it("draws an alert in the warning colour, in bold", () => {
+		const badge = badgeFor("alert");
+		expect(badge.style.color).toBe("var(--color-warning)");
+		expect(badge.style.fontWeight).toBe("700");
+	});
+
+	it("draws good news in the success colour, not bold", () => {
+		const badge = badgeFor("good");
+		expect(badge.style.color).toBe("var(--color-success)");
+		expect(badge.style.fontWeight).toBe("500");
+	});
+
+	it("draws a neutral change in the muted colour, not bold", () => {
+		const badge = badgeFor("neutral");
+		expect(badge.style.color).toBe("var(--color-text-muted)");
+		expect(badge.style.fontWeight).toBe("500");
 	});
 });
 

@@ -1,0 +1,86 @@
+// Efficiency for the window, ported from the forked dashboard's per-person Efficiency section:
+// how much of the input came from the prompt cache, how big a response is on average, and how
+// much of what the model wrote was reasoning. A window with no responses gets an honest empty
+// state rather than a row of zeros, which would read as "measured, and nothing happened".
+import {
+	type Efficiency,
+	efficiencyOf,
+	type TokenMix,
+} from "../../usage-payload";
+import { Card } from "../components/Card";
+import { KpiCard } from "../components/KpiCard";
+import { SectionHeader } from "../components/SectionHeader";
+import { formatPercent, formatTokens } from "../lib/formatters";
+import { SECTION_IDS } from "../sections";
+
+/** What the Reasoning share tile says about its figure, which is "-" whenever there is no share. */
+function reasoningNote(efficiency: Efficiency): string {
+	if (!efficiency.reasoningReported) {
+		return "not reported by this window's sources";
+	}
+	if (efficiency.reasoningShare === null) {
+		// No share with output in the window means that output came from sources with no split.
+		return efficiency.avgOutputPerResponse === 0
+			? "no output yet"
+			: "not reported by this window's sources";
+	}
+	return efficiency.reasoningPartial
+		? "of output plus reasoning, for sources that report it"
+		: "of output plus reasoning tokens";
+}
+
+export function EfficiencySection({
+	mix,
+	windowLabel,
+}: {
+	mix: TokenMix;
+	windowLabel: string;
+}) {
+	const efficiency = efficiencyOf(mix);
+	return (
+		<Card label="Efficiency" id={SECTION_IDS.efficiency}>
+			<SectionHeader title="Efficiency" />
+			{efficiency === null ? (
+				<p
+					style={{
+						margin: "0.75rem 0 0",
+						color: "var(--color-text-subtle)",
+						fontSize: "0.8125rem",
+					}}
+				>
+					No responses in this window, so there is no efficiency to show.
+				</p>
+			) : (
+				<div
+					style={{
+						display: "flex",
+						gap: "1.25rem",
+						flexWrap: "wrap",
+						marginTop: "1rem",
+					}}
+				>
+					<KpiCard
+						label="Cache hit rate"
+						value={formatPercent(efficiency.cacheHitRate)}
+						sub={`${windowLabel} · cache reads over all input-side tokens`}
+					/>
+					<KpiCard
+						label="Avg input per response"
+						value={formatTokens(efficiency.avgInputPerResponse)}
+						sub={`${windowLabel} · fresh, cached and cache-write tokens`}
+					/>
+					<KpiCard
+						label="Avg output per response"
+						value={formatTokens(efficiency.avgOutputPerResponse)}
+						sub={`${windowLabel} · output plus reasoning tokens`}
+					/>
+					<KpiCard
+						label="Reasoning share"
+						value={formatPercent(efficiency.reasoningShare)}
+						sub={`${windowLabel} · ${reasoningNote(efficiency)}`}
+					/>
+				</div>
+			)}
+		</Card>
+	);
+}

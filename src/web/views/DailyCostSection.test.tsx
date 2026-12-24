@@ -42,8 +42,14 @@ const DAYS = [
 	day("2026-09-03", []),
 ];
 
-function renderSection(days: DayBucket[] = DAYS) {
-	return render(<DailyCostSection days={days} labelFor={modelLabeler(days)} />);
+function renderSection(days: DayBucket[] = DAYS, windowLabel = "Last 3 days") {
+	return render(
+		<DailyCostSection
+			days={days}
+			labelFor={modelLabeler(days)}
+			windowLabel={windowLabel}
+		/>,
+	);
 }
 
 /** Every drawn bar segment, in recharts' own order (series by series, day by day). */
@@ -125,11 +131,13 @@ describe("DailyCostSection", () => {
 	it("clicking a bar opens that day's detail, and clicking it again closes it", () => {
 		const { container } = renderSection();
 		fireEvent.click(barShapes(container)[0] as Element);
-		const detail = screen.getByRole("region", { name: "Usage on 2026-09-01" });
+		const detail = screen.getByRole("dialog", { name: "Usage on 2026-09-01" });
 		expect(within(detail).getByText("alpha")).toBeTruthy();
-		expect(screen.getByText(/click it again to close/)).toBeTruthy();
+		expect(
+			screen.getByText(/click it again or press Escape to close/),
+		).toBeTruthy();
 		fireEvent.click(barShapes(container)[0] as Element);
-		expect(screen.queryByRole("region", { name: /Usage on/ })).toBeNull();
+		expect(screen.queryByRole("dialog", { name: /Usage on/ })).toBeNull();
 	});
 
 	it("a Total bar opens its day too, and the open day's bar changes color", () => {
@@ -141,7 +149,7 @@ describe("DailyCostSection", () => {
 		expect(fills()).toEqual([accent, accent]);
 		fireEvent.click(barShapes(container)[1] as Element);
 		expect(
-			screen.getByRole("region", { name: "Usage on 2026-09-02" }),
+			screen.getByRole("dialog", { name: "Usage on 2026-09-02" }),
 		).toBeTruthy();
 		const [first, second] = fills();
 		expect(first).toBe(accent);
@@ -154,20 +162,86 @@ describe("DailyCostSection", () => {
 		expect(input.min).toBe("2026-09-01");
 		expect(input.max).toBe("2026-09-03");
 		fireEvent.change(input, { target: { value: "2026-09-03" } });
-		const detail = screen.getByRole("region", { name: "Usage on 2026-09-03" });
+		const detail = screen.getByRole("dialog", { name: "Usage on 2026-09-03" });
 		expect(within(detail).getByText("No usage on this day.")).toBeTruthy();
 		expect(input.value).toBe("2026-09-03");
 		fireEvent.change(input, { target: { value: "" } });
-		expect(screen.queryByRole("region", { name: /Usage on/ })).toBeNull();
+		expect(screen.queryByRole("dialog", { name: /Usage on/ })).toBeNull();
 	});
 
-	it("the detail's Close button closes it", () => {
+	it("Escape closes the detail with focus still on the date input that opened it", () => {
 		renderSection();
-		fireEvent.change(screen.getByLabelText("Jump to day"), {
-			target: { value: "2026-09-01" },
-		});
+		const input = screen.getByLabelText("Jump to day") as HTMLInputElement;
+		input.focus();
+		fireEvent.change(input, { target: { value: "2026-09-01" } });
+		// The input is also the drawer's fallback focus; stealing focus from it would break
+		// typing a date (day-last locales) and arrow-stepping after one change.
+		expect(document.activeElement).toBe(input);
+		fireEvent.keyDown(document, { key: "Escape" });
+		expect(screen.queryByRole("dialog")).toBeNull();
+		expect(document.activeElement).toBe(input);
+	});
+
+	it("a bar click has no focusable opener, so focus goes to Close and closing puts it on the date input", () => {
+		const { container } = renderSection();
+		// Recharts makes the chart's root svg a tab stop, so in a browser a bar click leaves
+		// focus on an SVGElement - which must not count as an opener to return to.
+		const svg = container.querySelector("svg.recharts-surface") as SVGElement;
+		svg.focus();
+		expect(document.activeElement).toBe(svg);
+		fireEvent.click(barShapes(container)[0] as Element);
+		expect(document.activeElement).toBe(
+			screen.getByRole("button", { name: "Close" }),
+		);
 		fireEvent.click(screen.getByRole("button", { name: "Close" }));
-		expect(screen.queryByRole("region", { name: /Usage on/ })).toBeNull();
+		expect(screen.queryByRole("dialog")).toBeNull();
+		expect(document.activeElement).toBe(screen.getByLabelText("Jump to day"));
+	});
+
+	it("stepping the date input through several days keeps the drawer open and focus on the input", () => {
+		renderSection();
+		const input = screen.getByLabelText("Jump to day") as HTMLInputElement;
+		input.focus();
+		fireEvent.change(input, { target: { value: "2026-09-01" } });
+		expect(document.activeElement).toBe(input);
+		fireEvent.change(input, { target: { value: "2026-09-02" } });
+		expect(
+			screen.getByRole("dialog", { name: "Usage on 2026-09-02" }),
+		).toBeTruthy();
+		expect(document.activeElement).toBe(input);
+		fireEvent.change(input, { target: { value: "2026-09-03" } });
+		expect(
+			screen.getByRole("dialog", { name: "Usage on 2026-09-03" }),
+		).toBeTruthy();
+		expect(document.activeElement).toBe(input);
+	});
+
+	it("closing while focus is on another control leaves focus there", () => {
+		renderSection();
+		const input = screen.getByLabelText("Jump to day") as HTMLInputElement;
+		fireEvent.change(input, { target: { value: "2026-09-01" } });
+		const tokens = screen.getByRole("button", { name: "Tokens" });
+		tokens.focus();
+		fireEvent.keyDown(document, { key: "Escape" });
+		expect(screen.queryByRole("dialog")).toBeNull();
+		expect(document.activeElement).toBe(tokens);
+	});
+
+	it("closing from the Close button with nothing else focused still lands on the date input", () => {
+		renderSection();
+		const input = screen.getByLabelText("Jump to day") as HTMLInputElement;
+		fireEvent.change(input, { target: { value: "2026-09-01" } });
+		fireEvent.click(screen.getByRole("button", { name: "Close" }));
+		expect(document.activeElement).toBe(input);
+	});
+
+	it("reserves the drawer's width beside the page while open, so nothing sits under it", () => {
+		const { container } = renderSection();
+		expect(document.body.style.paddingRight).toBe("");
+		fireEvent.click(barShapes(container)[0] as Element);
+		expect(document.body.style.paddingRight).not.toBe("");
+		fireEvent.click(barShapes(container)[0] as Element);
+		expect(document.body.style.paddingRight).toBe("");
 	});
 
 	it("hovering a segment and leaving the chart both update without error", () => {
@@ -275,16 +349,16 @@ describe("DailyCostSection pie view", () => {
 		});
 		fireEvent.click(screen.getByRole("button", { name: "Pie" }));
 		expect(
-			screen.getByRole("region", { name: "Usage on 2026-09-01" }),
+			screen.getByRole("dialog", { name: "Usage on 2026-09-01" }),
 		).toBeTruthy();
 		fireEvent.change(screen.getByLabelText("Jump to day"), {
 			target: { value: "2026-09-02" },
 		});
 		expect(
-			screen.getByRole("region", { name: "Usage on 2026-09-02" }),
+			screen.getByRole("dialog", { name: "Usage on 2026-09-02" }),
 		).toBeTruthy();
 		expect(
-			screen.queryByRole("region", { name: "Usage on 2026-09-01" }),
+			screen.queryByRole("dialog", { name: "Usage on 2026-09-01" }),
 		).toBeNull();
 	});
 
@@ -335,6 +409,14 @@ describe("DailyCostSection pie view", () => {
 		fireEvent.click(screen.getByRole("button", { name: "Pie" }));
 		expect(screen.getByText("No usage recorded in this window.")).toBeTruthy();
 		expect(container.querySelector(".recharts-pie")).toBeNull();
+	});
+});
+
+describe("DailyCostSection caption", () => {
+	it("names the window it was given, not a count of its days", () => {
+		renderSection(DAYS, "Month to date");
+		expect(screen.getByText("Month to date")).toBeTruthy();
+		expect(screen.queryByText(/^Last \d+ days$/)).toBeNull();
 	});
 });
 

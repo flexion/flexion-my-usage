@@ -26,6 +26,98 @@ export interface DayBucket {
 	responses: number;
 }
 
+/** A stretch of days' headline figures: what the KPI tiles show, summed over the days. */
+export interface PeriodTotals {
+	notionalCost: number;
+	tokens: number;
+	responses: number;
+}
+
+/** Each day's cost, tokens and responses summed over `days`. */
+export function periodTotals(days: DayBucket[]): PeriodTotals {
+	return days.reduce(
+		(sum, day) => ({
+			notionalCost: sum.notionalCost + day.notionalCost,
+			tokens: sum.tokens + day.tokens,
+			responses: sum.responses + day.responses,
+		}),
+		{ notionalCost: 0, tokens: 0, responses: 0 },
+	);
+}
+
+/**
+ * What the window's responses were made of: the response count and each token bucket summed over
+ * the window (myusage-gow.4). The raw sums, not rates, so the page derives its figures from one
+ * source (see efficiencyOf) and an empty window reads as `responses: 0`.
+ */
+export interface TokenMix {
+	responses: number;
+	input: number;
+	output: number;
+	reasoning: number;
+	/**
+	 * The part of `output` that came from sources reporting reasoning separately. Output from a
+	 * source that doesn't (Claude Code counts thinking inside output) is left out: its
+	 * `reasoning` of 0 is "not split out", so counting its output would dilute the reasoning
+	 * share toward a 0% nobody measured. See efficiencyOf.
+	 */
+	reasoningReportedOutput: number;
+	/** How many of the window's responses came from a source reporting reasoning separately. */
+	reasoningReportedResponses: number;
+	cacheRead: number;
+	cacheWrite: number;
+}
+
+/** The Efficiency section's figures. A ratio is null when its denominator is zero. */
+export interface Efficiency {
+	/** Cache reads over all input-side tokens (fresh input, cache reads, cache writes). */
+	cacheHitRate: number | null;
+	/** Input-side tokens per response. */
+	avgInputPerResponse: number;
+	/** Output-side tokens (output plus reasoning) per response. */
+	avgOutputPerResponse: number;
+	/**
+	 * Reasoning tokens over the output-side tokens of sources that report reasoning, so a mixed
+	 * window is measured only where a split exists. Null when that basis is empty.
+	 */
+	reasoningShare: number | null;
+	/**
+	 * Whether any response in the window came from a source that reports reasoning separately,
+	 * independent of its token totals: a reporting source whose responses carry no output yet has
+	 * no share (null) but did report. False only when every source lacks the split, so the page
+	 * says "not reported" instead of 0%.
+	 */
+	reasoningReported: boolean;
+	/** True when some of the window's responses came from sources that don't report reasoning. */
+	reasoningPartial: boolean;
+}
+
+/** `part` over `whole`, or null when there is no whole to divide by. */
+function ratio(part: number, whole: number): number | null {
+	return whole > 0 ? part / whole : null;
+}
+
+/**
+ * The window's efficiency figures, or null when it had no responses: with nothing to average
+ * over, a figure of 0 would be a claim the data can't back, so the page shows an empty state.
+ * Input-side and output-side follow pricing.ts's disjoint buckets: reasoning is billed beside
+ * output, not inside it, so both are added to get what the model generated.
+ */
+export function efficiencyOf(mix: TokenMix): Efficiency | null {
+	if (mix.responses === 0) return null;
+	const inputSide = mix.input + mix.cacheRead + mix.cacheWrite;
+	const outputSide = mix.output + mix.reasoning;
+	const reasoningBasis = mix.reasoningReportedOutput + mix.reasoning;
+	return {
+		cacheHitRate: ratio(mix.cacheRead, inputSide),
+		avgInputPerResponse: inputSide / mix.responses,
+		avgOutputPerResponse: outputSide / mix.responses,
+		reasoningShare: ratio(mix.reasoning, reasoningBasis),
+		reasoningReported: mix.reasoningReportedResponses > 0,
+		reasoningPartial: mix.reasoningReportedResponses < mix.responses,
+	};
+}
+
 /**
  * How many of the discovered databases failed to read, and how many were discovered in total
  * (myusage-4xu.98). A per-database read failure is non-fatal - the run continues on what's left,
@@ -41,6 +133,13 @@ export interface SkippedDatabases {
 export interface UsagePayload {
 	/** One bucket per day in the window, oldest first, zero-filled (see aggregateDaily). */
 	days: DayBucket[];
+	/**
+	 * The totals of the window of the same length just before this one (myusage-gow.3): what the
+	 * KPI tiles' change badges compare against. Totals only - the page draws no chart for it.
+	 */
+	previous: PeriodTotals;
+	/** The window's token mix, for the Efficiency section (myusage-gow.4). */
+	efficiency: TokenMix;
 	skipped: SkippedDatabases;
 }
 

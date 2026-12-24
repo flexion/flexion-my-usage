@@ -80,8 +80,8 @@ function runCheckRenovateEngines(cwd: string) {
 describe("scripts/check-renovate-engines.mjs against a real scratch tree", () => {
 	it("passes when the ceiling matches the floor's next minor line", async () => {
 		const dir = await fixtureDir();
-		await writePackageJson(dir, ">=22.13.0");
-		await writeRenovateJson(dir, "<22.14.0");
+		await writePackageJson(dir, ">=26.13.0");
+		await writeRenovateJson(dir, "<26.14.0");
 
 		const result = runCheckRenovateEngines(dir);
 
@@ -91,8 +91,8 @@ describe("scripts/check-renovate-engines.mjs against a real scratch tree", () =>
 
 	it("fails when engines.node is bumped without updating renovate.json's ceiling - the deliberately-introduced mismatch the acceptance criteria calls for", async () => {
 		const dir = await fixtureDir();
-		await writePackageJson(dir, ">=22.15.0");
-		await writeRenovateJson(dir, "<22.14.0");
+		await writePackageJson(dir, ">=26.15.0");
+		await writeRenovateJson(dir, "<26.14.0");
 
 		const result = runCheckRenovateEngines(dir);
 
@@ -101,14 +101,14 @@ describe("scripts/check-renovate-engines.mjs against a real scratch tree", () =>
 		// valid @types/node update once the real floor moved this way.
 		expect(result.status).toBe(1);
 		expect(result.stderr).toMatch(/check-renovate-engines: FAILED/);
-		expect(result.stderr).toMatch(/22\.15\.0/);
-		expect(result.stderr).toMatch(/<22\.14\.0/);
-		expect(result.stderr).toMatch(/<22\.16\.0/);
+		expect(result.stderr).toMatch(/26\.15\.0/);
+		expect(result.stderr).toMatch(/<26\.14\.0/);
+		expect(result.stderr).toMatch(/<26\.16\.0/);
 	});
 
 	it("fails with a clear message when renovate.json has no @types/node rule", async () => {
 		const dir = await fixtureDir();
-		await writePackageJson(dir, ">=22.13.0");
+		await writePackageJson(dir, ">=26.13.0");
 		await writeFile(
 			`${dir}/renovate.json`,
 			JSON.stringify({ packageRules: [] }),
@@ -129,7 +129,7 @@ describe("scripts/check-renovate-engines.mjs against a real scratch tree", () =>
 	// tests do for a missing/directory humble-object path.
 	it("fails with a clear message, not a raw stack trace, when renovate.json is not valid JSON", async () => {
 		const dir = await fixtureDir();
-		await writePackageJson(dir, ">=22.13.0");
+		await writePackageJson(dir, ">=26.13.0");
 		await writeFile(`${dir}/renovate.json`, "{not valid json");
 
 		const result = runCheckRenovateEngines(dir);
@@ -157,9 +157,9 @@ describe("scripts/check-renovate-engines.mjs against a real scratch tree", () =>
 		const dir = await fixtureDir();
 		await writeFile(
 			`${dir}/package.json`,
-			`\ufeff${JSON.stringify({ engines: { node: ">=22.13.0" } })}`,
+			`\ufeff${JSON.stringify({ engines: { node: ">=26.13.0" } })}`,
 		);
-		await writeRenovateJson(dir, "<22.14.0");
+		await writeRenovateJson(dir, "<26.14.0");
 
 		const result = runCheckRenovateEngines(dir);
 
@@ -173,7 +173,7 @@ describe("scripts/check-renovate-engines.mjs against a real scratch tree", () =>
 
 	it("fails with a clear error when package.json is missing from the current directory", async () => {
 		const dir = await fixtureDir();
-		await writeRenovateJson(dir, "<22.14.0");
+		await writeRenovateJson(dir, "<26.14.0");
 
 		const result = runCheckRenovateEngines(dir);
 
@@ -185,7 +185,7 @@ describe("scripts/check-renovate-engines.mjs against a real scratch tree", () =>
 
 	it("fails with a clear error when renovate.json is missing from the current directory", async () => {
 		const dir = await fixtureDir();
-		await writePackageJson(dir, ">=22.13.0");
+		await writePackageJson(dir, ">=26.13.0");
 
 		const result = runCheckRenovateEngines(dir);
 

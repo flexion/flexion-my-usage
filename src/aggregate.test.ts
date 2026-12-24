@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
 	aggregateDaily,
+	aggregateTokenMix,
 	type DayBucket,
 	type ModelTotals,
 	unpricedModels,
@@ -599,5 +600,122 @@ describe("unpricedModels", () => {
 		expect(unpricedModels(days)).toEqual(
 			sorted.map((pair) => ({ ...pair, tokens: 100 })),
 		);
+	});
+});
+
+describe("aggregateTokenMix", () => {
+	const mix = (
+		rows: PricedRow[],
+		windowDays = 3,
+	): ReturnType<typeof aggregateTokenMix> =>
+		aggregateTokenMix(rows, windowDays, now());
+
+	it("is all zeros for a window with no responses", () => {
+		expect(mix([])).toEqual({
+			responses: 0,
+			input: 0,
+			output: 0,
+			reasoning: 0,
+			reasoningReportedOutput: 0,
+			reasoningReportedResponses: 0,
+			cacheRead: 0,
+			cacheWrite: 0,
+		});
+	});
+
+	it("sums each token bucket and counts responses across the window's days", () => {
+		expect(
+			mix([
+				pricedRow({
+					timestamp: at(2026, 9, 17),
+					tokens: { input: 1, output: 2, reasoning: 4, cacheRead: 8 },
+				}),
+				pricedRow({
+					timestamp: at(2026, 9, 19),
+					tokens: { input: 16, output: 32, reasoning: 64, cacheWrite: 128 },
+				}),
+			]),
+		).toEqual({
+			responses: 2,
+			input: 17,
+			output: 34,
+			reasoning: 68,
+			reasoningReportedOutput: 34,
+			reasoningReportedResponses: 2,
+			cacheRead: 8,
+			cacheWrite: 128,
+		});
+	});
+
+	it("counts output toward the reasoning basis only for sources that report a reasoning split", () => {
+		const total = mix([
+			pricedRow({
+				timestamp: at(2026, 9, 17),
+				tokens: { output: 10, reasoning: 5 },
+			}),
+			pricedRow({
+				source: "claude",
+				reasoningUnreported: true,
+				timestamp: at(2026, 9, 18),
+				tokens: { output: 1000 },
+			}),
+		]);
+		expect(total.output).toBe(1010);
+		expect(total.reasoning).toBe(5);
+		expect(total.reasoningReportedOutput).toBe(10);
+		expect(total.reasoningReportedResponses).toBe(1);
+		expect(total.responses).toBe(2);
+	});
+
+	it("counts a reporting source's input-only responses as reporting, though they carry no output", () => {
+		const total = mix([
+			pricedRow({ timestamp: at(2026, 9, 17), tokens: { input: 10 } }),
+			pricedRow({ timestamp: at(2026, 9, 18), tokens: { input: 20 } }),
+		]);
+		expect(total.reasoningReportedResponses).toBe(2);
+		expect(total.reasoningReportedOutput).toBe(0);
+		expect(total.reasoning).toBe(0);
+	});
+
+	it("leaves out responses before the window's first local day and after today", () => {
+		expect(
+			mix([
+				pricedRow({ timestamp: endOfDay(2026, 9, 16), tokens: { input: 1 } }),
+				pricedRow({ timestamp: at(2026, 9, 17, 0, 0), tokens: { input: 10 } }),
+				pricedRow({ timestamp: at(2026, 9, 20, 0, 0), tokens: { input: 100 } }),
+			]),
+		).toMatchObject({ responses: 1, input: 10 });
+	});
+
+	it("agrees with aggregateDaily on how many responses and tokens the window holds", () => {
+		const rows = [
+			pricedRow({
+				timestamp: at(2026, 9, 18),
+				tokens: { input: 5, output: 6 },
+			}),
+			pricedRow({ timestamp: at(2026, 9, 19), tokens: { cacheRead: 7 } }),
+		];
+		const days = aggregateDaily(rows, 3, now());
+		const total = mix(rows);
+		expect(total.responses).toBe(days.reduce((n, d) => n + d.responses, 0));
+		expect(total.input + total.output + total.reasoning + total.cacheRead).toBe(
+			days.reduce((n, d) => n + d.tokens, 0),
+		);
+	});
+
+	it("defaults to the 30 days ending today", () => {
+		const recent = new Date();
+		const old = new Date(
+			recent.getFullYear(),
+			recent.getMonth(),
+			recent.getDate() - 40,
+			12,
+		);
+		expect(
+			aggregateTokenMix([
+				pricedRow({ timestamp: old, tokens: { input: 9 } }),
+				pricedRow({ timestamp: recent, tokens: { input: 1 } }),
+			]),
+		).toMatchObject({ responses: 1, input: 1 });
 	});
 });

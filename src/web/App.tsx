@@ -19,6 +19,7 @@ import { SECTION_IDS, SECTION_SCROLL_MARGIN } from "./sections";
 import { DailyCostSection } from "./views/DailyCostSection";
 import { DistributionSection } from "./views/DistributionSection";
 import { EfficiencySection } from "./views/EfficiencySection";
+import { LatencySection } from "./views/LatencySection";
 import { ModelTableSection } from "./views/ModelTableSection";
 import { SkillsSection } from "./views/SkillsSection";
 import { UnpricedSection } from "./views/UnpricedSection";
@@ -66,7 +67,7 @@ function Dashboard({
 	payload: UsagePayload;
 	window: UsageWindow;
 }) {
-	const { days, previous, efficiency, skills, skipped } = payload;
+	const { days, previous, efficiency, skills, latency, skipped } = payload;
 	const labelFor = modelLabeler(days);
 	return (
 		<>
@@ -95,6 +96,11 @@ function Dashboard({
 			<SkillsSection
 				skills={skills}
 				totalResponses={efficiency.responses}
+				windowLabel={windowLabel(window)}
+			/>
+			<LatencySection
+				latency={latency}
+				labelFor={labelFor}
 				windowLabel={windowLabel(window)}
 			/>
 		</>

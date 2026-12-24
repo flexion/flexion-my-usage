@@ -16,8 +16,9 @@ const renderSection = (
 describe("UnpricedSection", () => {
 	it("lists each unpriced model with its token total, in the order given", () => {
 		renderSection([
-			{ provider: "gw", model: "big-model", tokens: 1_500_000 },
-			{ provider: "gw", model: "small-model", tokens: 420 },
+			{ provider: "gw", model: "mid-model", tokens: 9_000 },
+			{ provider: "gw", model: "zeta-model", tokens: 420 },
+			{ provider: "gw", model: "alpha-model", tokens: 1_500_000 },
 		]);
 		expect(screen.getByRole("heading", { name: "Needs pricing" })).toBeTruthy();
 		const rows = screen.getAllByRole("row").slice(1);
@@ -28,15 +29,16 @@ describe("UnpricedSection", () => {
 					.map((cell) => cell.textContent),
 			),
 		).toEqual([
-			["big-model", "1.50M"],
-			["small-model", "420"],
+			["mid-model", "9.0k"],
+			["zeta-model", "420"],
+			["alpha-model", "1.50M"],
 		]);
 	});
 
 	it("says their cost is not counted, so a missing price is not read as zero spend", () => {
 		renderSection([{ provider: "gw", model: "m", tokens: 10 }]);
 		const note = screen.getByText(/cost is not counted/);
-		expect(note.textContent).toContain("no published price");
+		expect(note.textContent).toContain("no published rate");
 		expect(note.textContent).toContain("$0");
 	});
 

@@ -4,9 +4,9 @@ import {
 	aggregateTokenMix,
 	type DayBucket,
 	type ModelTotals,
-	unpricedModels,
 } from "./aggregate.js";
 import type { PricedRow } from "./pricing.js";
+import { unpricedModels } from "./usage-payload.js";
 
 // Every test runs in one fixed zone that observes daylight saving, never the machine's own. On a
 // UTC runner local days and UTC days coincide, so a bucketing that wrongly used UTC days would

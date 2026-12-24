@@ -2,8 +2,8 @@
 // frontend under src/web/ reads. Kept free of imports on purpose - src/web/ type-checks against
 // this file under its own DOM-only tsconfig, so anything this file pulled in (node:* modules,
 // the pricing pipeline) would drag Node's types into the browser build's program too.
-// aggregate.ts re-exports DayBucket/ModelTotals from here, so the aggregation code and the page
-// share one definition instead of two that could drift.
+// aggregate.ts re-exports the bucket types (DayBucket, ModelTotals, TokenMix) from here, so the
+// aggregation code and the page share one definition instead of two that could drift.
 
 /** Where the server serves the payload and the page fetches it from. */
 export const DATA_PATH = "/api/usage.json";

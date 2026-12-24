@@ -1,5 +1,5 @@
 // Models with no published price, ported from the forked dashboard's NeedsPricing view: which
-// models' usage the cost figures could not price, and how many tokens that was. Their tokens are
+// models' usage the cost figures could not price, and how many tokens that was. Those tokens are
 // in every total but their cost reads $0, so without this a missing price would look like free
 // usage. A window where everything priced says so rather than rendering an empty table.
 import type { CSSProperties } from "react";
@@ -51,8 +51,9 @@ export function UnpricedSection({
 			) : (
 				<>
 					<p style={NOTE}>
-						These models have no published price, so their cost is not counted:
-						their tokens are in the totals, but their cost reads $0.
+						Some or all of these models' usage had no published rate, so that
+						usage's cost is not counted: its tokens are in the totals, with a
+						cost of $0.
 					</p>
 					<table
 						style={{

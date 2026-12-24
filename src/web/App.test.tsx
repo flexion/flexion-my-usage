@@ -82,7 +82,11 @@ describe("App", () => {
 		expect(cost.textContent).toContain("▲ 25% vs previous 2 days");
 		expect(screen.queryByLabelText("Loading usage")).toBeNull();
 		expect(screen.getByRole("heading", { name: "Daily Cost" })).toBeTruthy();
-		expect(screen.getByRole("table").textContent).toContain("alpha");
+		expect(
+			within(screen.getByRole("region", { name: "By model" })).getByRole(
+				"table",
+			).textContent,
+		).toContain("alpha");
 		// Nothing skipped, so no callout.
 		expect(screen.queryByRole("status")).toBeNull();
 	});
@@ -486,8 +490,11 @@ describe("App: the time-window picker", () => {
 		expect(pressed("30 days")).toBe("false");
 		const kpi = screen.getByRole("region", { name: "Notional Cost" });
 		expect(kpi.textContent).toContain("Last 90 days");
-		expect(screen.getByRole("table").textContent).toContain("90d-model");
-		expect(screen.getByRole("table").textContent).not.toContain("30d-model");
+		const modelTable = within(
+			screen.getByRole("region", { name: "By model" }),
+		).getByRole("table");
+		expect(modelTable.textContent).toContain("90d-model");
+		expect(modelTable.textContent).not.toContain("30d-model");
 		// The chart follows too: its legend names the 90-day payload's model and its caption the window.
 		const chart = screen.getByRole("region", { name: "Daily Cost" });
 		const legend = within(chart).getByRole("list", { name: "Legend" });

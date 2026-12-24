@@ -7,10 +7,7 @@ export type {
 	DayBucket,
 	ModelTotals,
 	TokenMix,
-	UnpricedModel,
 } from "./usage-payload.js";
-// unpricedModels lives there too: the page lists these models, and it can only import that file.
-export { unpricedModels } from "./usage-payload.js";
 
 /**
  * All five token buckets, disjoint per pricing.ts, summed into one response total.

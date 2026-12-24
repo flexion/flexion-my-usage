@@ -47,6 +47,7 @@ A file may be excluded only if **all** of these hold:
 | `src/index.ts` | Composition root. Hands the real `process`, reader, price table, server and browser launcher to `runCli` (`src/cli.ts`, covered), and does nothing else. |
 | `src/sources/types.ts` | Type-only. Compiles to no runtime code. |
 | `src/web/main.tsx` | Browser composition root. Mounts `App` (covered) into `#root` with the real `fetch`, and does nothing else. |
+| `src/web/saveFile.ts` | Browser download seam. Puts the text `lib/csv.ts` (covered) built into a Blob behind a clicked link and revokes the URL later, and does nothing else. |
 
 Not humble, so covered: anything that parses, maps, normalizes, prices, aggregates, formats or decides. That includes turning a raw DB row into a `NormalizedUsageRow`.
 

@@ -1,5 +1,6 @@
 // Groups the By Model table's rows into families (Claude Sonnet, Claude Opus, ...), so the
 // many dated versions of one tier collapse under a single line.
+import { compareByMeasure, type RankMeasure } from "./modelRanking";
 import type { ModelRow } from "./modelStacks";
 
 /** One family row's worth of data: the versions beneath it and their summed totals. */
@@ -9,6 +10,7 @@ export interface ModelFamily {
 	tokens: number;
 	notionalCost: number;
 	unpricedTokens: number;
+	responses: number;
 }
 
 const OTHER = "Other";
@@ -30,9 +32,13 @@ export function familyOf(model: string): string {
 
 /**
  * Groups ranked model rows by family. Versions keep their input order; families come out by
- * cost descending, then tokens, then name, so the order is stable.
+ * the chosen measure descending, then cost, tokens and responses, then name, so the order is
+ * stable.
  */
-export function groupModelFamilies(models: ModelRow[]): ModelFamily[] {
+export function groupModelFamilies(
+	models: ModelRow[],
+	measure: RankMeasure,
+): ModelFamily[] {
 	const families = new Map<string, ModelFamily>();
 	for (const row of models) {
 		const name = familyOf(row.model);
@@ -42,17 +48,17 @@ export function groupModelFamilies(models: ModelRow[]): ModelFamily[] {
 			tokens: 0,
 			notionalCost: 0,
 			unpricedTokens: 0,
+			responses: 0,
 		};
 		family.models.push(row);
 		family.tokens += row.tokens;
 		family.notionalCost += row.notionalCost;
 		family.unpricedTokens += row.unpricedTokens;
+		family.responses += row.responses;
 		families.set(name, family);
 	}
+	const compare = compareByMeasure(measure);
 	return [...families.values()].sort(
-		(a, b) =>
-			b.notionalCost - a.notionalCost ||
-			b.tokens - a.tokens ||
-			a.name.localeCompare(b.name),
+		(a, b) => compare(a, b) || a.name.localeCompare(b.name),
 	);
 }

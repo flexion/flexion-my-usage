@@ -22,11 +22,19 @@ describe("usagePayloadJson", () => {
 							notionalCost: 1.25,
 							tokens: 1000,
 							unpricedTokens: 0,
+							responses: 2,
 						},
 					},
 					notionalCost: 1.25,
 					tokens: 1000,
 					responses: 2,
+					tokenBuckets: {
+						input: 600,
+						output: 300,
+						reasoning: 100,
+						cacheRead: 0,
+						cacheWrite: 0,
+					},
 				},
 			],
 			previous: { notionalCost: 0.5, tokens: 400, responses: 1 },
@@ -39,6 +47,9 @@ describe("usagePayloadJson", () => {
 				reasoningReportedResponses: 2,
 				cacheRead: 0,
 				cacheWrite: 0,
+				toolReportingResponses: 0,
+				toolUsingResponses: 0,
+				toolCalls: [],
 			},
 			skills: {
 				reportingResponses: 2,
@@ -62,6 +73,25 @@ describe("usagePayloadJson", () => {
 					},
 				],
 			},
+			projects: [
+				{ project: "/work/a", responses: 2, tokens: 30, notionalCost: 0.5 },
+			],
+			breakdown: [
+				{
+					day: "2026-09-23",
+					source: "claude",
+					provider: "anthropic",
+					model: "claude-sonnet-4-5",
+					responses: 2,
+					input: 10,
+					output: 20,
+					cacheRead: 30,
+					cacheWrite: 40,
+					reasoning: 50,
+					notionalCost: 1.25,
+				},
+			],
+			planMonthlyPrice: 20,
 			skipped: { skipped: 1, total: 3 },
 		};
 		expect(JSON.parse(usagePayloadJson(payload))).toEqual(payload);
@@ -99,11 +129,71 @@ describe("efficiencyOf", () => {
 		reasoningReportedResponses: 0,
 		cacheRead: 0,
 		cacheWrite: 0,
+		toolReportingResponses: 0,
+		toolUsingResponses: 0,
+		toolCalls: [],
 		...over,
 	});
 
 	it("is null for a window with no responses, never a row of zeros", () => {
 		expect(efficiencyOf(mix({ responses: 0 }))).toBeNull();
+	});
+
+	describe("tool use", () => {
+		it("tool-use rate is the share of the tool-recording responses that called a tool", () => {
+			const figures = efficiencyOf(
+				mix({
+					responses: 4,
+					toolReportingResponses: 4,
+					toolUsingResponses: 1,
+					toolCalls: [{ tool: "Read", calls: 3 }],
+				}),
+			);
+			expect(figures?.toolUseRate).toBe(0.25);
+			expect(figures?.toolsReported).toBe(true);
+			expect(figures?.toolsPartial).toBe(false);
+			expect(figures?.topTools).toEqual([{ tool: "Read", calls: 3 }]);
+		});
+
+		it("is a real zero when a source that records tools answered with none", () => {
+			const figures = efficiencyOf(
+				mix({ responses: 2, toolReportingResponses: 2 }),
+			);
+			expect(figures?.toolUseRate).toBe(0);
+			expect(figures?.toolsReported).toBe(true);
+			expect(figures?.topTools).toEqual([]);
+		});
+
+		it("is null, and flagged not read, when no source in the window has its tool calls read", () => {
+			const figures = efficiencyOf(mix({ responses: 3 }));
+			expect(figures?.toolUseRate).toBeNull();
+			expect(figures?.toolsReported).toBe(false);
+			expect(figures?.toolsPartial).toBe(true);
+			expect(figures?.topTools).toEqual([]);
+		});
+
+		it("in a mixed window, measures only the recording sources and is marked partial", () => {
+			const figures = efficiencyOf(
+				mix({
+					responses: 5,
+					toolReportingResponses: 2,
+					toolUsingResponses: 1,
+				}),
+			);
+			expect(figures?.toolUseRate).toBe(0.5);
+			expect(figures?.toolsPartial).toBe(true);
+		});
+
+		it("lists the top five tools, most calls first", () => {
+			const toolCalls = ["a", "b", "c", "d", "e", "f", "g"].map((tool, i) => ({
+				tool,
+				calls: 10 - i,
+			}));
+			const figures = efficiencyOf(
+				mix({ toolReportingResponses: 1, toolUsingResponses: 1, toolCalls }),
+			);
+			expect(figures?.topTools).toEqual(toolCalls.slice(0, 5));
+		});
 	});
 
 	it("cache hit rate is cache reads over all input-side tokens: fresh input, cache reads and cache writes", () => {

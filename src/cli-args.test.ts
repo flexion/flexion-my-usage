@@ -2,7 +2,7 @@
 // every malformed input the CLI turns into a usage error. No process.argv, no stdout.
 import { readFile } from "node:fs/promises";
 import { describe, expect, it } from "vitest";
-import { parseCliArgs, parsePort, USAGE } from "./cli-args.js";
+import { parseCliArgs, parsePlan, parsePort, USAGE } from "./cli-args.js";
 
 const DEFAULTS = {
 	help: false,
@@ -11,6 +11,7 @@ const DEFAULTS = {
 	noPriceRefresh: false,
 	open: true,
 	port: 0,
+	plan: null,
 };
 
 describe("parseCliArgs: defaults", () => {
@@ -128,6 +129,7 @@ describe("parseCliArgs: each flag", () => {
 				noPriceRefresh: true,
 				open: false,
 				port: 9000,
+				plan: null,
 			},
 		});
 	});
@@ -140,6 +142,87 @@ describe("parseCliArgs: each flag", () => {
 			ok: true,
 			options: { ...DEFAULTS, refreshPrices: true, noPriceRefresh: true },
 		});
+	});
+});
+
+describe("parseCliArgs: --plan", () => {
+	it("--plan <usd> is the monthly subscription price", () => {
+		expect(parseCliArgs(["--plan", "20"])).toEqual({
+			ok: true,
+			options: { ...DEFAULTS, plan: 20 },
+		});
+	});
+
+	it("--plan=<usd> as one token, with cents", () => {
+		expect(parseCliArgs(["--plan=17.5"])).toEqual({
+			ok: true,
+			options: { ...DEFAULTS, plan: 17.5 },
+		});
+	});
+
+	it("repeating --plan adds the subscriptions up: one price for everything the person pays", () => {
+		expect(parseCliArgs(["--plan", "20", "--plan", "100"])).toEqual({
+			ok: true,
+			options: { ...DEFAULTS, plan: 120 },
+		});
+	});
+
+	it.each(["abc", "0"])(
+		'--plan "%s" is a usage error naming the value',
+		(raw) => {
+			const result = parseCliArgs([`--plan=${raw}`]);
+			expect(result.ok).toBe(false);
+			if (result.ok) return;
+			expect(result.message).toContain(
+				`--plan must be a price in dollars like 20 or 17.50, at least 0.01, up to 7 digits, not "${raw}"`,
+			);
+			expect(result.message).toContain("Run my-usage --help for usage.");
+		},
+	);
+
+	it("one bad --plan among good ones is still an error naming the bad value", () => {
+		const result = parseCliArgs(["--plan", "20", "--plan", "free"]);
+		expect(result.ok).toBe(false);
+		if (result.ok) return;
+		expect(result.message).toContain('not "free"');
+	});
+});
+
+describe("parsePlan", () => {
+	it.each([
+		["20", 20],
+		["17.50", 17.5],
+		["0.99", 0.99],
+		["007", 7],
+		["0.01", 0.01],
+		["9999999.99", 9999999.99],
+		["9999999", 9999999],
+	])("%s -> %d", (raw, expected) => {
+		expect(parsePlan(raw)).toBe(expected);
+	});
+
+	it.each([
+		"0",
+		"0.0",
+		"-1",
+		"1e3",
+		".5",
+		"5.",
+		" 5",
+		"20 ",
+		"$20",
+		"Infinity",
+		"x",
+		"",
+		"+5",
+		"0.00",
+		"0.001",
+		`0.${"0".repeat(323)}5`,
+		`1${"0".repeat(308)}`,
+		"12345678",
+		"1.234",
+	])("%s -> undefined", (raw) => {
+		expect(parsePlan(raw)).toBeUndefined();
 	});
 });
 
@@ -227,6 +310,7 @@ describe("USAGE", () => {
 	it("documents every flag the parser accepts, and the stop instruction", () => {
 		for (const flag of [
 			"--port <n>",
+			"--plan <usd>",
 			"--no-open",
 			"--refresh-prices",
 			"--no-price-refresh",

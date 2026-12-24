@@ -5,6 +5,7 @@
 // while here every (provider, model) pair opencode recorded is already its own series.
 import type { DayBucket, ModelTotals } from "../../usage-payload";
 import type { Metric } from "./chartMeasure";
+import { rankBy } from "./modelRanking";
 
 /** The Other stack's key, shared with stackedSeries.tsx's colors and labels. */
 export const OTHER_KEY = "__other";
@@ -115,8 +116,9 @@ export interface ModelRow extends ModelTotals {
 
 /**
  * Every model with usage in `days`, summed across them: the By Model table's rows, and (given a
- * single day) the day detail's. Largest cost first, then most tokens, then key - so unpriced
- * models (cost 0) still rank among themselves by volume instead of arbitrarily.
+ * single day) the day detail's. Largest cost first, then most tokens, then most responses, then
+ * key - so unpriced models (cost 0) still rank among themselves by volume instead of
+ * arbitrarily.
  */
 export function rankModels(days: DayBucket[]): ModelRow[] {
 	const rows = new Map<string, ModelRow>();
@@ -129,19 +131,16 @@ export function rankModels(days: DayBucket[]): ModelRow[] {
 				notionalCost: 0,
 				tokens: 0,
 				unpricedTokens: 0,
+				responses: 0,
 			};
 			row.notionalCost += totals.notionalCost;
 			row.tokens += totals.tokens;
 			row.unpricedTokens += totals.unpricedTokens;
+			row.responses += totals.responses;
 			rows.set(key, row);
 		}
 	}
-	return [...rows.values()].sort(
-		(a, b) =>
-			b.notionalCost - a.notionalCost ||
-			b.tokens - a.tokens ||
-			a.key.localeCompare(b.key),
-	);
+	return rankBy([...rows.values()], "cost");
 }
 
 /**

@@ -15,9 +15,15 @@ const PAYLOAD: UsagePayload = {
 		reasoningReportedResponses: 0,
 		cacheRead: 0,
 		cacheWrite: 0,
+		toolReportingResponses: 0,
+		toolUsingResponses: 0,
+		toolCalls: [],
 	},
 	skills: { reportingResponses: 0, bySkill: [] },
 	latency: { sources: [], byModel: [] },
+	projects: [],
+	breakdown: [],
+	planMonthlyPrice: null,
 	skipped: { skipped: 0, total: 1 },
 };
 

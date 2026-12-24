@@ -22,8 +22,16 @@ function totals(
 	notionalCost: number,
 	tokens: number,
 	unpricedTokens = 0,
+	responses = 1,
 ): ModelTotals {
-	return { provider: "p", model, notionalCost, tokens, unpricedTokens };
+	return {
+		provider: "p",
+		model,
+		notionalCost,
+		tokens,
+		unpricedTokens,
+		responses,
+	};
 }
 
 function day(date: string, models: ModelTotals[]): DayBucket {
@@ -33,6 +41,13 @@ function day(date: string, models: ModelTotals[]): DayBucket {
 		notionalCost: models.reduce((sum, m) => sum + m.notionalCost, 0),
 		tokens: models.reduce((sum, m) => sum + m.tokens, 0),
 		responses: 7,
+		tokenBuckets: {
+			input: 0,
+			output: 0,
+			reasoning: 0,
+			cacheRead: 0,
+			cacheWrite: 0,
+		},
 	};
 }
 
@@ -91,6 +106,22 @@ describe("DayDetail", () => {
 			"small1.5k tokens$1.00",
 			"free300 tokens (300 unpriced)$0.00",
 		]);
+	});
+
+	it("breaks an exact cost and tokens tie by responses, before the model key", () => {
+		render(
+			<Harness
+				bucket={day("2026-09-02", [
+					totals("a-model", 1, 100, 0, 1),
+					totals("z-model", 1, 100, 0, 5),
+				])}
+			/>,
+		);
+		expect(
+			within(screen.getByRole("list", { name: "Models" }))
+				.getAllByRole("listitem")
+				.map((li) => li.textContent),
+		).toEqual(["z-model100 tokens$1.00", "a-model100 tokens$1.00"]);
 	});
 
 	it("says so when the day has no usage", () => {

@@ -8,12 +8,18 @@ afterEach(cleanup);
 
 const NOTHING: PeriodTotals = { notionalCost: 0, tokens: 0, responses: 0 };
 
-function renderKpis(totals: PeriodTotals, previous: PeriodTotals) {
+function renderKpis(
+	totals: PeriodTotals,
+	previous: PeriodTotals,
+	planMonthlyPrice: number | null = null,
+	days = 30,
+) {
 	render(
 		<UsageKpis
 			totals={totals}
 			previous={previous}
-			previousDays={30}
+			previousDays={days}
+			planMonthlyPrice={planMonthlyPrice}
 			windowLabel="Last 30 days"
 		/>,
 	);
@@ -128,5 +134,30 @@ describe("change against the previous window", () => {
 		expect(within(tile("Notional Cost")).getByRole("img").textContent).toBe(
 			"▲ 100% vs previous 30 days",
 		);
+	});
+});
+
+describe("plan value", () => {
+	it("has no tile when no price was entered", () => {
+		renderKpis({ notionalCost: 84, tokens: 1, responses: 1 }, NOTHING);
+		expect(screen.queryByRole("region", { name: "Plan Value" })).toBeNull();
+		expect(screen.getAllByRole("region")).toHaveLength(3);
+	});
+
+	it("shows the window's cost as a multiple of the monthly price", () => {
+		renderKpis({ notionalCost: 84, tokens: 1, responses: 1 }, NOTHING, 20);
+		const plan = tile("Plan Value");
+		expect(within(plan).getByText("4.2x")).toBeTruthy();
+		expect(
+			within(plan).getByText("Last 30 days · against $20.00 of plan, prorated"),
+		).toBeTruthy();
+		expect(screen.getAllByRole("region")).toHaveLength(4);
+	});
+
+	it("prorates the price to the window's length", () => {
+		renderKpis({ notionalCost: 14, tokens: 1, responses: 1 }, NOTHING, 30, 7);
+		const plan = tile("Plan Value");
+		expect(within(plan).getByText("2.0x")).toBeTruthy();
+		expect(within(plan).getByText(/against \$7\.00 of plan/)).toBeTruthy();
 	});
 });

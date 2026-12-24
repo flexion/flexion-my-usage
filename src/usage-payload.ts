@@ -15,6 +15,20 @@ export interface ModelTotals {
 	tokens: number;
 	/** Tokens billed at cost 0 because no published rate covered them. */
 	unpricedTokens: number;
+	/** Responses from this model on the day. */
+	responses: number;
+}
+
+/**
+ * The five token buckets, disjoint per pricing.ts, summed over a stretch of responses. Their sum
+ * is the stretch's `tokens`; the split is what the Daily Cost chart stacks in Tokens mode.
+ */
+export interface TokenBuckets {
+	input: number;
+	output: number;
+	reasoning: number;
+	cacheRead: number;
+	cacheWrite: number;
 }
 
 export interface DayBucket {
@@ -24,6 +38,8 @@ export interface DayBucket {
 	notionalCost: number;
 	tokens: number;
 	responses: number;
+	/** The day's `tokens`, split by bucket, across every model. */
+	tokenBuckets: TokenBuckets;
 }
 
 /** A model with usage no published rate covered, its unpriced tokens summed over the window. */
@@ -83,6 +99,15 @@ export function periodTotals(days: DayBucket[]): PeriodTotals {
 	);
 }
 
+/** How many times one tool was called in the window: its name, never anything sent to it. */
+export interface ToolCount {
+	tool: string;
+	calls: number;
+}
+
+/** How many tools the Efficiency section lists. */
+export const TOP_TOOLS = 5;
+
 /**
  * What the window's responses were made of: the response count and each token bucket summed over
  * the window (myusage-gow.4). The raw sums, not rates, so the page derives its figures from one
@@ -104,6 +129,12 @@ export interface TokenMix {
 	reasoningReportedResponses: number;
 	cacheRead: number;
 	cacheWrite: number;
+	/** How many of the window's responses came from a source that records tool calls. */
+	toolReportingResponses: number;
+	/** Of those, the ones that called at least one tool. */
+	toolUsingResponses: number;
+	/** Every tool those responses called, most calls first, then by name (myusage-gow.19). */
+	toolCalls: ToolCount[];
 }
 
 /** The Efficiency section's figures. A ratio is null when its denominator is zero. */
@@ -128,6 +159,17 @@ export interface Efficiency {
 	reasoningReported: boolean;
 	/** True when some of the window's responses came from sources that don't report reasoning. */
 	reasoningPartial: boolean;
+	/**
+	 * The share of the responses from sources that record tool calls that called a tool; null
+	 * when no source in the window has its tool calls read (shown as "not read", never as 0%).
+	 */
+	toolUseRate: number | null;
+	/** Whether any response in the window came from a source that records tool calls. */
+	toolsReported: boolean;
+	/** True when some of the window's responses came from sources that don't record tool calls. */
+	toolsPartial: boolean;
+	/** The most-called tools, at most TOP_TOOLS of them. */
+	topTools: ToolCount[];
 }
 
 /** `part` over `whole`, or null when there is no whole to divide by. */
@@ -153,6 +195,10 @@ export function efficiencyOf(mix: TokenMix): Efficiency | null {
 		reasoningShare: ratio(mix.reasoning, reasoningBasis),
 		reasoningReported: mix.reasoningReportedResponses > 0,
 		reasoningPartial: mix.reasoningReportedResponses < mix.responses,
+		toolUseRate: ratio(mix.toolUsingResponses, mix.toolReportingResponses),
+		toolsReported: mix.toolReportingResponses > 0,
+		toolsPartial: mix.toolReportingResponses < mix.responses,
+		topTools: mix.toolCalls.slice(0, TOP_TOOLS),
 	};
 }
 
@@ -220,6 +266,38 @@ export interface LatencyUsage {
 	byModel: ModelLatency[];
 }
 
+/** The project a response with no known folder is filed under. */
+export const UNKNOWN_PROJECT = "unknown";
+
+/** One project's use in the window (myusage-gow.17): the folder, as the source recorded it. */
+export interface ProjectTotals {
+	/** The folder's full path, or UNKNOWN_PROJECT. */
+	project: string;
+	responses: number;
+	tokens: number;
+	notionalCost: number;
+}
+
+/**
+ * One day's usage of one model from one source (myusage-gow.18): a row of the CSV export. The
+ * five token buckets are kept apart (they are disjoint, see pricing.ts); `notionalCost` is the
+ * priced sum, 0 for tokens no published rate covered.
+ */
+export interface UsageRow {
+	/** Local calendar day, YYYY-MM-DD. */
+	day: string;
+	source: string;
+	provider: string;
+	model: string;
+	responses: number;
+	input: number;
+	output: number;
+	cacheRead: number;
+	cacheWrite: number;
+	reasoning: number;
+	notionalCost: number;
+}
+
 /**
  * How many of the discovered databases failed to read, and how many were discovered in total
  * (myusage-4xu.98). A per-database read failure is non-fatal - the run continues on what's left,
@@ -246,6 +324,18 @@ export interface UsagePayload {
 	skills: SkillsUsage;
 	/** How long responses took, per model, for the Response latency section (myusage-gow.15). */
 	latency: LatencyUsage;
+	/** Where the window's usage came from, largest notional cost first (myusage-gow.17). */
+	projects: ProjectTotals[];
+	/**
+	 * The window's usage per day, source, provider and model, oldest day first, for the CSV export
+	 * (myusage-gow.18). Quiet days have no row, unlike `days`.
+	 */
+	breakdown: UsageRow[];
+	/**
+	 * What the person's subscriptions cost per month in dollars (`--plan`, myusage-gow.23), or
+	 * null when none was given: the page then shows no Plan Value tile.
+	 */
+	planMonthlyPrice: number | null;
 	skipped: SkippedDatabases;
 }
 

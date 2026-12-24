@@ -22,6 +22,12 @@ export interface NormalizedUsageRow {
 	 */
 	durationMs?: number;
 	/**
+	 * The folder the response was made in, as the source records it (Claude Code's `cwd`, Codex's
+	 * `cwd`, opencode's session `directory`): a path, never anything read from inside it. Absent
+	 * when the source has none, which the Projects section files under "unknown".
+	 */
+	project?: string;
+	/**
 	 * Set by a source whose usage has no separate reasoning count (Claude Code counts thinking
 	 * tokens inside `output`), so `tokens.reasoning` is 0 because the split is unknown, not
 	 * because the model did not reason. Absent for sources that report reasoning separately.
@@ -41,6 +47,18 @@ export interface NormalizedUsageRow {
 	skill?: string;
 	/** Names of the skills this response invoked, one entry per call (a repeat is two calls). */
 	skillInvocations?: string[];
+	/**
+	 * Set by a source whose transcripts record which tools each response called (Claude Code,
+	 * Codex), so a row with no `toolCalls` means "called no tool", not "unknown". Absent for
+	 * sources whose tool calls this reader does not read (opencode); the Efficiency section leaves
+	 * those rows out of its tool-use rate and says "not read" when nothing in the window reports it.
+	 */
+	toolsReported?: true;
+	/**
+	 * The names of the tools this response called, one entry per call (a repeat is two calls),
+	 * and nothing else: never what the model sent a tool. Absent when the response called none.
+	 */
+	toolCalls?: string[];
 	/**
 	 * Every bucket must be finite and non-negative before `UsageSource.read()` returns the row.
 	 * Nothing downstream re-clamps the bucket values themselves (`pricing.ts`'s `count()` guards

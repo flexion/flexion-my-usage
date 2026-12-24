@@ -164,6 +164,22 @@ describe("exit code constants", () => {
 	});
 });
 
+describe("runCli: --plan", () => {
+	it("hands the monthly price to the page in every window's payload", async () => {
+		const r = record();
+		expect(await runCli(["--plan", "20"], r.deps)).toBe(EXIT_OK);
+		for (const window of ["7d", "30d", "90d", "mtd"] as const) {
+			expect(servedPayload(r, window).planMonthlyPrice, window).toBe(20);
+		}
+	});
+
+	it("serves no price when none was given, so the page shows no plan tile", async () => {
+		const r = record();
+		await runCli([], r.deps);
+		expect(servedPayload(r).planMonthlyPrice).toBeNull();
+	});
+});
+
 describe("runCli: the happy path", () => {
 	it("loads the page, scans, prices, serves page + data on an OS-chosen port, opens the browser, exits 0", async () => {
 		const r = record();
@@ -307,6 +323,9 @@ describe("runCli: the happy path", () => {
 			reasoningReportedResponses: 2,
 			cacheRead: 8,
 			cacheWrite: 32,
+			toolReportingResponses: 0,
+			toolUsingResponses: 0,
+			toolCalls: [],
 		});
 		expect(servedPayload(r, "mtd").efficiency).toMatchObject({
 			responses: 3,
@@ -353,6 +372,9 @@ describe("runCli: the happy path", () => {
 			reasoningReportedResponses: 0,
 			cacheRead: 0,
 			cacheWrite: 0,
+			toolReportingResponses: 0,
+			toolUsingResponses: 0,
+			toolCalls: [],
 		});
 	});
 
@@ -407,6 +429,45 @@ describe("runCli: the happy path", () => {
 		});
 	});
 
+	it("serves each window's tool use: the share of responses that called a tool and each tool's calls, by name only", async () => {
+		const at = (
+			name: string,
+			day: number,
+			extra: Partial<NormalizedUsageRow>,
+		): NormalizedUsageRow => ({
+			...row(name, 1),
+			timestamp: new Date(2026, 2, day, 12),
+			toolsReported: true,
+			...extra,
+		});
+		const r = record({
+			now: () => new Date(2026, 2, 15, 13),
+			discover: async () => [HANDLE_A],
+			read: async () => [
+				at("two", 15, { toolCalls: ["Read", "Read"] }),
+				at("one", 14, { toolCalls: ["Bash"] }),
+				at("none", 15, {}),
+				// A source that records no tools: in the window, but not in the basis.
+				{ ...row("opencode-one", 1), timestamp: new Date(2026, 2, 15, 12) },
+				at("old", 1, { toolCalls: ["Edit"] }), // in 30d, not 7d
+			],
+		});
+		expect(await runCli([], r.deps)).toBe(EXIT_OK);
+		expect(servedPayload(r, "7d").efficiency).toMatchObject({
+			responses: 4,
+			toolReportingResponses: 3,
+			toolUsingResponses: 2,
+			toolCalls: [
+				{ tool: "Read", calls: 2 },
+				{ tool: "Bash", calls: 1 },
+			],
+		});
+		expect(servedPayload(r, "30d").efficiency).toMatchObject({
+			toolReportingResponses: 4,
+			toolUsingResponses: 3,
+		});
+	});
+
 	it("serves each window's response latency: percentiles per model and what each source contributed", async () => {
 		const at = (
 			name: string,
@@ -456,6 +517,82 @@ describe("runCli: the happy path", () => {
 				["other", 1, 0],
 			],
 		);
+	});
+
+	it("serves each window's responses and tokens by project, with a response from a source that has none under 'unknown'", async () => {
+		const at = (
+			name: string,
+			day: number,
+			extra: Partial<NormalizedUsageRow>,
+		): NormalizedUsageRow => ({
+			...row(name, 10),
+			timestamp: new Date(2026, 2, day, 12),
+			...extra,
+		});
+		const r = record({
+			now: () => new Date(2026, 2, 15, 13),
+			discover: async () => [HANDLE_A],
+			read: async () => [
+				at("a1", 15, { project: "/work/app" }),
+				at("a2", 14, { project: "/work/app" }),
+				at("none", 15, {}),
+				at("old", 1, { project: "/work/old" }), // mtd and 30d, not 7d
+			],
+		});
+		expect(await runCli([], r.deps)).toBe(EXIT_OK);
+		const summary = (window: UsageWindow) =>
+			servedPayload(r, window).projects.map((entry) => [
+				entry.project,
+				entry.responses,
+				entry.tokens,
+			]);
+		expect(summary("7d")).toEqual([
+			["/work/app", 2, 20],
+			["unknown", 1, 10],
+		]);
+		expect(summary("30d")).toEqual([
+			["/work/app", 2, 20],
+			["/work/old", 1, 10],
+			["unknown", 1, 10],
+		]);
+	});
+
+	it("serves each window's breakdown by day, source and model, for the CSV export", async () => {
+		const at = (
+			name: string,
+			day: number,
+			extra: Partial<NormalizedUsageRow>,
+		): NormalizedUsageRow => ({
+			...row(name, 10),
+			timestamp: new Date(2026, 2, day, 12),
+			...extra,
+		});
+		const r = record({
+			now: () => new Date(2026, 2, 15, 13),
+			discover: async () => [HANDLE_A],
+			read: async () => [
+				at("a1", 15, { source: "claude" }),
+				at("a2", 15, { source: "claude" }),
+				at("a3", 15, { source: "codex" }),
+				at("old", 1, {}), // mtd and 30d, not 7d
+			],
+		});
+		expect(await runCli([], r.deps)).toBe(EXIT_OK);
+		const summary = (window: UsageWindow) =>
+			servedPayload(r, window).breakdown.map((entry) => [
+				entry.day,
+				entry.source,
+				entry.responses,
+			]);
+		expect(summary("7d")).toEqual([
+			["2026-03-15", "claude", 2],
+			["2026-03-15", "codex", 1],
+		]);
+		expect(summary("30d")).toEqual([
+			["2026-03-01", "opencode", 1],
+			["2026-03-15", "claude", 2],
+			["2026-03-15", "codex", 1],
+		]);
 	});
 
 	it("serves empty latency, not missing latency, when nothing was read", async () => {
@@ -751,7 +888,8 @@ describe("runCli: no data", () => {
 		expect(r.stderr).toBe(
 			"my-usage: no usage data found - looked for opencode under $XDG_DATA_HOME/opencode (or " +
 				"~/.local/share/opencode when XDG_DATA_HOME is unset) and for Claude Code under " +
-				"$CLAUDE_CONFIG_DIR/projects (or ~/.claude/projects when it is unset). If opencode " +
+				"$CLAUDE_CONFIG_DIR/projects (or ~/.claude/projects when it is unset) and for Codex CLI " +
+				"under $CODEX_HOME/sessions (or ~/.codex/sessions when it is unset). If opencode " +
 				"keeps its data somewhere else, point OPENCODE_DB at the file.\n",
 		);
 		expect(r.calls).toEqual([

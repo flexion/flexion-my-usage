@@ -18,6 +18,8 @@ beforeEach(() => {
 });
 afterEach(cleanup);
 
+const noSave = () => {};
+
 const PAYLOAD: UsagePayload = {
 	days: [
 		{
@@ -29,11 +31,19 @@ const PAYLOAD: UsagePayload = {
 					notionalCost: 1.25,
 					tokens: 400,
 					unpricedTokens: 0,
+					responses: 2,
 				},
 			},
 			notionalCost: 1.25,
 			tokens: 400,
 			responses: 2,
+			tokenBuckets: {
+				input: 300,
+				output: 100,
+				reasoning: 0,
+				cacheRead: 0,
+				cacheWrite: 0,
+			},
 		},
 		{
 			day: "2026-09-02",
@@ -41,6 +51,13 @@ const PAYLOAD: UsagePayload = {
 			notionalCost: 0,
 			tokens: 0,
 			responses: 0,
+			tokenBuckets: {
+				input: 0,
+				output: 0,
+				reasoning: 0,
+				cacheRead: 0,
+				cacheWrite: 0,
+			},
 		},
 	],
 	previous: { notionalCost: 1, tokens: 400, responses: 2 },
@@ -53,6 +70,9 @@ const PAYLOAD: UsagePayload = {
 		reasoningReportedResponses: 2,
 		cacheRead: 300,
 		cacheWrite: 0,
+		toolReportingResponses: 0,
+		toolUsingResponses: 0,
+		toolCalls: [],
 	},
 	skills: {
 		reportingResponses: 2,
@@ -76,6 +96,30 @@ const PAYLOAD: UsagePayload = {
 			},
 		],
 	},
+	projects: [
+		{
+			project: "/home/me/code/app",
+			responses: 2,
+			tokens: 400,
+			notionalCost: 1.25,
+		},
+	],
+	breakdown: [
+		{
+			day: "2026-09-01",
+			source: "claude",
+			provider: "p",
+			model: "alpha",
+			responses: 2,
+			input: 100,
+			output: 240,
+			cacheRead: 300,
+			cacheWrite: 0,
+			reasoning: 60,
+			notionalCost: 1.25,
+		},
+	],
+	planMonthlyPrice: null,
 	skipped: { skipped: 0, total: 1 },
 };
 
@@ -87,12 +131,31 @@ describe("errorText", () => {
 });
 
 describe("App", () => {
+	it("shows no Plan Value tile when no subscription price was given", async () => {
+		render(<App save={noSave} load={async () => PAYLOAD} />);
+		await screen.findByRole("region", { name: "Notional Cost" });
+		expect(screen.queryByRole("region", { name: "Plan Value" })).toBeNull();
+	});
+
+	it("shows the window's cost as a multiple of the prorated plan price when one was given", async () => {
+		// $1.25 over this payload's 2 days, against $5 a month: $5 x 2/30 = $0.33 of plan.
+		render(
+			<App
+				save={noSave}
+				load={async () => ({ ...PAYLOAD, planMonthlyPrice: 5 })}
+			/>,
+		);
+		const tile = await screen.findByRole("region", { name: "Plan Value" });
+		expect(tile.textContent).toContain("3.8x");
+		expect(tile.textContent).toContain("$0.33");
+	});
+
 	it("shows a loading skeleton until the data arrives, then the dashboard", async () => {
 		let resolve: (payload: UsagePayload) => void = () => {};
 		const pending = new Promise<UsagePayload>((r) => {
 			resolve = r;
 		});
-		render(<App load={() => pending} />);
+		render(<App save={noSave} load={() => pending} />);
 		expect(screen.getByRole("heading", { name: "my-usage" })).toBeTruthy();
 		expect(screen.getByLabelText("Loading usage")).toBeTruthy();
 
@@ -109,6 +172,14 @@ describe("App", () => {
 				"table",
 			).textContent,
 		).toContain("alpha");
+		// The model section's KPIs are this window's responses and tokens.
+		const models = screen.getByRole("region", { name: "By model" });
+		expect(
+			within(models).getByRole("region", { name: "Invocations" }).textContent,
+		).toBe("Invocations2Last 30 days");
+		expect(
+			within(models).getByRole("region", { name: "Tokens" }).textContent,
+		).toBe("Tokens400Last 30 days");
 		// The distribution is fed this window's days: one day with a cost, $1.25.
 		const distribution = screen.getByRole("region", {
 			name: "Cost distribution by day",
@@ -122,6 +193,12 @@ describe("App", () => {
 				"1 day with a cost; days with none are left out.",
 			),
 		).toBeTruthy();
+		// The projects table is fed this window's projects, shown by their last two segments.
+		expect(
+			within(screen.getByRole("region", { name: "Projects" })).getByRole(
+				"table",
+			).textContent,
+		).toContain("code/app");
 		// Nothing skipped, so no callout.
 		expect(screen.queryByRole("status")).toBeNull();
 	});
@@ -135,10 +212,12 @@ describe("App", () => {
 		"by-model": (t) => within(t).getByRole("heading", { name: "By Model" }),
 		"needs-pricing": (t) =>
 			within(t).getByRole("heading", { name: "Needs pricing" }),
+		projects: (t) => within(t).getByRole("heading", { name: "Projects" }),
 		efficiency: (t) => within(t).getByRole("heading", { name: "Efficiency" }),
 		skills: (t) => within(t).getByRole("heading", { name: "Skills" }),
 		latency: (t) =>
 			within(t).getByRole("heading", { name: "Response latency" }),
+		export: (t) => within(t).getByRole("heading", { name: "Export" }),
 	};
 
 	/** The nav's links, each with the element its href points at. */
@@ -156,7 +235,7 @@ describe("App", () => {
 	}
 
 	it("puts a sticky nav over the page with a link to each of its sections", async () => {
-		render(<App load={async () => PAYLOAD} />);
+		render(<App save={noSave} load={async () => PAYLOAD} />);
 		const { nav, links, targets } = await navTargets();
 		expect(links.map((link) => link.textContent)).toEqual([
 			"Overview",
@@ -164,9 +243,11 @@ describe("App", () => {
 			"Distribution",
 			"By model",
 			"Needs pricing",
+			"Projects",
 			"Efficiency",
 			"Skills",
 			"Response latency",
+			"Export",
 		]);
 		expect(nav.style.position).toBe("sticky");
 		// Each link lands on the section it is named for: swapping two ids, or putting one on an
@@ -182,7 +263,7 @@ describe("App", () => {
 	});
 
 	it("keeps the anchors in the nav's order down the page", async () => {
-		render(<App load={async () => PAYLOAD} />);
+		render(<App save={noSave} load={async () => PAYLOAD} />);
 		const { targets } = await navTargets();
 		for (let i = 1; i < targets.length; i++) {
 			const before = targets[i - 1]?.target as HTMLElement;
@@ -196,7 +277,7 @@ describe("App", () => {
 	});
 
 	it("gives every anchor the same scroll margin, so each lands below the bar", async () => {
-		render(<App load={async () => PAYLOAD} />);
+		render(<App save={noSave} load={async () => PAYLOAD} />);
 		const { targets } = await navTargets();
 		const margins = targets.map(
 			({ target }) => (target as HTMLElement).style.scrollMarginTop,
@@ -206,11 +287,14 @@ describe("App", () => {
 	});
 
 	it("has no section nav while the data is loading or after it fails", async () => {
-		const { unmount } = render(<App load={() => new Promise(() => {})} />);
+		const { unmount } = render(
+			<App save={noSave} load={() => new Promise(() => {})} />,
+		);
 		expect(screen.queryByRole("navigation", { name: "Sections" })).toBeNull();
 		unmount();
 		render(
 			<App
+				save={noSave}
 				load={async () => {
 					throw new Error("down");
 				}}
@@ -243,6 +327,7 @@ describe("App", () => {
 			let resolve: (payload: UsagePayload) => void = () => {};
 			render(
 				<App
+					save={noSave}
 					load={() =>
 						new Promise<UsagePayload>((r) => {
 							resolve = r;
@@ -269,7 +354,7 @@ describe("App", () => {
 				window === "7d"
 					? Promise.reject(new Error("down"))
 					: Promise.resolve(payloadFor(window, COSTS[window]));
-			render(<App load={load} />);
+			render(<App save={noSave} load={load} />);
 			await screen.findByRole("alert");
 			// The failed state is not "ready", so it must not use up the one scroll to the hash.
 			expect(scrolled).toEqual([]);
@@ -280,7 +365,7 @@ describe("App", () => {
 	});
 
 	it("shows the window's efficiency: cache hit rate, averages per response, reasoning share", async () => {
-		render(<App load={async () => PAYLOAD} />);
+		render(<App save={noSave} load={async () => PAYLOAD} />);
 		const section = await screen.findByRole("region", { name: "Efficiency" });
 		expect(
 			within(section).getByRole("heading", { name: "Efficiency" }),
@@ -289,9 +374,35 @@ describe("App", () => {
 		expect(within(section).getByText("20.0%")).toBeTruthy();
 	});
 
+	it("shows how often responses called a tool, and which tools", async () => {
+		render(
+			<App
+				save={noSave}
+				load={async () => ({
+					...PAYLOAD,
+					efficiency: {
+						...PAYLOAD.efficiency,
+						toolReportingResponses: 2,
+						toolUsingResponses: 1,
+						toolCalls: [{ tool: "Read", calls: 4 }],
+					},
+				})}
+			/>,
+		);
+		const section = await screen.findByRole("region", { name: "Efficiency" });
+		const rate = within(section).getByRole("region", { name: "Tool-use rate" });
+		expect(within(rate).getByText("50.0%")).toBeTruthy();
+		expect(
+			within(within(section).getByRole("region", { name: "Top tools" }))
+				.getAllByRole("listitem")
+				.map((item) => item.textContent),
+		).toEqual(["Read4"]);
+	});
+
 	it("says so, rather than showing zeros, when the window has no responses", async () => {
 		render(
 			<App
+				save={noSave}
 				load={async () => ({
 					...PAYLOAD,
 					efficiency: {
@@ -303,6 +414,9 @@ describe("App", () => {
 						reasoningReportedResponses: 0,
 						cacheRead: 0,
 						cacheWrite: 0,
+						toolReportingResponses: 0,
+						toolUsingResponses: 0,
+						toolCalls: [],
 					},
 				})}
 			/>,
@@ -313,7 +427,7 @@ describe("App", () => {
 	});
 
 	it("lists each skill that ran with its invocations, responses and cost, and how much of the window ran inside one", async () => {
-		render(<App load={async () => PAYLOAD} />);
+		render(<App save={noSave} load={async () => PAYLOAD} />);
 		const section = await screen.findByRole("region", { name: "Skills" });
 		expect(
 			within(section)
@@ -326,6 +440,7 @@ describe("App", () => {
 	it("says the skill share is over only the responses from sources that record skills, for the window shown", async () => {
 		render(
 			<App
+				save={noSave}
 				load={async () => ({
 					...PAYLOAD,
 					efficiency: { ...PAYLOAD.efficiency, responses: 5 },
@@ -340,7 +455,7 @@ describe("App", () => {
 	});
 
 	it("shows each model's p50, p95 and p99 response time, and which sources reported one", async () => {
-		render(<App load={async () => PAYLOAD} />);
+		render(<App save={noSave} load={async () => PAYLOAD} />);
 		const section = await screen.findByRole("region", {
 			name: "Response latency",
 		});
@@ -356,6 +471,7 @@ describe("App", () => {
 	it("lists a model with no published price and its tokens, and says its cost is not counted", async () => {
 		render(
 			<App
+				save={noSave}
 				load={async () => ({
 					...PAYLOAD,
 					days: [
@@ -368,6 +484,7 @@ describe("App", () => {
 									notionalCost: 1.25,
 									tokens: 400,
 									unpricedTokens: 0,
+									responses: 1,
 								},
 								"gw\u0000mystery": {
 									provider: "gw",
@@ -375,6 +492,7 @@ describe("App", () => {
 									notionalCost: 0,
 									tokens: 2_500,
 									unpricedTokens: 2_500,
+									responses: 1,
 								},
 							},
 						},
@@ -391,7 +509,7 @@ describe("App", () => {
 	});
 
 	it("says every model has a price when none lacks one", async () => {
-		render(<App load={async () => PAYLOAD} />);
+		render(<App save={noSave} load={async () => PAYLOAD} />);
 		const section = await screen.findByRole("region", {
 			name: "Needs pricing",
 		});
@@ -403,6 +521,7 @@ describe("App", () => {
 	it("names skipped databases on the page itself", async () => {
 		render(
 			<App
+				save={noSave}
 				load={async () => ({ ...PAYLOAD, skipped: { skipped: 1, total: 3 } })}
 			/>,
 		);
@@ -412,7 +531,7 @@ describe("App", () => {
 	});
 
 	it("an open day drawer reserves its width beside the page, so the window picker stays reachable", async () => {
-		render(<App load={async () => PAYLOAD} />);
+		render(<App save={noSave} load={async () => PAYLOAD} />);
 		await screen.findByRole("region", { name: "Notional Cost" });
 		const input = screen.getByLabelText("Jump to day") as HTMLInputElement;
 		input.focus();
@@ -426,9 +545,63 @@ describe("App", () => {
 		expect(document.body.style.paddingRight).toBe("");
 	});
 
+	it("downloads the window's usage as a CSV when Download CSV is clicked, named for the window and its days", async () => {
+		const saved: { filename: string; text: string }[] = [];
+		render(
+			<App
+				save={(filename, text) => saved.push({ filename, text })}
+				load={async () => PAYLOAD}
+			/>,
+		);
+		const exportSection = await screen.findByRole("region", { name: "Export" });
+		expect(exportSection.textContent).toContain(
+			"Last 30 days: one row per day",
+		);
+		fireEvent.click(
+			within(exportSection).getByRole("button", { name: "Download CSV" }),
+		);
+		expect(saved).toEqual([
+			{
+				filename: "my-usage-30d-2026-09-01-to-2026-09-02.csv",
+				text:
+					"date,source,provider,model,responses,input_tokens,output_tokens,cache_read_tokens,cache_write_tokens,reasoning_tokens,notional_cost_usd\r\n" +
+					"2026-09-01,claude,p,alpha,2,100,240,300,0,60,1.250000\r\n",
+			},
+		]);
+	});
+
+	it("exports the window that is picked: its rows and a filename naming it, not the window the page opened on", async () => {
+		const saved: { filename: string; text: string }[] = [];
+		const load = async (window: UsageWindow) => ({
+			...PAYLOAD,
+			breakdown: [
+				{
+					...(PAYLOAD.breakdown[0] as UsagePayload["breakdown"][number]),
+					model: `m-${window}`,
+				},
+			],
+		});
+		render(
+			<App
+				save={(filename, text) => saved.push({ filename, text })}
+				load={load}
+			/>,
+		);
+		fireEvent.click(screen.getByRole("button", { name: "7 days" }));
+		await waitFor(() =>
+			expect(screen.getByRole("button", { name: "Download CSV" })).toBeTruthy(),
+		);
+		fireEvent.click(screen.getByRole("button", { name: "Download CSV" }));
+		expect(saved).toHaveLength(1);
+		expect(saved[0]?.filename).toMatch(/^my-usage-7d-/);
+		expect(saved[0]?.text).toContain(",m-7d,");
+		expect(saved[0]?.text).not.toContain(",m-30d,");
+	});
+
 	it("a failed load shows the error and a hint instead of the dashboard", async () => {
 		render(
 			<App
+				save={noSave}
 				load={() => Promise.reject(new Error("couldn't load (HTTP 500)"))}
 			/>,
 		);
@@ -452,11 +625,19 @@ function payloadFor(window: UsageWindow, cost: number): UsagePayload {
 						notionalCost: cost,
 						tokens: 10,
 						unpricedTokens: 0,
+						responses: 1,
 					},
 				},
 				notionalCost: cost,
 				tokens: 10,
 				responses: 1,
+				tokenBuckets: {
+					input: 10,
+					output: 0,
+					reasoning: 0,
+					cacheRead: 0,
+					cacheWrite: 0,
+				},
 			},
 		],
 		previous: { notionalCost: cost / 2, tokens: 10, responses: 1 },
@@ -469,9 +650,15 @@ function payloadFor(window: UsageWindow, cost: number): UsagePayload {
 			reasoningReportedResponses: 0,
 			cacheRead: 0,
 			cacheWrite: 0,
+			toolReportingResponses: 0,
+			toolUsingResponses: 0,
+			toolCalls: [],
 		},
 		skills: { reportingResponses: 0, bySkill: [] },
+		projects: [],
+		breakdown: [],
 		latency: { sources: [], byModel: [] },
+		planMonthlyPrice: null,
 		skipped: { skipped: 0, total: 1 },
 	};
 }
@@ -516,7 +703,7 @@ function pressed(name: string): string | null {
 describe("App: the time-window picker", () => {
 	it("offers 7, 30 and 90 days and month to date, with the default (30 days) selected", async () => {
 		const { requested, load } = recordingLoad();
-		render(<App load={load} />);
+		render(<App save={noSave} load={load} />);
 		const group = screen.getByRole("group", { name: "Time window" });
 		expect(
 			within(group)
@@ -532,7 +719,7 @@ describe("App: the time-window picker", () => {
 	it("starts on the window named in the URL, so a reload keeps it", async () => {
 		window.history.replaceState(null, "", "/?window=7d");
 		const { requested, load } = recordingLoad();
-		render(<App load={load} />);
+		render(<App save={noSave} load={load} />);
 		const cost = await screen.findByRole("region", { name: "Notional Cost" });
 		expect(requested).toEqual(["7d"]);
 		expect(pressed("7 days")).toBe("true");
@@ -544,7 +731,7 @@ describe("App: the time-window picker", () => {
 	it("starts on month to date when the URL says so, and labels it as such", async () => {
 		window.history.replaceState(null, "", "/?window=mtd");
 		const { load } = recordingLoad();
-		render(<App load={load} />);
+		render(<App save={noSave} load={load} />);
 		const cost = await screen.findByRole("region", { name: "Notional Cost" });
 		expect(pressed("Month to date")).toBe("true");
 		expect(cost.textContent).toContain("Month to date");
@@ -557,7 +744,7 @@ describe("App: the time-window picker", () => {
 	it("an unknown window in the URL falls back to the default", async () => {
 		window.history.replaceState(null, "", "/?window=forever");
 		const { requested, load } = recordingLoad();
-		render(<App load={load} />);
+		render(<App save={noSave} load={load} />);
 		await screen.findByRole("region", { name: "Notional Cost" });
 		expect(requested).toEqual(["30d"]);
 		expect(pressed("30 days")).toBe("true");
@@ -565,7 +752,7 @@ describe("App: the time-window picker", () => {
 
 	it("choosing a window refetches, updates the URL, and the KPIs, chart and table follow", async () => {
 		const { requested, load } = recordingLoad();
-		render(<App load={load} />);
+		render(<App save={noSave} load={load} />);
 		await screen.findByRole("region", { name: "Notional Cost" });
 
 		fireEvent.click(screen.getByRole("button", { name: "90 days" }));
@@ -591,7 +778,7 @@ describe("App: the time-window picker", () => {
 
 	it("clicking the window that is already selected neither refetches nor adds a history entry", async () => {
 		const { requested, load } = recordingLoad();
-		render(<App load={load} />);
+		render(<App save={noSave} load={load} />);
 		await screen.findByRole("region", { name: "Notional Cost" });
 		const entries = window.history.length;
 		fireEvent.click(screen.getByRole("button", { name: "30 days" }));
@@ -602,7 +789,7 @@ describe("App: the time-window picker", () => {
 	it("picking the default window again leaves the URL clean", async () => {
 		window.history.replaceState(null, "", "/?window=7d&keep=1");
 		const { requested, load } = recordingLoad();
-		render(<App load={load} />);
+		render(<App save={noSave} load={load} />);
 		await screen.findByRole("region", { name: "Notional Cost" });
 		fireEvent.click(screen.getByRole("button", { name: "30 days" }));
 		await kpiCost("$30.00");
@@ -618,7 +805,7 @@ describe("App: the time-window picker", () => {
 						release = r;
 					})
 				: Promise.resolve(payloadFor(window, COSTS[window]));
-		render(<App load={load} />);
+		render(<App save={noSave} load={load} />);
 		await screen.findByRole("region", { name: "Notional Cost" });
 		fireEvent.click(screen.getByRole("button", { name: "7 days" }));
 		expect(await screen.findByLabelText("Loading usage")).toBeTruthy();
@@ -642,7 +829,7 @@ describe("App: the time-window picker", () => {
 						})
 					: Promise.resolve(payloadFor(window, COSTS[window]));
 			window.history.replaceState(null, "", "/?window=7d");
-			render(<App load={load} />);
+			render(<App save={noSave} load={load} />);
 			fireEvent.click(screen.getByRole("button", { name: "90 days" }));
 			await kpiCost("$90.00");
 			await act(async () => settle(stale));
@@ -658,7 +845,7 @@ describe("App: the time-window picker", () => {
 			window === "90d"
 				? Promise.reject(new Error("couldn't load (HTTP 500)"))
 				: Promise.resolve(payloadFor(window, COSTS[window]));
-		render(<App load={load} />);
+		render(<App save={noSave} load={load} />);
 		await screen.findByRole("region", { name: "Notional Cost" });
 		fireEvent.click(screen.getByRole("button", { name: "90 days" }));
 		expect((await screen.findByRole("alert")).textContent).toContain(
@@ -671,7 +858,7 @@ describe("App: the time-window picker", () => {
 
 	it("follows the browser's back button between windows", async () => {
 		const { requested, load } = recordingLoad();
-		render(<App load={load} />);
+		render(<App save={noSave} load={load} />);
 		await screen.findByRole("region", { name: "Notional Cost" });
 		fireEvent.click(screen.getByRole("button", { name: "7 days" }));
 		await kpiCost("$7.00");

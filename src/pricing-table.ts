@@ -11,7 +11,7 @@ import { randomBytes } from "node:crypto";
 import { mkdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { isAbsolute, join } from "node:path";
-import { ProxyAgent, fetch as undiciFetch } from "undici";
+import type { ProxyAgent } from "undici";
 import { resolveProxy } from "./proxy.js";
 
 export const PRICE_TABLE_URL =
@@ -317,11 +317,17 @@ async function fetchTable(
 			// rely on - see resolveProxy's doc comment). Routing through a proxy when one is
 			// configured means dispatching through an explicit undici ProxyAgent instead.
 			const proxyUrl = resolveProxy(env, PRICE_TABLE_URL);
-			// New URL(...) inside ProxyAgent throws synchronously on an unusable value, before
-			// any request - proxied or direct - is ever attempted; the caller's catch turns
-			// that into the module's normal "price table unavailable" warning.
-			agent = proxyUrl ? new ProxyAgent(proxyUrl) : undefined;
-			if (agent) {
+			// undici loads on first use, only when a proxy is configured, never at module load:
+			// its decompress interceptor calls createZstdDecompress.bind(...) at top level, a
+			// TypeError on a Node whose node:zlib has no zstd (below 22.15, or 23.0-23.7) that
+			// would land before cli.ts can print the Node upgrade message, even for --version
+			// and --help. Same reason node:sqlite and node:zlib load lazily in sources/.
+			if (proxyUrl) {
+				const undici = await import("undici");
+				// New URL(...) inside ProxyAgent throws synchronously on an unusable value, before
+				// any request - proxied or direct - is ever attempted; the caller's catch turns
+				// that into the module's normal "price table unavailable" warning.
+				agent = new undici.ProxyAgent(proxyUrl);
 				// Node's global fetch (globalThis.fetch) is backed by an internal undici fork
 				// bundled with Node itself, a different build from the "undici" package this
 				// ProxyAgent comes from. On Node 22 (this repo's floor before it moved to 26.13.0) the two were not
@@ -335,7 +341,7 @@ async function fetchTable(
 				// arrive at a real local proxy exactly as expected. Scoped to only the proxied
 				// path so the far more common no-proxy path keeps using globalThis.fetch
 				// unchanged.
-				response = await undiciFetch(PRICE_TABLE_URL, {
+				response = await undici.fetch(PRICE_TABLE_URL, {
 					...fetchOptions,
 					dispatcher: agent,
 				});

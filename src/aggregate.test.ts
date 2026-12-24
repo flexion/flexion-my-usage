@@ -1,14 +1,16 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
+	aggregateBreakdown,
 	aggregateDaily,
 	aggregateLatency,
+	aggregateProjects,
 	aggregateSkills,
 	aggregateTokenMix,
 	type DayBucket,
 	type ModelTotals,
 } from "./aggregate.js";
 import type { PricedRow } from "./pricing.js";
-import { unpricedModels } from "./usage-payload.js";
+import { periodTotals, unpricedModels } from "./usage-payload.js";
 
 // Every test runs in one fixed zone that observes daylight saving, never the machine's own. On a
 // UTC runner local days and UTC days coincide, so a bucketing that wrongly used UTC days would
@@ -152,6 +154,13 @@ describe("aggregateDaily: window", () => {
 			notionalCost: 0,
 			tokens: 0,
 			responses: 0,
+			tokenBuckets: {
+				input: 0,
+				output: 0,
+				reasoning: 0,
+				cacheRead: 0,
+				cacheWrite: 0,
+			},
 		});
 
 		// F10/F11: cost and per-model series must land on the day the row completed on, not pile
@@ -164,6 +173,7 @@ describe("aggregateDaily: window", () => {
 				notionalCost: 0.5,
 				tokens: 100,
 				unpricedTokens: 0,
+				responses: 1,
 			},
 		]);
 		expect(seriesOf(days[4])).toEqual([
@@ -173,8 +183,51 @@ describe("aggregateDaily: window", () => {
 				notionalCost: 0.25,
 				tokens: 40,
 				unpricedTokens: 0,
+				responses: 1,
 			},
 		]);
+	});
+
+	it("sums each token bucket per day, across models, on the day the response completed", () => {
+		const days = aggregateDaily(
+			[
+				pricedRow({
+					timestamp: at(2026, 9, 18),
+					tokens: {
+						input: 100,
+						output: 40,
+						reasoning: 3,
+						cacheRead: 900,
+						cacheWrite: 7,
+					},
+				}),
+				pricedRow({
+					timestamp: at(2026, 9, 18, 15),
+					model: "other-model",
+					tokens: { input: 1, output: 2, cacheRead: 4 },
+				}),
+				pricedRow({
+					timestamp: at(2026, 9, 19),
+					tokens: { output: 10, cacheWrite: 20 },
+				}),
+			],
+			3,
+			now(),
+		);
+
+		expect(days.map((d) => d.tokenBuckets)).toEqual([
+			{ input: 0, output: 0, reasoning: 0, cacheRead: 0, cacheWrite: 0 },
+			{
+				input: 101,
+				output: 42,
+				reasoning: 3,
+				cacheRead: 904,
+				cacheWrite: 7,
+			},
+			{ input: 0, output: 10, reasoning: 0, cacheRead: 0, cacheWrite: 20 },
+		]);
+		// The buckets are the same tokens the day's total counts, split out.
+		expect(days[1]?.tokens).toBe(101 + 42 + 3 + 904 + 7);
 	});
 
 	it("defaults to the 30 days ending today", () => {
@@ -271,6 +324,7 @@ describe("aggregateDaily: totals", () => {
 				notionalCost: 0.75,
 				tokens: 5760,
 				unpricedTokens: 0,
+				responses: 2,
 			},
 			{
 				provider: "github-copilot",
@@ -278,6 +332,7 @@ describe("aggregateDaily: totals", () => {
 				notionalCost: 1.5,
 				tokens: 150,
 				unpricedTokens: 0,
+				responses: 1,
 			},
 			{
 				provider: "openrouter",
@@ -285,6 +340,7 @@ describe("aggregateDaily: totals", () => {
 				notionalCost: 0.5,
 				tokens: 240,
 				unpricedTokens: 0,
+				responses: 1,
 			},
 		]);
 	});
@@ -325,6 +381,7 @@ describe("aggregateDaily: totals", () => {
 				notionalCost: 1,
 				tokens: 150,
 				unpricedTokens: 50,
+				responses: 2,
 			},
 			{
 				provider: "example-gateway",
@@ -332,6 +389,7 @@ describe("aggregateDaily: totals", () => {
 				notionalCost: 0,
 				tokens: 1000,
 				unpricedTokens: 1000,
+				responses: 1,
 			},
 		]);
 		expect(day?.tokens).toBe(1150);
@@ -372,6 +430,7 @@ describe("aggregateDaily: totals", () => {
 				notionalCost: 0,
 				tokens: 500,
 				unpricedTokens: 500,
+				responses: 2,
 			},
 		]);
 	});
@@ -622,6 +681,9 @@ describe("aggregateTokenMix", () => {
 			reasoningReportedResponses: 0,
 			cacheRead: 0,
 			cacheWrite: 0,
+			toolReportingResponses: 0,
+			toolUsingResponses: 0,
+			toolCalls: [],
 		});
 	});
 
@@ -646,6 +708,9 @@ describe("aggregateTokenMix", () => {
 			reasoningReportedResponses: 2,
 			cacheRead: 8,
 			cacheWrite: 128,
+			toolReportingResponses: 0,
+			toolUsingResponses: 0,
+			toolCalls: [],
 		});
 	});
 
@@ -703,6 +768,76 @@ describe("aggregateTokenMix", () => {
 		expect(total.input + total.output + total.reasoning + total.cacheRead).toBe(
 			days.reduce((n, d) => n + d.tokens, 0),
 		);
+	});
+
+	describe("tool calls", () => {
+		const claude = (over: Partial<PricedRow> = {}) =>
+			pricedRow({
+				source: "claude",
+				toolsReported: true,
+				timestamp: at(2026, 9, 18),
+				...over,
+			});
+
+		it("counts, among the responses of sources that record tools, those that called one, and each tool's calls", () => {
+			const total = mix([
+				claude({ toolCalls: ["Read", "Read", "Bash"] }),
+				claude({ toolCalls: ["Read"] }),
+				claude(),
+				// A source that records no tools: in the window, but not in the basis.
+				pricedRow({ timestamp: at(2026, 9, 18) }),
+			]);
+			expect(total.responses).toBe(4);
+			expect(total.toolReportingResponses).toBe(3);
+			expect(total.toolUsingResponses).toBe(2);
+			expect(total.toolCalls).toEqual([
+				{ tool: "Read", calls: 3 },
+				{ tool: "Bash", calls: 1 },
+			]);
+		});
+
+		it("is empty when no source in the window records tools", () => {
+			const total = mix([pricedRow({ timestamp: at(2026, 9, 18) })]);
+			expect(total).toMatchObject({
+				toolReportingResponses: 0,
+				toolUsingResponses: 0,
+				toolCalls: [],
+			});
+		});
+
+		it("orders tools by calls, then by name, so equal tools keep a stable order", () => {
+			const total = mix([
+				claude({ toolCalls: ["b", "c", "a", "d", "d"] }),
+				claude({ toolCalls: ["c"] }),
+			]);
+			expect(total.toolCalls).toEqual([
+				{ tool: "c", calls: 2 },
+				{ tool: "d", calls: 2 },
+				{ tool: "a", calls: 1 },
+				{ tool: "b", calls: 1 },
+			]);
+		});
+
+		it("counts a tool named like an Object property as a tool", () => {
+			expect(
+				mix([claude({ toolCalls: ["__proto__", "constructor", "__proto__"] })])
+					.toolCalls,
+			).toEqual([
+				{ tool: "__proto__", calls: 2 },
+				{ tool: "constructor", calls: 1 },
+			]);
+		});
+
+		it("leaves out the calls of responses outside the window", () => {
+			const total = mix([
+				claude({ timestamp: endOfDay(2026, 9, 16), toolCalls: ["old"] }),
+				claude({ timestamp: at(2026, 9, 20, 0, 0), toolCalls: ["future"] }),
+				claude({ timestamp: at(2026, 9, 17, 0, 0), toolCalls: ["first"] }),
+			]);
+			expect(total.toolReportingResponses).toBe(1);
+			expect(total.toolUsingResponses).toBe(1);
+			expect(total.toolCalls).toEqual([{ tool: "first", calls: 1 }]);
+		});
 	});
 
 	it("defaults to the 30 days ending today", () => {
@@ -953,5 +1088,235 @@ describe("aggregateLatency", () => {
 			{ source: "opencode", responses: 2, timed: 2 },
 		]);
 		expect(out.byModel.map((m) => [m.responses, m.p50])).toEqual([[2, 3_000]]);
+	});
+});
+
+describe("aggregateProjects", () => {
+	const projects = (rows: PricedRow[], windowDays = 3) =>
+		aggregateProjects(rows, windowDays, now());
+	const inProject = (
+		project: string,
+		over: Parameters<typeof pricedRow>[0] = {},
+	) => pricedRow({ project, ...over });
+
+	it("has nothing to report for a window with no responses", () => {
+		expect(projects([])).toEqual([]);
+	});
+
+	it("sums each project's responses, tokens and notional cost", () => {
+		expect(
+			projects([
+				inProject("/work/a", { notionalCost: 1, tokens: { input: 10 } }),
+				inProject("/work/a", {
+					notionalCost: 0.5,
+					tokens: { output: 5, cacheRead: 100 },
+				}),
+				inProject("/work/b", { notionalCost: 2, tokens: { reasoning: 7 } }),
+			]),
+		).toEqual([
+			{ project: "/work/b", responses: 1, tokens: 7, notionalCost: 2 },
+			{ project: "/work/a", responses: 2, tokens: 115, notionalCost: 1.5 },
+		]);
+	});
+
+	it("files a response from a source with no project under 'unknown'", () => {
+		expect(
+			projects([
+				inProject("/work/a", { notionalCost: 1 }),
+				pricedRow({ notionalCost: 3 }),
+				pricedRow({ notionalCost: 0.25 }),
+			]),
+		).toEqual([
+			{ project: "unknown", responses: 2, tokens: 0, notionalCost: 3.25 },
+			{ project: "/work/a", responses: 1, tokens: 0, notionalCost: 1 },
+		]);
+	});
+
+	it("merges one project reported by two sources", () => {
+		expect(
+			projects([
+				inProject("/work/a", { source: "claude", notionalCost: 1 }),
+				inProject("/work/a", { source: "codex", notionalCost: 2 }),
+			]),
+		).toEqual([
+			{ project: "/work/a", responses: 2, tokens: 0, notionalCost: 3 },
+		]);
+	});
+
+	it("orders by cost, then tokens, then path", () => {
+		expect(
+			projects([
+				inProject("/c", { notionalCost: 1, tokens: { input: 5 } }),
+				inProject("/b", { notionalCost: 1, tokens: { input: 9 } }),
+				inProject("/a", { notionalCost: 1, tokens: { input: 5 } }),
+				inProject("/z", { notionalCost: 4 }),
+			]).map((entry) => entry.project),
+		).toEqual(["/z", "/b", "/a", "/c"]);
+	});
+
+	it("covers the same window as the daily buckets: rows outside its days are left out", () => {
+		expect(
+			projects(
+				[
+					inProject("/old", { timestamp: at(2026, 9, 16, 23) }),
+					inProject("/first", { timestamp: at(2026, 9, 17, 0) }),
+					inProject("/last", { timestamp: at(2026, 9, 19, 23) }),
+					inProject("/future", { timestamp: at(2026, 9, 20, 0) }),
+				],
+				3,
+			).map((entry) => entry.project),
+		).toEqual(["/first", "/last"]);
+	});
+});
+
+describe("aggregateBreakdown", () => {
+	const breakdown = (rows: PricedRow[], windowDays = 3) =>
+		aggregateBreakdown(rows, windowDays, now());
+
+	it("has nothing to report for a window with no responses", () => {
+		expect(breakdown([])).toEqual([]);
+	});
+
+	it("sums each day's responses, the five token buckets and notional cost per source and model", () => {
+		expect(
+			breakdown([
+				pricedRow({
+					timestamp: at(2026, 9, 19, 9),
+					notionalCost: 0.5,
+					tokens: { input: 10, output: 20, cacheRead: 30 },
+				}),
+				pricedRow({
+					timestamp: at(2026, 9, 19, 14),
+					notionalCost: 0.25,
+					tokens: { output: 1, reasoning: 2, cacheWrite: 3 },
+				}),
+			]),
+		).toEqual([
+			{
+				day: "2026-09-19",
+				source: "opencode",
+				provider: "anthropic",
+				model: "claude-sonnet-4-5",
+				responses: 2,
+				input: 10,
+				output: 21,
+				cacheRead: 30,
+				cacheWrite: 3,
+				reasoning: 2,
+				notionalCost: 0.75,
+			},
+		]);
+	});
+
+	it("keeps a source, a provider and a model apart on the same day", () => {
+		const out = breakdown([
+			pricedRow({ source: "claude" }),
+			pricedRow({ source: "codex" }),
+			pricedRow({ provider: "bedrock" }),
+			pricedRow({ model: "other" }),
+		]);
+		expect(
+			out.map((r) => [r.source, r.provider, r.model, r.responses]),
+		).toEqual([
+			["claude", "anthropic", "claude-sonnet-4-5", 1],
+			["codex", "anthropic", "claude-sonnet-4-5", 1],
+			["opencode", "anthropic", "other", 1],
+			["opencode", "bedrock", "claude-sonnet-4-5", 1],
+		]);
+	});
+
+	it("keeps one model's days apart: a row per day, each with that day's own figures", () => {
+		const out = breakdown([
+			pricedRow({
+				timestamp: at(2026, 9, 19, 9),
+				model: "a",
+				notionalCost: 2,
+				tokens: { input: 7 },
+			}),
+			pricedRow({
+				timestamp: at(2026, 9, 18, 9),
+				model: "a",
+				notionalCost: 1,
+				tokens: { input: 3 },
+			}),
+			pricedRow({
+				timestamp: at(2026, 9, 19, 15),
+				model: "a",
+				notionalCost: 4,
+				tokens: { input: 5 },
+			}),
+		]);
+		expect(
+			out.map((r) => [r.day, r.model, r.responses, r.input, r.notionalCost]),
+		).toEqual([
+			["2026-09-18", "a", 1, 3, 1],
+			["2026-09-19", "a", 2, 12, 6],
+		]);
+	});
+
+	it("orders a day's rows by source whatever order they arrived in", () => {
+		const out = breakdown([
+			pricedRow({ source: "codex" }),
+			pricedRow({ source: "claude" }),
+		]);
+		expect(out.map((r) => r.source)).toEqual(["claude", "codex"]);
+	});
+
+	it("orders by day, oldest first, then source, provider and model; quiet days have no row", () => {
+		const out = breakdown([
+			pricedRow({ timestamp: at(2026, 9, 19), model: "b" }),
+			pricedRow({ timestamp: at(2026, 9, 17), model: "z" }),
+			pricedRow({ timestamp: at(2026, 9, 19), model: "a" }),
+		]);
+		expect(out.map((r) => [r.day, r.model])).toEqual([
+			["2026-09-17", "z"],
+			["2026-09-19", "a"],
+			["2026-09-19", "b"],
+		]);
+	});
+
+	it("covers the same window as the daily buckets: rows outside its days are left out", () => {
+		expect(
+			breakdown(
+				[
+					pricedRow({ timestamp: at(2026, 9, 16, 23), model: "old" }),
+					pricedRow({ timestamp: at(2026, 9, 17, 0), model: "first" }),
+					pricedRow({ timestamp: at(2026, 9, 19, 23), model: "last" }),
+					pricedRow({ timestamp: at(2026, 9, 20, 0), model: "future" }),
+				],
+				3,
+			).map((r) => r.model),
+		).toEqual(["first", "last"]);
+	});
+
+	it("adds up to the daily buckets' totals: responses, tokens and notional cost", () => {
+		const rows = [
+			pricedRow({
+				timestamp: at(2026, 9, 17),
+				notionalCost: 1.5,
+				tokens: { input: 7, output: 3 },
+			}),
+			pricedRow({
+				timestamp: at(2026, 9, 18),
+				source: "claude",
+				notionalCost: 2,
+				tokens: { cacheRead: 100, reasoning: 5 },
+			}),
+			pricedRow({
+				timestamp: at(2026, 9, 18),
+				model: "m2",
+				notionalCost: 0.25,
+				tokens: { cacheWrite: 9 },
+			}),
+		];
+		const totals = periodTotals(aggregateDaily(rows, 3, now()));
+		const out = breakdown(rows);
+		const sum = (pick: (r: (typeof out)[number]) => number) =>
+			out.reduce((n, r) => n + pick(r), 0);
+		expect(sum((r) => r.responses)).toBe(totals.responses);
+		expect(
+			sum((r) => r.input + r.output + r.cacheRead + r.cacheWrite + r.reasoning),
+		).toBe(totals.tokens);
+		expect(sum((r) => r.notionalCost)).toBeCloseTo(totals.notionalCost, 10);
 	});
 });

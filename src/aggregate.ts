@@ -1,13 +1,17 @@
 import { percentile } from "./percentile.js";
 import type { PricedRow } from "./pricing.js";
-import type {
-	DayBucket,
-	LatencySource,
-	LatencyUsage,
-	ModelLatency,
-	SkillsUsage,
-	SkillTotals,
-	TokenMix,
+import {
+	type DayBucket,
+	type LatencySource,
+	type LatencyUsage,
+	type ModelLatency,
+	type ProjectTotals,
+	type SkillsUsage,
+	type SkillTotals,
+	type TokenMix,
+	type ToolCount,
+	UNKNOWN_PROJECT,
+	type UsageRow,
 } from "./usage-payload.js";
 
 // The bucket shapes live in usage-payload.ts, the data route's wire contract, so the page and
@@ -15,6 +19,7 @@ import type {
 export type {
 	DayBucket,
 	ModelTotals,
+	TokenBuckets,
 	TokenMix,
 } from "./usage-payload.js";
 
@@ -80,6 +85,13 @@ export function aggregateDaily(
 			notionalCost: 0,
 			tokens: 0,
 			responses: 0,
+			tokenBuckets: {
+				input: 0,
+				output: 0,
+				reasoning: 0,
+				cacheRead: 0,
+				cacheWrite: 0,
+			},
 		});
 	}
 
@@ -91,6 +103,11 @@ export function aggregateDaily(
 		bucket.responses += 1;
 		bucket.tokens += tokens;
 		bucket.notionalCost += row.notionalCost;
+		bucket.tokenBuckets.input += row.tokens.input;
+		bucket.tokenBuckets.output += row.tokens.output;
+		bucket.tokenBuckets.reasoning += row.tokens.reasoning;
+		bucket.tokenBuckets.cacheRead += row.tokens.cacheRead;
+		bucket.tokenBuckets.cacheWrite += row.tokens.cacheWrite;
 
 		const key = seriesKey(row.provider, row.model);
 		let series = bucket.byModel[key];
@@ -101,9 +118,11 @@ export function aggregateDaily(
 				notionalCost: 0,
 				tokens: 0,
 				unpricedTokens: 0,
+				responses: 0,
 			};
 			bucket.byModel[key] = series;
 		}
+		series.responses += 1;
 		series.notionalCost += row.notionalCost;
 		series.tokens += tokens;
 		if (row.unpriced) series.unpricedTokens += tokens;
@@ -115,7 +134,8 @@ export function aggregateDaily(
 /**
  * The response count and each token bucket summed over the same rolling window of local calendar
  * days `aggregateDaily` covers (same bounds, same day arithmetic), for the Efficiency section.
- * Tracked: myusage-gow.4.
+ * Tracked: myusage-gow.4. Tool use (myusage-gow.19) is counted over only the responses of sources
+ * that record tool calls (`toolsReported`), by tool name; opencode's rows are not in that basis.
  */
 export function aggregateTokenMix(
 	rows: PricedRow[],
@@ -133,7 +153,11 @@ export function aggregateTokenMix(
 		reasoningReportedResponses: 0,
 		cacheRead: 0,
 		cacheWrite: 0,
+		toolReportingResponses: 0,
+		toolUsingResponses: 0,
+		toolCalls: [],
 	};
+	const calls = new Map<string, number>();
 	for (const row of rows) {
 		const day = dayNumber(row.timestamp);
 		if (day < firstDay || day > lastDay) continue;
@@ -147,7 +171,19 @@ export function aggregateTokenMix(
 		}
 		mix.cacheRead += row.tokens.cacheRead;
 		mix.cacheWrite += row.tokens.cacheWrite;
+		if (!row.toolsReported) continue;
+		mix.toolReportingResponses += 1;
+		const called = row.toolCalls ?? [];
+		if (called.length === 0) continue;
+		mix.toolUsingResponses += 1;
+		for (const tool of called) calls.set(tool, (calls.get(tool) ?? 0) + 1);
 	}
+	mix.toolCalls = [...calls].map(
+		([tool, count]): ToolCount => ({ tool, calls: count }),
+	);
+	mix.toolCalls.sort(
+		(a, b) => b.calls - a.calls || a.tool.localeCompare(b.tool),
+	);
 	return mix;
 }
 
@@ -256,4 +292,92 @@ export function aggregateLatency(
 				a.model.localeCompare(b.model),
 		),
 	};
+}
+
+/**
+ * Responses, tokens and notional cost per project over the same rolling window `aggregateDaily`
+ * covers, for the Projects section (myusage-gow.17). A project is the folder path exactly as the
+ * source recorded it; a response from a source with none is filed under "unknown". Ordered by
+ * cost, then tokens, then path, so equal projects keep a stable order.
+ */
+export function aggregateProjects(
+	rows: PricedRow[],
+	windowDays: number,
+	now: Date,
+): ProjectTotals[] {
+	const lastDay = dayNumber(now);
+	const firstDay = lastDay - (windowDays - 1);
+	const byProject = new Map<string, ProjectTotals>();
+	for (const row of rows) {
+		const day = dayNumber(row.timestamp);
+		if (day < firstDay || day > lastDay) continue;
+		const project = row.project ?? UNKNOWN_PROJECT;
+		let totals = byProject.get(project);
+		if (!totals) {
+			totals = { project, responses: 0, tokens: 0, notionalCost: 0 };
+			byProject.set(project, totals);
+		}
+		totals.responses += 1;
+		totals.tokens += tokenTotal(row.tokens);
+		totals.notionalCost += row.notionalCost;
+	}
+	return [...byProject.values()].sort(
+		(a, b) =>
+			b.notionalCost - a.notionalCost ||
+			b.tokens - a.tokens ||
+			a.project.localeCompare(b.project),
+	);
+}
+
+/**
+ * Responses, the five token buckets and notional cost per day, source, provider and model over the same
+ * rolling window `aggregateDaily` covers, for the CSV export (myusage-gow.18). Summed over its
+ * rows these match the daily buckets' totals. Ordered by day (oldest first), then source,
+ * provider and model, so an export of the same data is the same file.
+ */
+export function aggregateBreakdown(
+	rows: PricedRow[],
+	windowDays: number,
+	now: Date,
+): UsageRow[] {
+	const lastDay = dayNumber(now);
+	const firstDay = lastDay - (windowDays - 1);
+	const byKey = new Map<string, UsageRow>();
+	for (const row of rows) {
+		const day = dayNumber(row.timestamp);
+		if (day < firstDay || day > lastDay) continue;
+		const label = dayLabel(day);
+		const key = `${label}\u0000${row.source}\u0000${seriesKey(row.provider, row.model)}`;
+		let totals = byKey.get(key);
+		if (!totals) {
+			totals = {
+				day: label,
+				source: row.source,
+				provider: row.provider,
+				model: row.model,
+				responses: 0,
+				input: 0,
+				output: 0,
+				cacheRead: 0,
+				cacheWrite: 0,
+				reasoning: 0,
+				notionalCost: 0,
+			};
+			byKey.set(key, totals);
+		}
+		totals.responses += 1;
+		totals.input += row.tokens.input;
+		totals.output += row.tokens.output;
+		totals.cacheRead += row.tokens.cacheRead;
+		totals.cacheWrite += row.tokens.cacheWrite;
+		totals.reasoning += row.tokens.reasoning;
+		totals.notionalCost += row.notionalCost;
+	}
+	return [...byKey.values()].sort(
+		(a, b) =>
+			a.day.localeCompare(b.day) ||
+			a.source.localeCompare(b.source) ||
+			a.provider.localeCompare(b.provider) ||
+			a.model.localeCompare(b.model),
+	);
 }

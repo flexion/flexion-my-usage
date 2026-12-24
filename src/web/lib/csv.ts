@@ -3,7 +3,7 @@
 // itself (a Blob and a link) is saveFile.ts's, so everything that decides what the file says is
 // here and tested.
 import type { DayBucket, UsageRow } from "../../usage-payload";
-import type { UsageWindow } from "../../usage-window";
+import { CUSTOM_WINDOW, type WindowSelection } from "../../usage-window";
 
 /** The columns, in order. Snake case with units, so a spreadsheet's column names read plainly. */
 const USAGE_CSV_HEADER = [
@@ -75,13 +75,15 @@ export function usageCsv(rows: UsageRow[]): string {
 /**
  * The download's name: the window, the source when one is chosen, and the days it spans, e.g.
  * my-usage-30d-2026-08-03-to-2026-09-01.csv or my-usage-30d-claude-2026-08-03-to-2026-09-01.csv.
+ * A custom range is named "custom", beside its days.
  * `days` is never empty: aggregateDaily always returns the whole window, quiet days included.
  */
 export function csvFilename(
-	window: UsageWindow,
+	window: WindowSelection,
 	days: DayBucket[],
 	source: string | null = null,
 ): string {
 	const named = source === null ? "" : `-${source}`;
-	return `my-usage-${window}${named}-${days[0]?.day}-to-${days.at(-1)?.day}.csv`;
+	const name = typeof window === "string" ? window : CUSTOM_WINDOW;
+	return `my-usage-${name}${named}-${days[0]?.day}-to-${days.at(-1)?.day}.csv`;
 }

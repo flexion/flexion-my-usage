@@ -29,8 +29,9 @@ import { onlySource, sourcesIn } from "./usage-source.js";
 import {
 	DEFAULT_WINDOW,
 	previousWindowEnd,
-	type UsageWindow,
+	type WindowSelection,
 	windowDayCount,
+	windowSpan,
 } from "./usage-window.js";
 
 export interface CliDeps {
@@ -254,10 +255,11 @@ export async function runCli(
 		// One source's usage, or all of it (myusage-gow.24): the choice filters the priced rows once,
 		// before any section aggregates, so every section follows it - including the previous
 		// window the tiles compare against. A source that wasn't read is all of them.
-		const data = (window: UsageWindow, source: string | null) => {
-			const now = deps.now();
+		const data = (window: WindowSelection, source: string | null) => {
+			// A custom range (myusage-gow.27) ends on its last day, whatever today is; the server has
+			// already checked it, and the one before it is the same number of days back from there.
+			const { dayCount, end: now } = windowSpan(window, deps.now());
 			const chosen = onlySource(priced, sources, source);
-			const dayCount = windowDayCount(window, now);
 			return usagePayloadJson({
 				days: aggregateDaily(chosen, dayCount, now),
 				// The window just before it, of the same length, for the tiles' change badges
@@ -277,7 +279,10 @@ export async function runCli(
 			});
 		};
 
-		const server = await deps.serve({ files, data }, options.port);
+		const server = await deps.serve(
+			{ files, data, now: deps.now },
+			options.port,
+		);
 		// Report what the page shows (the window's responses), and separately how many rows were
 		// scanned: aggregateDaily always returns one bucket per window day and drops rows outside
 		// it, so `rows.length` alone would overcount and `days.length` alone is just the window.

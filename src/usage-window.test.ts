@@ -1,11 +1,16 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
+	checkRange,
 	DEFAULT_WINDOW,
 	parseWindow,
 	previousWindowEnd,
+	rangeSearch,
+	selectionFromSearch,
+	selectionLabel,
+	type UsageWindow,
 	windowDayCount,
-	windowFromSearch,
 	windowSearch,
+	windowSpan,
 } from "./usage-window.js";
 
 describe("parseWindow", () => {
@@ -71,22 +76,24 @@ describe("windowDayCount", () => {
 	});
 });
 
-describe("windowFromSearch", () => {
+describe("selectionFromSearch: the fixed windows", () => {
+	const read = (search: string) =>
+		selectionFromSearch(search, new Date(2026, 2, 15, 12));
+	const chose = (selection: UsageWindow) => ({ ok: true, selection });
+
 	it("reads the window query parameter, ignoring the rest", () => {
-		expect(windowFromSearch("?window=7d")).toBe("7d");
-		expect(windowFromSearch("?a=1&window=mtd&b=2")).toBe("mtd");
+		expect(read("?window=7d")).toEqual(chose("7d"));
+		expect(read("?a=1&window=mtd&b=2")).toEqual(chose("mtd"));
 	});
 
 	it("falls back to the default when it is missing or invalid", () => {
-		expect(windowFromSearch("")).toBe(DEFAULT_WINDOW);
-		expect(windowFromSearch("?other=7d")).toBe(DEFAULT_WINDOW);
-		expect(windowFromSearch("?window=bogus")).toBe(DEFAULT_WINDOW);
-		expect(windowFromSearch("?window=")).toBe(DEFAULT_WINDOW);
+		expect(read("?other=7d")).toEqual(chose(DEFAULT_WINDOW));
+		expect(read("?window=")).toEqual(chose(DEFAULT_WINDOW));
 	});
 
 	it("takes the first of a repeated parameter, falling back if that one is invalid", () => {
-		expect(windowFromSearch("?window=7d&window=90d")).toBe("7d");
-		expect(windowFromSearch("?window=bogus&window=7d")).toBe(DEFAULT_WINDOW);
+		expect(read("?window=7d&window=90d")).toEqual(chose("7d"));
+		expect(read("?window=bogus&window=7d")).toEqual(chose(DEFAULT_WINDOW));
 	});
 });
 
@@ -151,5 +158,300 @@ describe("previousWindowEnd", () => {
 		expect(dayOf(previousWindowEnd(new Date(2026, 2, 10, 23, 55), 3))).toEqual([
 			2026, 3, 7,
 		]);
+	});
+});
+
+// Custom date range (myusage-gow.27). Same zone pin as above: a range read in UTC would slip a
+// day for the late-evening "today" cases, and a runner that ignores TZ fails here instead of
+// passing vacuously.
+describe("custom date ranges", () => {
+	let ambientTz: string | undefined;
+	beforeEach(() => {
+		ambientTz = process.env.TZ;
+		process.env.TZ = "America/New_York";
+		expect(new Date(2026, 6, 1, 12).getTimezoneOffset()).toBe(240);
+	});
+	afterEach(() => {
+		if (ambientTz === undefined) delete process.env.TZ;
+		else process.env.TZ = ambientTz;
+	});
+
+	// Built inside each test, after beforeEach has set TZ. 15 March, the evening.
+	const today = () => new Date(2026, 2, 15, 22, 30);
+	const dayOf = (date: Date) => [
+		date.getFullYear(),
+		date.getMonth() + 1,
+		date.getDate(),
+	];
+
+	describe("checkRange", () => {
+		it("accepts a range of local calendar days and counts both ends", () => {
+			expect(checkRange("2026-03-01", "2026-03-15", today())).toEqual({
+				ok: true,
+				range: { from: "2026-03-01", to: "2026-03-15" },
+				dayCount: 15,
+			});
+		});
+
+		it("counts a single day, a month boundary and a daylight-saving change by calendar days", () => {
+			const count = (from: string, to: string) => {
+				const result = checkRange(from, to, today());
+				return result.ok ? result.dayCount : result.message;
+			};
+			expect(count("2026-03-10", "2026-03-10")).toBe(1);
+			expect(count("2026-02-27", "2026-03-02")).toBe(4);
+			// New York springs forward on 8 March 2026: 23 hours, still one day.
+			expect(count("2026-03-07", "2026-03-09")).toBe(3);
+		});
+
+		it("accepts a range ending today, however late in the evening it is", () => {
+			expect(checkRange("2026-03-15", "2026-03-15", today()).ok).toBe(true);
+			expect(
+				checkRange("2026-03-15", "2026-03-15", new Date(2026, 2, 15, 23, 59))
+					.ok,
+			).toBe(true);
+		});
+
+		it("allows up to a year, end day included, and no more", () => {
+			// 15 March 2025 through 15 March 2026 is 366 days counting both ends.
+			expect(checkRange("2025-03-15", "2026-03-15", today())).toMatchObject({
+				ok: true,
+				dayCount: 366,
+			});
+			const tooLong = checkRange("2025-03-14", "2026-03-15", today());
+			expect(tooLong.ok).toBe(false);
+			expect(tooLong.ok === false && tooLong.message).toMatch(/year/i);
+		});
+
+		it("refuses an end before the start, saying so", () => {
+			const result = checkRange("2026-03-10", "2026-03-09", today());
+			expect(result.ok).toBe(false);
+			expect(result.ok === false && result.message).toMatch(/before/i);
+		});
+
+		it("refuses an end after today, saying it is in the future", () => {
+			const result = checkRange("2026-03-10", "2026-03-16", today());
+			expect(result.ok).toBe(false);
+			expect(result.ok === false && result.message).toMatch(/future/i);
+			// A start in the future is a future end too.
+			expect(checkRange("2026-04-01", "2026-04-02", today()).ok).toBe(false);
+		});
+
+		it.each([
+			["missing", null],
+			["empty", ""],
+			["not a date", "last tuesday"],
+			["slashes", "03/01/2026"],
+			["unpadded", "2026-3-1"],
+			["day that does not exist", "2026-02-30"],
+			["month that does not exist", "2026-13-01"],
+			["with a time", "2026-03-01T00:00"],
+			["with spaces", " 2026-03-01"],
+			["trailing text", "2026-03-01x"],
+		])("refuses a start that is %s, asking for YYYY-MM-DD", (_name, from) => {
+			const result = checkRange(from, "2026-03-10", today());
+			expect(result.ok).toBe(false);
+			expect(result.ok === false && result.message).toMatch(/start/i);
+			expect(result.ok === false && result.message).toMatch(/YYYY-MM-DD/);
+		});
+
+		it.each([
+			["missing", null],
+			["empty", ""],
+			["not a date", "tomorrow"],
+			["day that does not exist", "2026-04-31"],
+		])("refuses an end that is %s, asking for YYYY-MM-DD", (_name, to) => {
+			const result = checkRange("2026-03-01", to, today());
+			expect(result.ok).toBe(false);
+			expect(result.ok === false && result.message).toMatch(/end/i);
+			expect(result.ok === false && result.message).toMatch(/YYYY-MM-DD/);
+		});
+
+		it("takes 29 February in a leap year and refuses it in any other", () => {
+			expect(checkRange("2024-02-29", "2024-03-01", today())).toMatchObject({
+				ok: true,
+				dayCount: 2,
+			});
+			expect(checkRange("2026-02-29", "2026-03-01", today()).ok).toBe(false);
+		});
+	});
+
+	describe("windowSpan", () => {
+		it("is a fixed window's own length, ending now", () => {
+			const now = today();
+			expect(windowSpan("7d", now)).toEqual({ dayCount: 7, end: now });
+			expect(windowSpan("mtd", now)).toEqual({ dayCount: 15, end: now });
+		});
+
+		it("is a custom range's days, ending on its last day", () => {
+			const span = windowSpan(
+				{ from: "2026-03-04", to: "2026-03-10" },
+				today(),
+			);
+			expect(span.dayCount).toBe(7);
+			expect(dayOf(span.end)).toEqual([2026, 3, 10]);
+		});
+	});
+
+	describe("selectionFromSearch", () => {
+		it("reads a fixed window as it always did", () => {
+			expect(selectionFromSearch("?window=7d", today())).toEqual({
+				ok: true,
+				selection: "7d",
+			});
+			expect(selectionFromSearch("", today())).toEqual({
+				ok: true,
+				selection: DEFAULT_WINDOW,
+			});
+			expect(selectionFromSearch("?window=bogus", today())).toEqual({
+				ok: true,
+				selection: DEFAULT_WINDOW,
+			});
+		});
+
+		it("reads a custom range from the window, from and to parameters", () => {
+			expect(
+				selectionFromSearch(
+					"?a=1&window=custom&from=2026-03-01&to=2026-03-10",
+					today(),
+				),
+			).toEqual({
+				ok: true,
+				selection: { from: "2026-03-01", to: "2026-03-10" },
+			});
+		});
+
+		it("ignores from and to unless the window is custom", () => {
+			expect(
+				selectionFromSearch("?from=2026-03-01&to=2026-03-10", today()),
+			).toEqual({ ok: true, selection: DEFAULT_WINDOW });
+			expect(
+				selectionFromSearch("?window=7d&from=junk&to=junk", today()),
+			).toEqual({ ok: true, selection: "7d" });
+		});
+
+		it("explains a bad range and keeps what was typed, so it can be fixed in place", () => {
+			const result = selectionFromSearch(
+				"?window=custom&from=2026-03-10&to=2026-03-01",
+				today(),
+			);
+			expect(result).toMatchObject({
+				ok: false,
+				from: "2026-03-10",
+				to: "2026-03-01",
+			});
+			expect(result.ok === false && result.message).toMatch(/before/i);
+		});
+
+		it("explains a custom window with no dates, with empty fields", () => {
+			const result = selectionFromSearch("?window=custom", today());
+			expect(result).toMatchObject({ ok: false, from: "", to: "" });
+			expect(result.ok === false && result.message).toMatch(/YYYY-MM-DD/);
+		});
+	});
+
+	describe("rangeSearch and windowSearch", () => {
+		const params = (search: string) =>
+			Object.fromEntries(new URLSearchParams(search));
+
+		it("keeps a range in the query beside the other parameters", () => {
+			const range = { from: "2026-03-01", to: "2026-03-10" };
+			expect(params(rangeSearch("", range))).toEqual({
+				window: "custom",
+				from: "2026-03-01",
+				to: "2026-03-10",
+			});
+			expect(params(rangeSearch("?keep=1", range))).toEqual({
+				keep: "1",
+				window: "custom",
+				from: "2026-03-01",
+				to: "2026-03-10",
+			});
+			expect(rangeSearch("", range).startsWith("?")).toBe(true);
+		});
+
+		it("replaces an earlier range or window", () => {
+			expect(
+				params(
+					rangeSearch("?window=custom&from=2026-01-01&to=2026-01-02", {
+						from: "2026-03-01",
+						to: "2026-03-10",
+					}),
+				),
+			).toEqual({ window: "custom", from: "2026-03-01", to: "2026-03-10" });
+			expect(
+				params(
+					rangeSearch("?window=7d", { from: "2026-03-01", to: "2026-03-10" }),
+				),
+			).toEqual({ window: "custom", from: "2026-03-01", to: "2026-03-10" });
+		});
+
+		it("round-trips through selectionFromSearch", () => {
+			const range = { from: "2026-03-01", to: "2026-03-10" };
+			expect(
+				selectionFromSearch(rangeSearch("?keep=1", range), today()),
+			).toEqual({ ok: true, selection: range });
+		});
+
+		it("choosing a fixed window drops the range from the URL", () => {
+			const custom = "?keep=1&window=custom&from=2026-03-01&to=2026-03-10";
+			expect(params(windowSearch(custom, "7d"))).toEqual({
+				keep: "1",
+				window: "7d",
+			});
+			expect(windowSearch(custom, DEFAULT_WINDOW)).toBe("?keep=1");
+			expect(windowSearch("?window=custom&from=a&to=b", DEFAULT_WINDOW)).toBe(
+				"",
+			);
+		});
+	});
+
+	describe("selectionLabel", () => {
+		it("names a fixed window as before and a custom range by its two days", () => {
+			expect(selectionLabel("7d")).toBe("Last 7 days");
+			expect(selectionLabel("mtd")).toBe("Month to date");
+			expect(selectionLabel({ from: "2026-03-01", to: "2026-03-10" })).toBe(
+				"2026-03-01 to 2026-03-10",
+			);
+		});
+	});
+});
+
+// A zone far ahead of UTC (Kiritimati, UTC+14, no daylight saving): local and UTC days disagree for
+// most of the day, so a range worked out in UTC fails here and passes in New York.
+describe("custom date ranges in a zone ahead of UTC", () => {
+	let ambientTz: string | undefined;
+	beforeEach(() => {
+		ambientTz = process.env.TZ;
+		process.env.TZ = "Pacific/Kiritimati";
+		expect(new Date(2026, 6, 1, 12).getTimezoneOffset()).toBe(-840);
+	});
+	afterEach(() => {
+		if (ambientTz === undefined) delete process.env.TZ;
+		else process.env.TZ = ambientTz;
+	});
+
+	it("takes today as the local day: early on the 15th there, it is still the 14th in UTC", () => {
+		const earlyOnThe15th = new Date(2026, 2, 15, 1);
+		expect(earlyOnThe15th.toISOString().slice(0, 10)).toBe("2026-03-14");
+		expect(checkRange("2026-03-15", "2026-03-15", earlyOnThe15th).ok).toBe(
+			true,
+		);
+		expect(checkRange("2026-03-15", "2026-03-16", earlyOnThe15th).ok).toBe(
+			false,
+		);
+	});
+
+	it("ends a custom range at noon on its last local day", () => {
+		const { dayCount, end } = windowSpan(
+			{ from: "2026-03-04", to: "2026-03-10" },
+			new Date(2026, 2, 15, 1),
+		);
+		expect(dayCount).toBe(7);
+		expect([end.getFullYear(), end.getMonth() + 1, end.getDate()]).toEqual([
+			2026, 3, 10,
+		]);
+		// Noon there is the evening before in UTC: the local day is the one that counts.
+		expect(end.toISOString()).toBe("2026-03-09T22:00:00.000Z");
 	});
 });

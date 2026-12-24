@@ -3,13 +3,13 @@
 // scripts/branch-guard.ts, the same way src/index.ts is on the Node side.
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
-import type { UsageWindow } from "../usage-window";
+import type { WindowSelection } from "../usage-window";
 import { App } from "./App";
 import { loadUsage } from "./api";
 import { saveFile } from "./saveFile";
 import "./index.css";
 
-const load = (window: UsageWindow, source: string | null) =>
+const load = (window: WindowSelection, source: string | null) =>
 	loadUsage((url) => fetch(url), window, source);
 
 createRoot(document.getElementById("root") as HTMLElement).render(

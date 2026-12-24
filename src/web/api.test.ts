@@ -1,7 +1,7 @@
 // Drives loadUsage with real Response objects - the same type a real fetch resolves to.
 import { describe, expect, it } from "vitest";
 import { DATA_PATH, type UsagePayload } from "../usage-payload";
-import { loadUsage } from "./api";
+import { loadUsage, UsageRequestError } from "./api";
 
 const PAYLOAD: UsagePayload = {
 	days: [],
@@ -66,6 +66,56 @@ describe("loadUsage", () => {
 			"/api/usage.json?window=mtd&source=a%26b%20c",
 			"/api/usage.json?window=7d",
 		]);
+	});
+
+	it("asks for a custom range by its two days, then the source", async () => {
+		const requested: string[] = [];
+		const fetchImpl = async (url: string) => {
+			requested.push(url);
+			return new Response(JSON.stringify(PAYLOAD));
+		};
+		const range = { from: "2026-03-01", to: "2026-03-10" };
+		await loadUsage(fetchImpl, range);
+		await loadUsage(fetchImpl, range, "a&b c");
+		expect(requested).toEqual([
+			"/api/usage.json?window=custom&from=2026-03-01&to=2026-03-10",
+			"/api/usage.json?window=custom&from=2026-03-01&to=2026-03-10&source=a%26b%20c",
+		]);
+	});
+
+	it("puts a range's days in the query encoded, so nothing in one can add a parameter", async () => {
+		const requested: string[] = [];
+		await loadUsage(
+			async (url) => {
+				requested.push(url);
+				return new Response(JSON.stringify(PAYLOAD));
+			},
+			{ from: "2026-03-01&x=1", to: "a b#c" },
+		);
+		expect(requested).toEqual([
+			"/api/usage.json?window=custom&from=2026-03-01%26x%3D1&to=a%20b%23c",
+		]);
+	});
+
+	it("rejects a 400 with the reason the route gave, and its status", async () => {
+		const error = await loadUsage(
+			async () =>
+				new Response("The end date is before the start date.\n", {
+					status: 400,
+				}),
+			{ from: "2026-03-10", to: "2026-03-01" },
+		).catch((e: unknown) => e);
+		expect(error).toBeInstanceOf(UsageRequestError);
+		expect((error as UsageRequestError).message).toBe(
+			"The end date is before the start date.",
+		);
+		expect((error as UsageRequestError).status).toBe(400);
+	});
+
+	it("names a 400 with no reason by its status", async () => {
+		await expect(
+			loadUsage(async () => new Response("  \n", { status: 400 }), "30d"),
+		).rejects.toThrow("couldn't load usage data (HTTP 400)");
 	});
 
 	it("rejects on a non-2xx status, naming it", async () => {

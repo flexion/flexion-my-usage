@@ -1,6 +1,8 @@
 // The time-window choice (myusage-gow.2): which stretch of days the KPIs, the Daily Cost chart
 // and the model table cover. Shared by the data route (which aggregates for it) and the page
-// (which picks it and keeps it in the URL query so a reload lands on the same one). Kept free of
+// (which picks it and keeps it in the URL query so a reload lands on the same one). A custom
+// date range (myusage-gow.27) is the other kind of choice: two local calendar days, written
+// YYYY-MM-DD, the last one included. Kept free of
 // imports on purpose, like usage-payload.ts: src/web/ type-checks against this file under its
 // own DOM-only tsconfig.
 
@@ -11,6 +13,21 @@ export type UsageWindow = (typeof WINDOW_IDS)[number];
 
 /** The window the page showed before there was a choice: the last 30 days. */
 export const DEFAULT_WINDOW: UsageWindow = "30d";
+
+/** What the `window` parameter holds for a custom date range, its days in `from` and `to`. */
+export const CUSTOM_WINDOW = "custom";
+
+/** A custom range of local calendar days, YYYY-MM-DD, both ends included. */
+export interface DateRange {
+	from: string;
+	to: string;
+}
+
+/** What the page can show: a fixed window or a custom date range. */
+export type WindowSelection = UsageWindow | DateRange;
+
+/** The longest range, in days counting both ends: a year, leap day included. */
+const MAX_RANGE_DAYS = 366;
 
 /** The query parameter carrying the window, on both the page URL and the data route. */
 export const WINDOW_PARAM = "window";
@@ -72,19 +89,150 @@ export function windowLabel(window: UsageWindow): string {
 	return LABELS[window];
 }
 
-/** The window named by a query string (`location.search` or a request's query), else the default. */
-export function windowFromSearch(search: string): UsageWindow {
-	return parseWindow(new URLSearchParams(search).get(WINDOW_PARAM));
+const DAY_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
+const MS_PER_DAY = 24 * 60 * 60 * 1000;
+
+/** A YYYY-MM-DD day as a UTC timestamp, so counting days never meets a daylight-saving change. */
+function dayStamp(day: string): number {
+	return Date.UTC(
+		Number(day.slice(0, 4)),
+		Number(day.slice(5, 7)) - 1,
+		Number(day.slice(8, 10)),
+	);
+}
+
+/** Whether `value` is a real day written YYYY-MM-DD (not 2026-02-30, not 2026-3-1). */
+function isDay(value: string | null | undefined): value is string {
+	return (
+		typeof value === "string" &&
+		DAY_PATTERN.test(value) &&
+		new Date(dayStamp(value)).toISOString().slice(0, 10) === value
+	);
+}
+
+export type RangeCheck =
+	| { ok: true; range: DateRange; dayCount: number }
+	| { ok: false; message: string };
+
+/**
+ * A custom range from untrusted text (a URL anyone can edit, a request from any page that can
+ * reach the loopback port, or the page's own fields): both ends real days, the end not before
+ * the start and not after today (by `now`'s local calendar day), at most MAX_RANGE_DAYS long.
+ * A refusal says which end is wrong and why, for the person who typed it.
+ */
+export function checkRange(
+	from: string | null | undefined,
+	to: string | null | undefined,
+	now: Date,
+): RangeCheck {
+	if (!isDay(from)) {
+		return {
+			ok: false,
+			message: "The start date must be a real day, written YYYY-MM-DD.",
+		};
+	}
+	if (!isDay(to)) {
+		return {
+			ok: false,
+			message: "The end date must be a real day, written YYYY-MM-DD.",
+		};
+	}
+	const first = dayStamp(from);
+	const last = dayStamp(to);
+	if (last < first) {
+		return { ok: false, message: "The end date is before the start date." };
+	}
+	const today = Date.UTC(now.getFullYear(), now.getMonth(), now.getDate());
+	if (last > today) {
+		return {
+			ok: false,
+			message: "The end date is in the future: pick today or earlier.",
+		};
+	}
+	const dayCount = (last - first) / MS_PER_DAY + 1;
+	if (dayCount > MAX_RANGE_DAYS) {
+		return {
+			ok: false,
+			message: "A range can cover at most a year (366 days).",
+		};
+	}
+	return { ok: true, range: { from, to }, dayCount };
 }
 
 /**
- * `search` with the window set, other parameters kept. The default window drops the parameter:
- * a URL with no choice in it already means the default, so the bare address stays bare.
+ * How many days a selection covers and the moment they end at, for the aggregation: a fixed
+ * window ends now; a range ends at noon on its last day (noon, like previousWindowEnd, is never
+ * a time that doesn't exist on the day). The range must already have passed checkRange.
+ */
+export function windowSpan(
+	selection: WindowSelection,
+	now: Date,
+): { dayCount: number; end: Date } {
+	if (typeof selection === "string") {
+		return { dayCount: windowDayCount(selection, now), end: now };
+	}
+	const { from, to } = selection;
+	return {
+		dayCount: (dayStamp(to) - dayStamp(from)) / MS_PER_DAY + 1,
+		end: new Date(
+			Number(to.slice(0, 4)),
+			Number(to.slice(5, 7)) - 1,
+			Number(to.slice(8, 10)),
+			12,
+		),
+	};
+}
+
+export type SelectionRead =
+	| { ok: true; selection: WindowSelection }
+	| { ok: false; from: string; to: string; message: string };
+
+/**
+ * The selection named by a query string (`location.search` or a request's query). `from` and
+ * `to` count only when the window is `custom`; a bad range is reported with what was typed, so
+ * the page can show it beside its fields. Any other window is read as parseWindow reads it.
+ */
+export function selectionFromSearch(search: string, now: Date): SelectionRead {
+	const params = new URLSearchParams(search);
+	const window = params.get(WINDOW_PARAM);
+	if (window !== CUSTOM_WINDOW) {
+		return { ok: true, selection: parseWindow(window) };
+	}
+	const from = params.get("from");
+	const to = params.get("to");
+	const checked = checkRange(from, to, now);
+	return checked.ok
+		? { ok: true, selection: checked.range }
+		: { ok: false, from: from ?? "", to: to ?? "", message: checked.message };
+}
+
+/**
+ * `search` with the window set, other parameters kept, and any custom range dropped. The default
+ * window drops the parameter: a URL with no choice in it already means the default, so the bare
+ * address stays bare.
  */
 export function windowSearch(search: string, window: UsageWindow): string {
 	const params = new URLSearchParams(search);
+	params.delete("from");
+	params.delete("to");
 	if (window === DEFAULT_WINDOW) params.delete(WINDOW_PARAM);
 	else params.set(WINDOW_PARAM, window);
 	const next = params.toString();
 	return next === "" ? "" : `?${next}`;
+}
+
+/** `search` with a custom range set, other parameters kept. */
+export function rangeSearch(search: string, range: DateRange): string {
+	const params = new URLSearchParams(search);
+	params.set(WINDOW_PARAM, CUSTOM_WINDOW);
+	params.set("from", range.from);
+	params.set("to", range.to);
+	return `?${params.toString()}`;
+}
+
+/** A selection's name as the sections' sub-lines say it: a fixed window's, or the range's two days. */
+export function selectionLabel(selection: WindowSelection): string {
+	return typeof selection === "string"
+		? windowLabel(selection)
+		: `${selection.from} to ${selection.to}`;
 }

@@ -3,7 +3,7 @@
 // Driven by a hand-turned PollEnv, so the minute and the tab switch are plain calls.
 import { describe, expect, it } from "vitest";
 import { POLL_INTERVAL_MS, startPolling } from "./livePolling";
-import { fakePollEnv } from "./livePolling.fixtures";
+import { fakePollEnv } from "./livePolling.fixtures.js";
 
 function counting() {
 	const calls = { n: 0 };

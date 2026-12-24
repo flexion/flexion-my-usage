@@ -91,6 +91,7 @@ describe("usagePayloadJson", () => {
 					notionalCost: 1.25,
 				},
 			],
+			planMonthlyPrice: 20,
 			skipped: { skipped: 1, total: 3 },
 		};
 		expect(JSON.parse(usagePayloadJson(payload))).toEqual(payload);

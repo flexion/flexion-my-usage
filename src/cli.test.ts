@@ -164,6 +164,22 @@ describe("exit code constants", () => {
 	});
 });
 
+describe("runCli: --plan", () => {
+	it("hands the monthly price to the page in every window's payload", async () => {
+		const r = record();
+		expect(await runCli(["--plan", "20"], r.deps)).toBe(EXIT_OK);
+		for (const window of ["7d", "30d", "90d", "mtd"] as const) {
+			expect(servedPayload(r, window).planMonthlyPrice, window).toBe(20);
+		}
+	});
+
+	it("serves no price when none was given, so the page shows no plan tile", async () => {
+		const r = record();
+		await runCli([], r.deps);
+		expect(servedPayload(r).planMonthlyPrice).toBeNull();
+	});
+});
+
 describe("runCli: the happy path", () => {
 	it("loads the page, scans, prices, serves page + data on an OS-chosen port, opens the browser, exits 0", async () => {
 		const r = record();

@@ -119,6 +119,7 @@ const PAYLOAD: UsagePayload = {
 			notionalCost: 1.25,
 		},
 	],
+	planMonthlyPrice: null,
 	skipped: { skipped: 0, total: 1 },
 };
 
@@ -130,6 +131,25 @@ describe("errorText", () => {
 });
 
 describe("App", () => {
+	it("shows no Plan Value tile when no subscription price was given", async () => {
+		render(<App save={noSave} load={async () => PAYLOAD} />);
+		await screen.findByRole("region", { name: "Notional Cost" });
+		expect(screen.queryByRole("region", { name: "Plan Value" })).toBeNull();
+	});
+
+	it("shows the window's cost as a multiple of the prorated plan price when one was given", async () => {
+		// $1.25 over this payload's 2 days, against $5 a month: $5 x 2/30 = $0.33 of plan.
+		render(
+			<App
+				save={noSave}
+				load={async () => ({ ...PAYLOAD, planMonthlyPrice: 5 })}
+			/>,
+		);
+		const tile = await screen.findByRole("region", { name: "Plan Value" });
+		expect(tile.textContent).toContain("3.8x");
+		expect(tile.textContent).toContain("$0.33");
+	});
+
 	it("shows a loading skeleton until the data arrives, then the dashboard", async () => {
 		let resolve: (payload: UsagePayload) => void = () => {};
 		const pending = new Promise<UsagePayload>((r) => {
@@ -638,6 +658,7 @@ function payloadFor(window: UsageWindow, cost: number): UsagePayload {
 		projects: [],
 		breakdown: [],
 		latency: { sources: [], byModel: [] },
+		planMonthlyPrice: null,
 		skipped: { skipped: 0, total: 1 },
 	};
 }

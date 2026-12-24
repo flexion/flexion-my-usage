@@ -2,11 +2,14 @@
 // tile plus responses and tokens. Every figure is notional, so there's no billed/subscription
 // pair of tiles. Each tile carries its change against the previous window of the same length
 // (myusage-gow.3): a rise in cost is flagged as the thing to notice; a rise in responses or
-// tokens is just a number.
+// tokens is just a number. When a monthly plan price was given (`--plan`, myusage-gow.23) a
+// fourth tile shows the cost as a multiple of that price prorated to the window; without one
+// there is no tile.
 import type { PeriodTotals } from "../../usage-payload";
 import { KpiCard } from "../components/KpiCard";
 import { TrendBadge } from "../components/TrendBadge";
 import { formatCurrency, formatInt, formatTokens } from "../lib/formatters";
+import { formatMultiple, planValue } from "../lib/planValue";
 import { previousLabel, trendOf } from "../lib/trend";
 
 /**
@@ -19,6 +22,7 @@ export function UsageKpis({
 	totals,
 	previous,
 	previousDays,
+	planMonthlyPrice,
 	windowLabel,
 }: {
 	totals: PeriodTotals;
@@ -26,9 +30,12 @@ export function UsageKpis({
 	previous: PeriodTotals;
 	/** How many days that window (and this one) cover, for the badges' "vs previous N days". */
 	previousDays: number;
+	/** What the subscriptions cost per month, or null when none was entered (no Plan Value tile). */
+	planMonthlyPrice: number | null;
 	windowLabel: string;
 }) {
 	const comparedTo = previousLabel(previousDays);
+	const plan = planValue(totals.notionalCost, planMonthlyPrice, previousDays);
 	return (
 		<div style={{ display: "flex", gap: "1.25rem", flexWrap: "wrap" }}>
 			<KpiCard
@@ -46,6 +53,13 @@ export function UsageKpis({
 				}
 				sub={`${windowLabel} · tokens x published rates`}
 			/>
+			{plan && (
+				<KpiCard
+					label="Plan Value"
+					value={formatMultiple(plan.multiple)}
+					sub={`${windowLabel} · against ${formatCurrency(plan.proratedPrice)} of plan, prorated`}
+				/>
+			)}
 			<KpiCard
 				label="Responses"
 				value={formatInt(totals.responses)}

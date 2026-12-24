@@ -34,6 +34,12 @@ export interface CliOptions {
 	 * error, never a silent fallback - the user named that port on purpose.
 	 */
 	port: number;
+	/**
+	 * What the person's subscriptions cost per month in dollars, every `--plan` added up (the
+	 * Plan Value tile compares the window's notional cost against it, myusage-gow.23); null when
+	 * none was given, and then there is no tile. Held in this process only: nothing is written.
+	 */
+	plan: number | null;
 }
 
 export type ParsedArgs =
@@ -46,6 +52,9 @@ local server (bound to 127.0.0.1 only), opened in your default browser. Press Ct
 
 Options:
   --port <n>          Listen on this port (default: a free port chosen by the OS)
+  --plan <usd>        What a subscription costs per month, in dollars like 20 or 17.50 (0.01 to 9999999.99);
+                      repeat it to add several
+                      (shows how many times over the window's notional cost covers the plan)
   --no-open           Don't open a browser; just print the URL
   --refresh-prices    Refetch the LiteLLM price table instead of using the cached copy
   --no-price-refresh  Skip the automatic refresh of a stale price cache (--refresh-prices still forces one)
@@ -62,6 +71,20 @@ export function parsePort(raw: string): number | undefined {
 	return port <= MAX_PORT ? port : undefined;
 }
 
+const MIN_PLAN_PRICE = 0.01;
+
+/**
+ * A monthly price in dollars and optional cents, such as "20" or "17.50": at most 7 integer
+ * digits and 2 decimals, and at least one cent. The shape is the bound: every sum of repeated
+ * --plan flags and every price prorated over a window stays finite and above zero, with no
+ * subnormal or overflowing value to special-case.
+ */
+export function parsePlan(raw: string): number | undefined {
+	if (!/^\d{1,7}(\.\d{1,2})?$/.test(raw)) return undefined;
+	const price = Number(raw);
+	return price >= MIN_PLAN_PRICE ? price : undefined;
+}
+
 export function parseCliArgs(argv: readonly string[]): ParsedArgs {
 	let values: {
 		help?: boolean;
@@ -70,6 +93,7 @@ export function parseCliArgs(argv: readonly string[]): ParsedArgs {
 		"no-price-refresh"?: boolean;
 		"no-open"?: boolean;
 		port?: string;
+		plan?: string[];
 	};
 	try {
 		values = nodeParseArgs({
@@ -81,6 +105,7 @@ export function parseCliArgs(argv: readonly string[]): ParsedArgs {
 				"no-price-refresh": { type: "boolean" },
 				"no-open": { type: "boolean" },
 				port: { type: "string" },
+				plan: { type: "string", multiple: true },
 			},
 			strict: true,
 			allowPositionals: false,
@@ -106,6 +131,20 @@ export function parseCliArgs(argv: readonly string[]): ParsedArgs {
 		port = parsed;
 	}
 
+	let plan: number | null = null;
+	for (const raw of values.plan ?? []) {
+		const price = parsePlan(raw);
+		if (price === undefined) {
+			return {
+				ok: false,
+				message: usageError(
+					`--plan must be a price in dollars like 20 or 17.50, at least 0.01, up to 7 digits, not "${raw}"`,
+				),
+			};
+		}
+		plan = (plan ?? 0) + price;
+	}
+
 	return {
 		ok: true,
 		options: {
@@ -115,6 +154,7 @@ export function parseCliArgs(argv: readonly string[]): ParsedArgs {
 			noPriceRefresh: values["no-price-refresh"] === true,
 			open: values["no-open"] !== true,
 			port,
+			plan,
 		},
 	};
 }

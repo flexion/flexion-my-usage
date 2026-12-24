@@ -331,6 +331,11 @@ export interface UsagePayload {
 	 * (myusage-gow.18). Quiet days have no row, unlike `days`.
 	 */
 	breakdown: UsageRow[];
+	/**
+	 * What the person's subscriptions cost per month in dollars (`--plan`, myusage-gow.23), or
+	 * null when none was given: the page then shows no Plan Value tile.
+	 */
+	planMonthlyPrice: number | null;
 	skipped: SkippedDatabases;
 }
 

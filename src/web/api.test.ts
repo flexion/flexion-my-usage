@@ -23,6 +23,7 @@ const PAYLOAD: UsagePayload = {
 	latency: { sources: [], byModel: [] },
 	projects: [],
 	breakdown: [],
+	planMonthlyPrice: null,
 	skipped: { skipped: 0, total: 1 },
 };
 

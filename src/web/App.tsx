@@ -95,6 +95,7 @@ function Dashboard({
 					totals={periodTotals(days)}
 					previous={previous}
 					previousDays={days.length}
+					planMonthlyPrice={payload.planMonthlyPrice}
 					windowLabel={windowLabel(window)}
 				/>
 			</div>

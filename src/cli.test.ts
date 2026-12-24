@@ -433,7 +433,7 @@ describe("runCli: the happy path", () => {
 				at("none", 15, {}),
 				// A source that records no tools: in the window, but not in the basis.
 				{ ...row("opencode-one", 1), timestamp: new Date(2026, 2, 15, 12) },
-				at("old", 1, { toolCalls: ["Edit"] }), // mtd and 30d, not 7d
+				at("old", 1, { toolCalls: ["Edit"] }), // in 30d, not 7d
 			],
 		});
 		expect(await runCli([], r.deps)).toBe(EXIT_OK);

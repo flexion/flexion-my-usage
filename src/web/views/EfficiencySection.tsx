@@ -32,7 +32,7 @@ function reasoningNote(efficiency: Efficiency): string {
 
 /** What the Tool-use rate tile says about its figure, which is "-" whenever there is no rate. */
 function toolNote(efficiency: Efficiency): string {
-	if (!efficiency.toolsReported) return "not reported by this window's sources";
+	if (!efficiency.toolsReported) return "not read from this window's sources";
 	return efficiency.toolsPartial
 		? "of responses that called a tool, for sources that report it"
 		: "of responses that called a tool";

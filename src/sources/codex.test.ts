@@ -1238,6 +1238,43 @@ describe("codexSource.read: tools", () => {
 		).toEqual([["resp_2", ["kept"]]]);
 	});
 
+	it("gives a legacy token_count the calls of the record before it that made no row", async () => {
+		expect(
+			await toolsOf([
+				sessionMeta(),
+				turnContext(),
+				toolCall("function_call", { name: "shell" }),
+				// An empty response id makes no row, so its token_count is read as a legacy one.
+				record({ id: "" }),
+				tokenCount(usage()),
+			]),
+		).toEqual([[expect.stringContaining("legacy:"), ["shell"]]]);
+	});
+
+	it("does not hand calls left without a usage record to the response after the next turn begins", async () => {
+		expect(
+			await toolsOf([
+				sessionMeta(),
+				turnContext(),
+				toolCall("function_call", { name: "shell" }),
+				line("event_msg", { type: "turn_aborted", reason: "interrupted" }),
+				turnContext(),
+				record({ id: "resp_2" }),
+			]),
+		).toEqual([["resp_2", undefined]]);
+	});
+
+	it("does not hand calls left without a usage record to the first response of a forked session", async () => {
+		expect(
+			await toolsOf([
+				sessionMeta({ id: "parent" }),
+				toolCall("function_call", { name: "shell" }),
+				sessionMeta({ id: "fork" }),
+				record({ id: "resp_2" }),
+			]),
+		).toEqual([["resp_2", undefined]]);
+	});
+
 	it("leaves calls with no usage record after them out of every row", async () => {
 		expect(
 			await toolsOf([
@@ -1262,7 +1299,8 @@ describe("codexSource.read: tools", () => {
 			turnContext(),
 			toolCall("function_call", { name: "shell" }),
 			tokenCount(first, first),
-			// The same total written again is the same response, and takes none of the next one's calls.
+			// The same total written again is the same response: no second row, and the call after it
+			// goes to the next response.
 			tokenCount(first, first),
 			toolCall("function_call", { name: "apply_patch" }),
 			tokenCount(usage({ total_tokens: 2100 }), total),
@@ -1352,7 +1390,7 @@ describe("codexSource.read: pricing", () => {
 	});
 });
 
-describe("codexSource through runCli: one response in two rollouts", () => {
+describe("codexSource through runCli", () => {
 	const FILES = new Map<string, StaticFile>([
 		[
 			"/index.html",

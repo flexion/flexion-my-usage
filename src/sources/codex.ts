@@ -271,13 +271,21 @@ export const codexSource = {
 		let pendingTotal: string | undefined;
 		// The tool calls named since the last response's usage, for the response that comes next.
 		let calls: string[] = [];
+		// The calls a token_usage_record that made no row took, for the legacy token_count that
+		// reads as that response. The next record or token_count drops them.
+		let held: string[] = [];
 		for (const record of records) {
 			const payload = asRecord(record.payload);
 			if (!payload) continue;
 			if (record.type === "session_meta") {
+				// Calls with no usage record after them belong to an interrupted turn, not the next.
+				calls = [];
+				held = [];
 				scope = text(payload.id) ?? scope;
 				context.project = text(payload.cwd) ?? context.project;
 			} else if (record.type === "turn_context") {
+				calls = [];
+				held = [];
 				model = text(payload.model) ?? model;
 				context.project = text(payload.cwd) ?? context.project;
 			} else if (record.type === "response_item") {
@@ -298,6 +306,7 @@ export const codexSource = {
 							)
 						: undefined;
 				keep(row);
+				held = row ? [] : calls;
 				calls = [];
 				// A record that produced no row leaves its token_count to be read as a legacy one.
 				awaitingCount = row !== undefined;
@@ -312,6 +321,8 @@ export const codexSource = {
 				const total = asRecord(info?.total_token_usage);
 				const last = asRecord(info?.last_token_usage);
 				if (!total || !last) continue;
+				const carried = held;
+				held = [];
 				const key = totalKey(total);
 				// A total already seen is the same response written again. It is the count a pending
 				// record is waiting for only when it repeats that record's own thread total; any
@@ -332,7 +343,7 @@ export const codexSource = {
 						model,
 						record,
 						last,
-						calls,
+						[...carried, ...calls],
 					),
 				);
 				calls = [];

@@ -201,12 +201,12 @@ describe("EfficiencySection tool use", () => {
 		).toEqual(["Read12", "Bash3"]);
 	});
 
-	it("says it is not reported, rather than 0.0%, when no source in the window records tool calls", () => {
-		// opencode's messages hold no tool calls.
+	it("says it is not read, rather than 0.0%, when no source in the window has its tool calls read", () => {
+		// opencode: its tool calls are in a table this reader never reads.
 		renderSection(mix({ responses: 3, input: 100 }));
 		const rate = tile("Tool-use rate");
 		expect(within(rate).getByText("-")).toBeTruthy();
-		expect(rate.textContent).toContain("not reported by this window's sources");
+		expect(rate.textContent).toContain("not read from this window's sources");
 		expect(rate.textContent).not.toContain("0.0%");
 		expect(topTools()).toBeNull();
 	});

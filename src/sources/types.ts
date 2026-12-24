@@ -50,8 +50,8 @@ export interface NormalizedUsageRow {
 	/**
 	 * Set by a source whose transcripts record which tools each response called (Claude Code,
 	 * Codex), so a row with no `toolCalls` means "called no tool", not "unknown". Absent for
-	 * sources with no tool data (opencode); the Efficiency section leaves those rows out of its
-	 * tool-use rate and says "not reported" when nothing in the window reports it.
+	 * sources whose tool calls this reader does not read (opencode); the Efficiency section leaves
+	 * those rows out of its tool-use rate and says "not read" when nothing in the window reports it.
 	 */
 	toolsReported?: true;
 	/**

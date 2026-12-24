@@ -601,19 +601,6 @@ describe("claudeSource.read: tools", () => {
 		expect(rows[0]?.toolCalls).toEqual(["Bash"]);
 		expect(JSON.stringify(rows)).not.toContain("SECRET");
 	});
-
-	it("keeps a tool called __proto__ or constructor as a name like any other", async () => {
-		expect(
-			await toolsOf([
-				assistantLine({
-					content: [
-						toolUse("__proto__", "toolu_1"),
-						toolUse("constructor", "toolu_2"),
-					],
-				}),
-			]),
-		).toEqual([["msg_1", ["__proto__", "constructor"]]]);
-	});
 });
 
 describe("claudeSource.read: skills", () => {

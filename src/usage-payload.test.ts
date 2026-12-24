@@ -140,7 +140,7 @@ describe("efficiencyOf", () => {
 			expect(figures?.topTools).toEqual([]);
 		});
 
-		it("is null, and flagged not reported, when no source in the window records tools", () => {
+		it("is null, and flagged not read, when no source in the window has its tool calls read", () => {
 			const figures = efficiencyOf(mix({ responses: 3 }));
 			expect(figures?.toolUseRate).toBeNull();
 			expect(figures?.toolsReported).toBe(false);

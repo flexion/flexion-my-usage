@@ -145,7 +145,7 @@ export interface Efficiency {
 	reasoningPartial: boolean;
 	/**
 	 * The share of the responses from sources that record tool calls that called a tool; null
-	 * when no source in the window records them (shown as "not reported", never as 0%).
+	 * when no source in the window has its tool calls read (shown as "not read", never as 0%).
 	 */
 	toolUseRate: number | null;
 	/** Whether any response in the window came from a source that records tool calls. */

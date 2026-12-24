@@ -11,7 +11,7 @@ import type { NormalizedUsageRow, SourceHandle, UsageSource } from "./types.js";
 // `data` column. An assistant response has role "assistant", providerID, modelID,
 // time { created, completed } (epoch ms; completed is set when the response finishes) and
 // tokens { input, output, reasoning, cache: { read, write } }. Only those fields are selected: message text,
-// prompts, and tool output (the `part` table) are never read. The one other column is the
+// prompts, and tool calls and output (the `part` table, which does record them) are never read. The one other column is the
 // session's `directory` (a folder path, joined on `session_id`), which is the row's project.
 //
 // V2 (2.0-preview) schema (myusage-f87, myusage-4xu.12's finding): released opencode can also

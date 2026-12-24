@@ -19,6 +19,7 @@ const PAYLOAD: UsagePayload = {
 	skills: { reportingResponses: 0, bySkill: [] },
 	latency: { sources: [], byModel: [] },
 	projects: [],
+	breakdown: [],
 	skipped: { skipped: 0, total: 1 },
 };
 

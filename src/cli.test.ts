@@ -496,6 +496,44 @@ describe("runCli: the happy path", () => {
 		]);
 	});
 
+	it("serves each window's breakdown by day, source and model, for the CSV export", async () => {
+		const at = (
+			name: string,
+			day: number,
+			extra: Partial<NormalizedUsageRow>,
+		): NormalizedUsageRow => ({
+			...row(name, 10),
+			timestamp: new Date(2026, 2, day, 12),
+			...extra,
+		});
+		const r = record({
+			now: () => new Date(2026, 2, 15, 13),
+			discover: async () => [HANDLE_A],
+			read: async () => [
+				at("a1", 15, { source: "claude" }),
+				at("a2", 15, { source: "claude" }),
+				at("a3", 15, { source: "codex" }),
+				at("old", 1, {}), // mtd and 30d, not 7d
+			],
+		});
+		expect(await runCli([], r.deps)).toBe(EXIT_OK);
+		const summary = (window: UsageWindow) =>
+			servedPayload(r, window).breakdown.map((entry) => [
+				entry.day,
+				entry.source,
+				entry.responses,
+			]);
+		expect(summary("7d")).toEqual([
+			["2026-03-15", "claude", 2],
+			["2026-03-15", "codex", 1],
+		]);
+		expect(summary("30d")).toEqual([
+			["2026-03-01", "opencode", 1],
+			["2026-03-15", "claude", 2],
+			["2026-03-15", "codex", 1],
+		]);
+	});
+
 	it("serves empty latency, not missing latency, when nothing was read", async () => {
 		const r = record({
 			discover: async () => [HANDLE_A],

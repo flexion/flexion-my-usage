@@ -22,7 +22,14 @@ function totals(
 	notionalCost: number,
 	tokens: number,
 ): ModelTotals {
-	return { provider: "p", model, notionalCost, tokens, unpricedTokens: 0 };
+	return {
+		provider: "p",
+		model,
+		notionalCost,
+		tokens,
+		unpricedTokens: 0,
+		responses: 1,
+	};
 }
 
 function day(date: string, models: ModelTotals[]): DayBucket {

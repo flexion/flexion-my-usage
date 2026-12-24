@@ -29,6 +29,7 @@ const PAYLOAD: UsagePayload = {
 					notionalCost: 1.25,
 					tokens: 400,
 					unpricedTokens: 0,
+					responses: 2,
 				},
 			},
 			notionalCost: 1.25,
@@ -117,6 +118,14 @@ describe("App", () => {
 				"table",
 			).textContent,
 		).toContain("alpha");
+		// The model section's KPIs are this window's responses and tokens.
+		const models = screen.getByRole("region", { name: "By model" });
+		expect(
+			within(models).getByRole("region", { name: "Invocations" }).textContent,
+		).toBe("Invocations2Last 30 days");
+		expect(
+			within(models).getByRole("region", { name: "Tokens" }).textContent,
+		).toBe("Tokens400Last 30 days");
 		// The distribution is fed this window's days: one day with a cost, $1.25.
 		const distribution = screen.getByRole("region", {
 			name: "Cost distribution by day",
@@ -384,6 +393,7 @@ describe("App", () => {
 									notionalCost: 1.25,
 									tokens: 400,
 									unpricedTokens: 0,
+									responses: 1,
 								},
 								"gw\u0000mystery": {
 									provider: "gw",
@@ -391,6 +401,7 @@ describe("App", () => {
 									notionalCost: 0,
 									tokens: 2_500,
 									unpricedTokens: 2_500,
+									responses: 1,
 								},
 							},
 						},
@@ -468,6 +479,7 @@ function payloadFor(window: UsageWindow, cost: number): UsagePayload {
 						notionalCost: cost,
 						tokens: 10,
 						unpricedTokens: 0,
+						responses: 1,
 					},
 				},
 				notionalCost: cost,

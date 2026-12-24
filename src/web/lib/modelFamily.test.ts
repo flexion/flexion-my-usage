@@ -8,6 +8,7 @@ function row(
 	notionalCost: number,
 	tokens: number,
 	unpricedTokens = 0,
+	responses = 1,
 ): ModelRow {
 	return {
 		key: `${provider}/${model}`,
@@ -16,6 +17,7 @@ function row(
 		notionalCost,
 		tokens,
 		unpricedTokens,
+		responses,
 	};
 }
 
@@ -76,6 +78,14 @@ describe("groupModelFamilies", () => {
 			"anthropic/claude-sonnet-4-5-20250929",
 			"anthropic/claude-sonnet-4-20250514",
 		]);
+	});
+
+	it("sums the versions' responses too", () => {
+		const [family] = groupModelFamilies([
+			row("p", "claude-sonnet-4-5", 3, 10, 0, 7),
+			row("p", "claude-sonnet-4", 1, 10, 0, 5),
+		]);
+		expect(family?.responses).toBe(12);
 	});
 
 	it("a lone model is a family of one, with its own totals", () => {
@@ -171,6 +181,67 @@ describe("groupModelFamilies", () => {
 		]);
 	});
 
+	it("orders families by the chosen measure, ranking cost, tokens and responses each their own way", () => {
+		const input = [
+			row("p", "claude-opus-4-1", 9, 10, 0, 1),
+			row("p", "claude-sonnet-4-5", 5, 20, 0, 2),
+			row("p", "claude-haiku-4-5", 1, 5, 0, 30),
+		];
+		const names = (measure?: "cost" | "tokens" | "responses") =>
+			groupModelFamilies(input, measure).map((f) => f.name);
+		expect(names()).toEqual(["Claude Opus", "Claude Sonnet", "Claude Haiku"]);
+		expect(names("cost")).toEqual([
+			"Claude Opus",
+			"Claude Sonnet",
+			"Claude Haiku",
+		]);
+		expect(names("tokens")).toEqual([
+			"Claude Sonnet",
+			"Claude Opus",
+			"Claude Haiku",
+		]);
+		expect(names("responses")).toEqual([
+			"Claude Haiku",
+			"Claude Sonnet",
+			"Claude Opus",
+		]);
+	});
+
+	it("breaks a tie on the chosen measure by cost, then tokens, then responses, then name", () => {
+		const names = (
+			measure: "tokens" | "responses",
+			input: ReturnType<typeof row>[],
+		) => groupModelFamilies(input, measure).map((f) => f.name);
+		// Equal tokens: the dearer family first.
+		expect(
+			names("tokens", [
+				row("p", "claude-haiku-4-5", 1, 10),
+				row("p", "claude-opus-4-1", 2, 10),
+			]),
+		).toEqual(["Claude Opus", "Claude Haiku"]);
+		// Equal responses and cost: more tokens first.
+		expect(
+			names("responses", [
+				row("p", "claude-haiku-4-5", 1, 10),
+				row("p", "claude-opus-4-1", 1, 20),
+			]),
+		).toEqual(["Claude Opus", "Claude Haiku"]);
+		// Equal tokens and cost: more responses first.
+		expect(
+			names("tokens", [
+				row("p", "claude-haiku-4-5", 1, 10, 0, 1),
+				row("p", "claude-opus-4-1", 1, 10, 0, 4),
+			]),
+		).toEqual(["Claude Opus", "Claude Haiku"]);
+		// Everything equal: by name.
+		expect(
+			names("responses", [
+				row("p", "claude-sonnet-4-5", 1, 10),
+				row("p", "claude-opus-4-1", 1, 10),
+			]),
+		).toEqual(["Claude Opus", "Claude Sonnet"]);
+	});
+
 	it("preserves the grand totals across all families", () => {
 		const input = [
 			row("p", "claude-sonnet-4-5", 2.5, 100, 1),
@@ -183,6 +254,7 @@ describe("groupModelFamilies", () => {
 		expect(sum((f) => f.tokens)).toBe(149);
 		expect(sum((f) => f.notionalCost)).toBe(4);
 		expect(sum((f) => f.unpricedTokens)).toBe(10);
+		expect(sum((f) => f.responses)).toBe(3);
 		expect(sum((f) => f.models.length)).toBe(input.length);
 	});
 });

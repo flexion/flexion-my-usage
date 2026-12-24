@@ -18,8 +18,16 @@ function totals(
 	notionalCost: number,
 	tokens: number,
 	unpricedTokens = 0,
+	responses = 1,
 ): ModelTotals {
-	return { provider, model, notionalCost, tokens, unpricedTokens };
+	return {
+		provider,
+		model,
+		notionalCost,
+		tokens,
+		unpricedTokens,
+		responses,
+	};
 }
 
 function day(date: string, models: ModelTotals[], responses = 1): DayBucket {
@@ -166,6 +174,7 @@ describe("rankModels", () => {
 				notionalCost: 5,
 				tokens: 3_010,
 				unpricedTokens: 10,
+				responses: 2,
 			},
 			{
 				key: "anthropic/claude-sonnet-4-5",
@@ -174,6 +183,7 @@ describe("rankModels", () => {
 				notionalCost: 2,
 				tokens: 1_000,
 				unpricedTokens: 0,
+				responses: 1,
 			},
 		]);
 	});

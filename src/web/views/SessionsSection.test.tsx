@@ -6,6 +6,7 @@ import {
 	screen,
 	within,
 } from "@testing-library/react";
+import { StrictMode } from "react";
 import { afterEach, describe, expect, it } from "vitest";
 import type { ModelTotals, SessionTotals } from "../../usage-payload";
 import { SessionsSection } from "./SessionsSection";
@@ -71,7 +72,8 @@ const SESSIONS: SessionTotals[] = [
 	}),
 ];
 
-const labelFor = (key: string) => key.replace(/^p\//, "").toUpperCase();
+// Brackets tell the page key (what labelFor receives) from the bare model name.
+const labelFor = (key: string) => `[${key}]`;
 
 const renderSection = (sessions: SessionTotals[] = SESSIONS) =>
 	render(
@@ -114,12 +116,20 @@ describe("SessionsSection", () => {
 				"2026-09-19 09:05",
 				"claude",
 				"code/app",
-				"ALPHA, BETA",
+				"[p/alpha], [p/beta]",
 				"1,234",
 				"2.50M",
 				"$7.50",
 			],
-			["2026-09-18 14:30", "codex", "unknown", "GAMMA", "3", "900", "$0.25"],
+			[
+				"2026-09-18 14:30",
+				"codex",
+				"unknown",
+				"[p/gamma]",
+				"3",
+				"900",
+				"$0.25",
+			],
 		]);
 	});
 
@@ -160,15 +170,17 @@ describe("SessionsSection", () => {
 			expect(
 				within(dialog).getByRole("heading", { level: 3 }).textContent,
 			).toBe("2026-09-19 09:05 - $7.50, 2.50M tokens, 1,234 responses");
-			expect(dialog.textContent).toContain("claude");
+			expect(dialog.textContent).toContain(
+				"claude session ses_big in /home/me/deep/code/app",
+			);
 			expect(dialog.textContent).toContain("/home/me/deep/code/app");
 			expect(
 				within(within(dialog).getByRole("list", { name: "Models" }))
 					.getAllByRole("listitem")
 					.map((li) => li.textContent),
 			).toEqual([
-				"ALPHA1,000 responses2.00M tokens$7.00",
-				"BETA234 responses500.0k tokens (500.0k unpriced)$0.50",
+				"[p/alpha]1,000 responses2.00M tokens$7.00",
+				"[p/beta]234 responses500.0k tokens (500.0k unpriced)$0.50",
 			]);
 		});
 
@@ -195,6 +207,30 @@ describe("SessionsSection", () => {
 			expect(expanded()).toEqual(["false", "false"]);
 		});
 
+		it("tells apart two sessions that share an id across sources", () => {
+			const sessions = [
+				session("ses_same", {
+					source: "claude",
+					start: new Date(2026, 8, 19, 9, 5).toISOString(),
+				}),
+				session("ses_same", {
+					source: "codex",
+					project: "/home/me/other",
+					start: new Date(2026, 8, 18, 14, 30).toISOString(),
+				}),
+			];
+			renderSection(sessions);
+			open(1);
+			expect(
+				bodyRows().map((row) =>
+					within(row).getByRole("button").getAttribute("aria-expanded"),
+				),
+			).toEqual(["false", "true"]);
+			expect(screen.getByRole("dialog").textContent).toContain(
+				"codex session ses_same in /home/me/other",
+			);
+		});
+
 		it("swaps to another session, and closes when the open one is clicked again", () => {
 			renderSection();
 			open(0);
@@ -218,6 +254,25 @@ describe("SessionsSection", () => {
 				screen.getByRole("button", { name: "Close" }),
 			);
 			fireEvent.keyDown(document, { key: "Escape" });
+			expect(screen.queryByRole("dialog")).toBeNull();
+			expect(document.activeElement).toBe(opener);
+		});
+
+		it("returns focus to the row's button under StrictMode, which runs each effect twice", () => {
+			render(
+				<StrictMode>
+					<SessionsSection
+						sessions={SESSIONS}
+						labelFor={labelFor}
+						windowLabel="Last 30 days"
+					/>
+				</StrictMode>,
+			);
+			const opener = open(0);
+			expect(document.activeElement).toBe(
+				screen.getByRole("button", { name: "Close" }),
+			);
+			fireEvent.click(screen.getByRole("button", { name: "Close" }));
 			expect(screen.queryByRole("dialog")).toBeNull();
 			expect(document.activeElement).toBe(opener);
 		});

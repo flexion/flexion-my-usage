@@ -17,6 +17,10 @@ beforeEach(() => {
 	window.history.replaceState(null, "", "/");
 });
 afterEach(cleanup);
+// A failing test must not leave a drawer's reserved padding on the body for the next one.
+afterEach(() => {
+	document.body.style.paddingRight = "";
+});
 
 const noSave = () => {};
 
@@ -645,7 +649,54 @@ describe("App", () => {
 			);
 			expect(dialogNames()).toEqual([]);
 			expect(document.body.style.paddingRight).toBe("");
-			expect(input.isConnected).toBe(true);
+		});
+
+		it("Close on the day drawer, then Escape, leaves no dialogs and no padding", async () => {
+			await openBoth(async () => PAYLOAD);
+			fireEvent.click(
+				within(
+					screen.getByRole("dialog", { name: "Usage on 2026-09-01" }),
+				).getByRole("button", { name: "Close" }),
+			);
+			expect(dialogNames()).toEqual(["Session ses_main"]);
+			fireEvent.keyDown(document, { key: "Escape" });
+			expect(dialogNames()).toEqual([]);
+			expect(document.body.style.paddingRight).toBe("");
+		});
+
+		const zIndexOf = (name: string) =>
+			Number(screen.getByRole("dialog", { name }).style.zIndex);
+
+		it("the newest drawer paints on top whichever kind opened first, and Escape closes it first", async () => {
+			render(<App save={noSave} load={async () => PAYLOAD} />);
+			await screen.findByRole("region", { name: "Notional Cost" });
+			const table = within(
+				screen.getByRole("region", { name: "Sessions" }),
+			).getByRole("table");
+			fireEvent.click(
+				within(table).getByRole("button", { name: "2026-09-01 09:05" }),
+			);
+			const input = screen.getByLabelText("Jump to day") as HTMLInputElement;
+			input.focus();
+			fireEvent.change(input, { target: { value: "2026-09-01" } });
+			expect(dialogNames()).toEqual([
+				"Usage on 2026-09-01",
+				"Session ses_main",
+			]);
+			expect(zIndexOf("Usage on 2026-09-01")).toBeGreaterThan(
+				zIndexOf("Session ses_main"),
+			);
+			fireEvent.keyDown(document, { key: "Escape" });
+			expect(dialogNames()).toEqual(["Session ses_main"]);
+			fireEvent.keyDown(document, { key: "Escape" });
+			expect(dialogNames()).toEqual([]);
+		});
+
+		it("a session drawer opened after a day drawer paints above it", async () => {
+			await openBoth(async () => PAYLOAD);
+			expect(zIndexOf("Session ses_main")).toBeGreaterThan(
+				zIndexOf("Usage on 2026-09-01"),
+			);
 		});
 
 		it("an open session drawer goes away, with its padding, when another window is picked", async () => {

@@ -84,6 +84,16 @@ describe("groupModelFamilies", () => {
 		]);
 	});
 
+	it("marks a family overridden when any of its versions is", () => {
+		const [family] = group([
+			row("p", "claude-sonnet-4-5", 3, 10),
+			{ ...row("p", "claude-sonnet-4", 1, 10), overridden: true },
+		]);
+		expect(family?.overridden).toBe(true);
+		const [plain] = group([row("p", "claude-sonnet-4-5", 3, 10)]);
+		expect(plain).not.toHaveProperty("overridden");
+	});
+
 	it("sums the versions' responses too", () => {
 		const [family] = group([
 			row("p", "claude-sonnet-4-5", 3, 10, 0, 7),

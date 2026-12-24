@@ -17,6 +17,8 @@ export interface ModelTotals {
 	unpricedTokens: number;
 	/** Responses from this model on the day. */
 	responses: number;
+	/** True when a local price override priced some of these responses; absent otherwise. */
+	overridden?: true;
 }
 
 /**

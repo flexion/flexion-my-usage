@@ -129,6 +129,7 @@ export function aggregateDaily(
 		series.notionalCost += row.notionalCost;
 		series.tokens += tokens;
 		if (row.unpriced) series.unpricedTokens += tokens;
+		if (row.overridden) series.overridden = true;
 	}
 
 	return [...days.values()];

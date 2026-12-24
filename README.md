@@ -34,6 +34,25 @@ On a machine with no outbound access at all, seed the cache by hand: copy that s
 
 or, on any OS, to `$XDG_CACHE_HOME/my-usage/litellm-model-prices.json` if `XDG_CACHE_HOME` is set to an absolute path. That keeps this tool silent on the network for 24 hours at a time, not indefinitely: once the seeded file passes 24 hours old, every run makes one outbound fetch attempt before falling back to the seeded copy (with a stderr warning) if that attempt fails. Pass `--no-price-refresh` to turn that attempt off for good - it treats the cache as always fresh, so a permanently air-gapped machine with a hand-seeded cache stays silent on the network indefinitely instead of one blocked connection and one warning line per run.
 
+## Price overrides
+
+A model the price table lacks shows as unpriced (its tokens count, its cost is $0), and the table can misprice one it has. To price either yourself, create `price-overrides.json` in the same folder as the cached table (`~/.cache/my-usage/` on macOS and Linux and under `<home>\.cache\my-usage\` on Windows, or `$XDG_CACHE_HOME/my-usage/` when that is set to an absolute path; see above):
+
+```json
+{
+  "anthropic/claude-sonnet-4-5": { "input": 3, "output": 15, "cacheRead": 0.3, "cacheWrite": 3.75 },
+  "example-gateway/example-model": { "input": 1, "output": 4 }
+}
+```
+
+- **Keys** are `<provider>/<model>`, split at the first slash: the provider id as the usage source records it (`anthropic`, `openai`, `amazon-bedrock`, ...) and the model id exactly as it appears in the By Model table. Nothing is rewritten or guessed, so a different spelling of the id does not match.
+- **Rates** are USD per million tokens, the way price pages quote them: `input`, `output`, `cacheRead` and `cacheWrite`. Each is a number from 0 to 1000000, and each is optional.
+- **Overrides win.** A rate you give replaces the table's. A rate you leave out comes from the table's entry for that model, so `{ "output": 12 }` changes only the output price. Reasoning tokens keep the table's own reasoning rate when it has one, and bill at the output rate otherwise. For a model the table does not list at all, give at least `input` and `output`; with only one of them the row stays unpriced. A bucket with tokens and no rate (a cache write on an entry with no `cacheWrite`) also leaves the row unpriced, so add the rate.
+- **They are marked.** A model priced this way carries an "override" badge in the By Model table, and does not carry the first-party list price label a gateway row would otherwise show.
+- **A bad file is ignored, whole.** If the file cannot be read, is not valid JSON, has a key that is not `provider/model`, an unknown field (a misspelled rate), or a rate outside 0 to 1000000, one line naming the file and the problem goes to stderr and the table's prices are used unchanged. No file at all is normal and says nothing.
+
+The file is read on every run, works with `--no-price-refresh`, and also prices a model when the table could not be loaded at all.
+
 ## Usage
 
 Needs Node 26.13.0 or newer (the opencode reader uses `node:sqlite`); an older Node gets a one-line upgrade message instead of a stack trace.

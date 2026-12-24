@@ -346,6 +346,34 @@ describe("aggregateDaily: totals", () => {
 		]);
 	});
 
+	it("marks a model's series as overridden when any of its responses was priced from a local override", () => {
+		const [day] = aggregateDaily(
+			[
+				pricedRow({ tokens: { input: 100 }, notionalCost: 1 }),
+				pricedRow({
+					tokens: { input: 100 },
+					notionalCost: 1,
+					overridden: true,
+				}),
+				pricedRow({
+					provider: "openai",
+					model: "gpt-5",
+					tokens: { input: 10 },
+					notionalCost: 1,
+				}),
+			],
+			1,
+			now(),
+		);
+		const [sonnet, gpt] = seriesOf(day).sort((a, b) =>
+			a.model.localeCompare(b.model),
+		);
+		expect(sonnet?.model).toBe("claude-sonnet-4-5");
+		expect(sonnet?.overridden).toBe(true);
+		expect(gpt?.model).toBe("gpt-5");
+		expect(gpt).not.toHaveProperty("overridden");
+	});
+
 	it("keeps unpriced responses' tokens at cost 0 and reports them per model", () => {
 		const [day] = aggregateDaily(
 			[

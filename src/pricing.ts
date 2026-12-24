@@ -1,10 +1,17 @@
 import { type Resolution, resolveRates } from "./pricing-match.js";
 import {
+	applyOverride,
+	loadPriceOverrides,
+	overrideKey,
+	type PriceOverrides,
+} from "./pricing-overrides.js";
+import {
 	describeError,
 	type LoadOptions,
 	loadPriceTable,
 	type ModelRates,
 	type PriceTable,
+	resolveOptionsCacheDir,
 	type Warn,
 } from "./pricing-table.js";
 import type { NormalizedUsageRow } from "./sources/types.js";
@@ -28,6 +35,11 @@ export interface PricedRow extends NormalizedUsageRow {
 	 * Absent on rows priced through their own provider's rule and on unpriced rows.
 	 */
 	priceLabel?: typeof FIRST_PARTY_FALLBACK_LABEL;
+	/**
+	 * Set (to true) only when the person's local `price-overrides.json` supplied the rates, or
+	 * some of them, that priced this row. Absent otherwise, and never set on an unpriced row.
+	 */
+	overridden?: true;
 }
 
 export interface PriceOptions extends LoadOptions {
@@ -112,6 +124,11 @@ function notionalCost(
  * endpoint) is priced at the model maker's list price when its bare model id matches exactly
  * one first-party rate set, and carries `priceLabel`; see `resolveRates` for the rules and the
  * accuracy limit. Every provider can therefore be priced, so any row needs the table.
+ *
+ * A local `price-overrides.json` in the cache folder wins over the table (see
+ * pricing-overrides.ts): the rates it gives replace the table's, the rest merge in from the
+ * table, and the row is flagged `overridden`. It can price a model the table lacks, even
+ * with no table at all. A bad file is reported through `warn` and ignored.
  */
 export async function price(
 	rows: NormalizedUsageRow[],
@@ -130,13 +147,25 @@ export async function price(
 		);
 	}
 
+	let overrides: PriceOverrides = new Map();
+	try {
+		overrides = await loadPriceOverrides(resolveOptionsCacheDir(options), warn);
+	} catch {
+		// Never-throw backstop, silent on purpose: the one way in is an option that throws when
+		// read (the cache folder), which loadPriceTable above has already reported.
+	}
+
 	const resolutionByModel = new Map<string, Resolution | undefined>();
 	return rows.map((row) => {
 		const id = `${row.provider}\u0000${row.model}`;
 		if (!resolutionByModel.has(id)) {
 			resolutionByModel.set(
 				id,
-				table && resolveRates(table, row.provider, row.model),
+				applyOverride(
+					table && resolveRates(table, row.provider, row.model),
+					overrides.get(overrideKey(row.provider, row.model)),
+					row.provider,
+				),
 			);
 		}
 		const unpriced = { ...row, notionalCost: 0, unpriced: true };
@@ -145,6 +174,7 @@ export async function price(
 		const cost = notionalCost(row.tokens, resolution.rates);
 		if (cost === undefined) return unpriced;
 		const priced = { ...row, notionalCost: cost, unpriced: false };
+		if (resolution.overridden) return { ...priced, overridden: true as const };
 		return resolution.fallback
 			? { ...priced, priceLabel: FIRST_PARTY_FALLBACK_LABEL }
 			: priced;

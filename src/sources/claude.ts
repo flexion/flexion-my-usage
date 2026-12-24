@@ -25,7 +25,7 @@ import type { NormalizedUsageRow, SourceHandle, UsageSource } from "./types.js";
 // whose input.skill is the skill's name. Only that name is read - never the block's other input
 // (`args`), a prompt, or any text. A response is "inside" a skill when it comes after a call in
 // the same turn: the skill stays active until a person types the next prompt (a user line that is
-// not a tool result and not Claude Code's own injected text, `isMeta`) or another skill is called.
+// not a tool result and not Claude Code's own injected text, `isMeta` or tied to a tool call) or another skill is called.
 // Lines marked `isSidechain` (a sub-agent's own conversation) neither end a turn nor start a
 // skill, but their responses are inside whatever skill the turn is in.
 //
@@ -151,11 +151,14 @@ function skillCalls(
 
 /**
  * Whether a user line starts a new turn: something a person typed, as a string or as blocks
- * other than tool results. Claude Code's own injected text (`isMeta`, e.g. a skill's body) and a
- * sub-agent's prompt do not. The content is looked at for its shape only, never read.
+ * other than tool results. Claude Code's own injected text (`isMeta`, e.g. a skill's body), a
+ * line linked to a tool call (a non-empty `sourceToolUseID`, which Claude Code sets on text it
+ * writes on a tool's behalf) and a sub-agent's prompt do not. The content is looked at for its
+ * shape only, never read.
  */
 function startsTurn(record: Record<string, unknown>): boolean {
 	if (record.isSidechain === true || record.isMeta === true) return false;
+	if (text(record.sourceToolUseID)) return false;
 	const content = asRecord(record.message)?.content;
 	if (typeof content === "string") return true;
 	return (

@@ -155,8 +155,8 @@ export function aggregateTokenMix(
  */
 export function aggregateSkills(
 	rows: PricedRow[],
-	windowDays = 30,
-	now: Date = new Date(),
+	windowDays: number,
+	now: Date,
 ): SkillsUsage {
 	const lastDay = dayNumber(now);
 	const firstDay = lastDay - (windowDays - 1);

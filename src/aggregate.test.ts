@@ -804,20 +804,4 @@ describe("aggregateSkills", () => {
 			).bySkill.map((entry) => entry.skill),
 		).toEqual(["first-day", "last-day"]);
 	});
-
-	it("defaults to the 30 days ending today", () => {
-		const recent = new Date();
-		const old = new Date(
-			recent.getFullYear(),
-			recent.getMonth(),
-			recent.getDate() - 40,
-			12,
-		);
-		expect(
-			aggregateSkills([
-				claude({ timestamp: old, skill: "old" }),
-				claude({ timestamp: recent, skill: "new" }),
-			]).bySkill.map((entry) => entry.skill),
-		).toEqual(["new"]);
-	});
 });

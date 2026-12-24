@@ -136,8 +136,17 @@ describe("SkillsSection", () => {
 		expect(screen.queryByRole("table")).toBeNull();
 	});
 
-	it("is the section the nav's anchor points at", () => {
-		renderSection({ reportingResponses: 0, bySkill: [] });
-		expect(section().getAttribute("id")).toBe("skills");
+	it("lists a skill that was invoked but had no responses inside it, rather than saying none ran", () => {
+		renderSection({
+			reportingResponses: 3,
+			bySkill: [skill({ skill: "lonely", invocations: 1, responses: 0 })],
+		});
+		expect(
+			within(screen.getAllByRole("row")[1] as HTMLElement)
+				.getAllByRole("cell")
+				.map((cell) => cell.textContent),
+		).toEqual(["lonely", "1", "0", "$0.00"]);
+		expect(section().textContent).toContain("0 of 3 responses (0.0%)");
+		expect(section().textContent).not.toContain("No skills ran");
 	});
 });

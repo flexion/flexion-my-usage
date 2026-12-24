@@ -288,20 +288,21 @@ describe("App", () => {
 		expect(section.textContent).toContain("1 of 2 responses (50.0%)");
 	});
 
-	it("says no source records skills, rather than showing an empty table, when the window has none that do", async () => {
+	it("says the skill share is over only the responses from sources that record skills, for the window shown", async () => {
 		render(
 			<App
 				load={async () => ({
 					...PAYLOAD,
-					skills: { reportingResponses: 0, bySkill: [] },
+					efficiency: { ...PAYLOAD.efficiency, responses: 5 },
+					skills: { ...PAYLOAD.skills, reportingResponses: 2 },
 				})}
 			/>,
 		);
 		const section = await screen.findByRole("region", { name: "Skills" });
+		expect(section.textContent).toContain("Last 30 days:");
 		expect(section.textContent).toContain(
-			"No source in this window records which skills ran",
+			"Only 2 of this window's 5 responses",
 		);
-		expect(within(section).queryByRole("table")).toBeNull();
 	});
 
 	it("lists a model with no published price and its tokens, and says its cost is not counted", async () => {

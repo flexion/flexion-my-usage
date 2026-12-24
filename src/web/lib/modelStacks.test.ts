@@ -37,6 +37,13 @@ function day(date: string, models: ModelTotals[], responses = 1): DayBucket {
 		notionalCost: models.reduce((sum, m) => sum + m.notionalCost, 0),
 		tokens: models.reduce((sum, m) => sum + m.tokens, 0),
 		responses,
+		tokenBuckets: {
+			input: 0,
+			output: 0,
+			reasoning: 0,
+			cacheRead: 0,
+			cacheWrite: 0,
+		},
 	};
 }
 

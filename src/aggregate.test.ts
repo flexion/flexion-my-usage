@@ -154,6 +154,13 @@ describe("aggregateDaily: window", () => {
 			notionalCost: 0,
 			tokens: 0,
 			responses: 0,
+			tokenBuckets: {
+				input: 0,
+				output: 0,
+				reasoning: 0,
+				cacheRead: 0,
+				cacheWrite: 0,
+			},
 		});
 
 		// F10/F11: cost and per-model series must land on the day the row completed on, not pile
@@ -179,6 +186,48 @@ describe("aggregateDaily: window", () => {
 				responses: 1,
 			},
 		]);
+	});
+
+	it("sums each token bucket per day, across models, on the day the response completed", () => {
+		const days = aggregateDaily(
+			[
+				pricedRow({
+					timestamp: at(2026, 9, 18),
+					tokens: {
+						input: 100,
+						output: 40,
+						reasoning: 3,
+						cacheRead: 900,
+						cacheWrite: 7,
+					},
+				}),
+				pricedRow({
+					timestamp: at(2026, 9, 18, 15),
+					model: "other-model",
+					tokens: { input: 1, output: 2, cacheRead: 4 },
+				}),
+				pricedRow({
+					timestamp: at(2026, 9, 19),
+					tokens: { output: 10, cacheWrite: 20 },
+				}),
+			],
+			3,
+			now(),
+		);
+
+		expect(days.map((d) => d.tokenBuckets)).toEqual([
+			{ input: 0, output: 0, reasoning: 0, cacheRead: 0, cacheWrite: 0 },
+			{
+				input: 101,
+				output: 42,
+				reasoning: 3,
+				cacheRead: 904,
+				cacheWrite: 7,
+			},
+			{ input: 0, output: 10, reasoning: 0, cacheRead: 0, cacheWrite: 20 },
+		]);
+		// The buckets are the same tokens the day's total counts, split out.
+		expect(days[1]?.tokens).toBe(101 + 42 + 3 + 904 + 7);
 	});
 
 	it("defaults to the 30 days ending today", () => {

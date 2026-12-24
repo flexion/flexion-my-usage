@@ -162,8 +162,9 @@ describe("totalRows", () => {
 
 describe("rankModels", () => {
 	it("sums each model across days, largest cost first", () => {
+		// Sonnet has the most tokens but the lowest cost, so token order would rank it first.
 		const rows = rankModels([
-			day("d1", [SONNET, GPT]),
+			day("d1", [totals("anthropic", "claude-sonnet-4-5", 2, 5_000), GPT]),
 			day("d2", [totals("openai", "gpt-5", 4, 10, 10)]),
 		]);
 		expect(rows).toEqual([
@@ -181,7 +182,7 @@ describe("rankModels", () => {
 				provider: "anthropic",
 				model: "claude-sonnet-4-5",
 				notionalCost: 2,
-				tokens: 1_000,
+				tokens: 5_000,
 				unpricedTokens: 0,
 				responses: 1,
 			},

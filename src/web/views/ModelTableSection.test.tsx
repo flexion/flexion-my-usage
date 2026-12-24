@@ -32,7 +32,8 @@ function row(
 
 const label = (key: string) => key.replace(/^p\//, "");
 
-const WINDOW = "Last 30 days";
+// Deliberately not the app's default window label, so a hard-coded label cannot pass.
+const WINDOW = "Last 7 days";
 
 function section(models: ModelRow[], labelFor = label) {
 	return render(
@@ -104,12 +105,15 @@ const shows = (text: string) => rowTexts().some((t) => t.includes(text));
 describe("ModelTableSection", () => {
 	it("a family of one model stays a plain row labelled by labelFor: label, responses, tokens, cost, share, no family toggle", () => {
 		section(
-			[row("claude-opus-4-1", 3, 1_500, 0, 12), row("claude-haiku-4-5", 1, 20)],
+			[
+				row("claude-opus-4-1", 3, 1_500, 0, 1_200),
+				row("claude-haiku-4-5", 1, 20),
+			],
 			(key) => `label<${key}>`,
 		);
 		expect(table()).toEqual([
 			["Model", "Responses", "Tokens", "Notional cost", "Share"],
-			["label<p/claude-opus-4-1>", "12", "1.5k", "$3.00", "75.0%"],
+			["label<p/claude-opus-4-1>", "1,200", "1.5k", "$3.00", "75.0%"],
 			["label<p/claude-haiku-4-5>", "1", "20", "$1.00", "25.0%"],
 		]);
 		expect(document.querySelectorAll("[aria-expanded]")).toHaveLength(0);
@@ -206,27 +210,13 @@ describe("ModelTableSection", () => {
 			["claude-sonnet-4", "6", "500", "$1.00", "31.6%"],
 			["claude-sonnet-4-5", "3", "1.0k", "$4.00", "15.8%"],
 		]);
-	});
-
-	it("ranks the versions of a family by the chosen measure, not by the cost order they arrive in", () => {
-		section([
-			row("claude-sonnet-4-5", 5, 10, 0, 1),
-			row("claude-sonnet-4", 1, 10, 0, 7),
-		]);
-		fireEvent.click(familyButton("Claude Sonnet"));
-		expect(bodyLabels().slice(1)).toEqual([
-			"claude-sonnet-4-5",
-			"claude-sonnet-4",
-		]);
-		rankBy("Responses");
-		expect(bodyLabels().slice(1)).toEqual([
-			"claude-sonnet-4",
-			"claude-sonnet-4-5",
-		]);
 		rankBy("Cost");
-		expect(bodyLabels().slice(1)).toEqual([
+		expect(sortedColumn()).toEqual([["Notional cost", "descending"]]);
+		expect(bodyLabels()).toEqual([
+			"Claude Sonnet",
 			"claude-sonnet-4-5",
 			"claude-sonnet-4",
+			"claude-opus-4-1",
 		]);
 	});
 

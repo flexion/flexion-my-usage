@@ -189,9 +189,8 @@ describe("groupModelFamilies", () => {
 			row("p", "claude-sonnet-4-5", 5, 20, 0, 2),
 			row("p", "claude-haiku-4-5", 1, 5, 0, 30),
 		];
-		const names = (measure: RankMeasure = "cost") =>
+		const names = (measure: RankMeasure) =>
 			group(input, measure).map((f) => f.name);
-		expect(names()).toEqual(["Claude Opus", "Claude Sonnet", "Claude Haiku"]);
 		expect(names("cost")).toEqual([
 			"Claude Opus",
 			"Claude Sonnet",

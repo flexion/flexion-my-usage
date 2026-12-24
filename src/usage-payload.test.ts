@@ -65,6 +65,21 @@ describe("usagePayloadJson", () => {
 			projects: [
 				{ project: "/work/a", responses: 2, tokens: 30, notionalCost: 0.5 },
 			],
+			breakdown: [
+				{
+					day: "2026-09-23",
+					source: "claude",
+					provider: "anthropic",
+					model: "claude-sonnet-4-5",
+					responses: 2,
+					input: 10,
+					output: 20,
+					cacheRead: 30,
+					cacheWrite: 40,
+					reasoning: 50,
+					notionalCost: 1.25,
+				},
+			],
 			skipped: { skipped: 1, total: 3 },
 		};
 		expect(JSON.parse(usagePayloadJson(payload))).toEqual(payload);

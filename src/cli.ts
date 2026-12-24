@@ -9,6 +9,7 @@
 // in, and it does nothing else; that split is what keeps index.ts a logic-free composition root
 // (see vitest.config.ts's coverage.exclude and scripts/branch-guard.ts).
 import {
+	aggregateBreakdown,
 	aggregateDaily,
 	aggregateLatency,
 	aggregateProjects,
@@ -259,6 +260,7 @@ export async function runCli(
 				skills: aggregateSkills(priced, windowDayCount(window, now), now),
 				latency: aggregateLatency(priced, windowDayCount(window, now), now),
 				projects: aggregateProjects(priced, windowDayCount(window, now), now),
+				breakdown: aggregateBreakdown(priced, windowDayCount(window, now), now),
 				skipped,
 			});
 		};

@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
+	aggregateBreakdown,
 	aggregateDaily,
 	aggregateLatency,
 	aggregateProjects,
@@ -9,7 +10,7 @@ import {
 	type ModelTotals,
 } from "./aggregate.js";
 import type { PricedRow } from "./pricing.js";
-import { unpricedModels } from "./usage-payload.js";
+import { periodTotals, unpricedModels } from "./usage-payload.js";
 
 // Every test runs in one fixed zone that observes daylight saving, never the machine's own. On a
 // UTC runner local days and UTC days coincide, so a bucketing that wrongly used UTC days would
@@ -1032,5 +1033,157 @@ describe("aggregateProjects", () => {
 				3,
 			).map((entry) => entry.project),
 		).toEqual(["/first", "/last"]);
+	});
+});
+
+describe("aggregateBreakdown", () => {
+	const breakdown = (rows: PricedRow[], windowDays = 3) =>
+		aggregateBreakdown(rows, windowDays, now());
+
+	it("has nothing to report for a window with no responses", () => {
+		expect(breakdown([])).toEqual([]);
+	});
+
+	it("sums each day's responses, the five token buckets and notional cost per source and model", () => {
+		expect(
+			breakdown([
+				pricedRow({
+					timestamp: at(2026, 9, 19, 9),
+					notionalCost: 0.5,
+					tokens: { input: 10, output: 20, cacheRead: 30 },
+				}),
+				pricedRow({
+					timestamp: at(2026, 9, 19, 14),
+					notionalCost: 0.25,
+					tokens: { output: 1, reasoning: 2, cacheWrite: 3 },
+				}),
+			]),
+		).toEqual([
+			{
+				day: "2026-09-19",
+				source: "opencode",
+				provider: "anthropic",
+				model: "claude-sonnet-4-5",
+				responses: 2,
+				input: 10,
+				output: 21,
+				cacheRead: 30,
+				cacheWrite: 3,
+				reasoning: 2,
+				notionalCost: 0.75,
+			},
+		]);
+	});
+
+	it("keeps a source, a provider and a model apart on the same day", () => {
+		const out = breakdown([
+			pricedRow({ source: "claude" }),
+			pricedRow({ source: "codex" }),
+			pricedRow({ provider: "bedrock" }),
+			pricedRow({ model: "other" }),
+		]);
+		expect(
+			out.map((r) => [r.source, r.provider, r.model, r.responses]),
+		).toEqual([
+			["claude", "anthropic", "claude-sonnet-4-5", 1],
+			["codex", "anthropic", "claude-sonnet-4-5", 1],
+			["opencode", "anthropic", "other", 1],
+			["opencode", "bedrock", "claude-sonnet-4-5", 1],
+		]);
+	});
+
+	it("keeps one model's days apart: a row per day, each with that day's own figures", () => {
+		const out = breakdown([
+			pricedRow({
+				timestamp: at(2026, 9, 19, 9),
+				model: "a",
+				notionalCost: 2,
+				tokens: { input: 7 },
+			}),
+			pricedRow({
+				timestamp: at(2026, 9, 18, 9),
+				model: "a",
+				notionalCost: 1,
+				tokens: { input: 3 },
+			}),
+			pricedRow({
+				timestamp: at(2026, 9, 19, 15),
+				model: "a",
+				notionalCost: 4,
+				tokens: { input: 5 },
+			}),
+		]);
+		expect(
+			out.map((r) => [r.day, r.model, r.responses, r.input, r.notionalCost]),
+		).toEqual([
+			["2026-09-18", "a", 1, 3, 1],
+			["2026-09-19", "a", 2, 12, 6],
+		]);
+	});
+
+	it("orders a day's rows by source whatever order they arrived in", () => {
+		const out = breakdown([
+			pricedRow({ source: "codex" }),
+			pricedRow({ source: "claude" }),
+		]);
+		expect(out.map((r) => r.source)).toEqual(["claude", "codex"]);
+	});
+
+	it("orders by day, oldest first, then source, provider and model; quiet days have no row", () => {
+		const out = breakdown([
+			pricedRow({ timestamp: at(2026, 9, 19), model: "b" }),
+			pricedRow({ timestamp: at(2026, 9, 17), model: "z" }),
+			pricedRow({ timestamp: at(2026, 9, 19), model: "a" }),
+		]);
+		expect(out.map((r) => [r.day, r.model])).toEqual([
+			["2026-09-17", "z"],
+			["2026-09-19", "a"],
+			["2026-09-19", "b"],
+		]);
+	});
+
+	it("covers the same window as the daily buckets: rows outside its days are left out", () => {
+		expect(
+			breakdown(
+				[
+					pricedRow({ timestamp: at(2026, 9, 16, 23), model: "old" }),
+					pricedRow({ timestamp: at(2026, 9, 17, 0), model: "first" }),
+					pricedRow({ timestamp: at(2026, 9, 19, 23), model: "last" }),
+					pricedRow({ timestamp: at(2026, 9, 20, 0), model: "future" }),
+				],
+				3,
+			).map((r) => r.model),
+		).toEqual(["first", "last"]);
+	});
+
+	it("adds up to the daily buckets' totals: responses, tokens and notional cost", () => {
+		const rows = [
+			pricedRow({
+				timestamp: at(2026, 9, 17),
+				notionalCost: 1.5,
+				tokens: { input: 7, output: 3 },
+			}),
+			pricedRow({
+				timestamp: at(2026, 9, 18),
+				source: "claude",
+				notionalCost: 2,
+				tokens: { cacheRead: 100, reasoning: 5 },
+			}),
+			pricedRow({
+				timestamp: at(2026, 9, 18),
+				model: "m2",
+				notionalCost: 0.25,
+				tokens: { cacheWrite: 9 },
+			}),
+		];
+		const totals = periodTotals(aggregateDaily(rows, 3, now()));
+		const out = breakdown(rows);
+		const sum = (pick: (r: (typeof out)[number]) => number) =>
+			out.reduce((n, r) => n + pick(r), 0);
+		expect(sum((r) => r.responses)).toBe(totals.responses);
+		expect(
+			sum((r) => r.input + r.output + r.cacheRead + r.cacheWrite + r.reasoning),
+		).toBe(totals.tokens);
+		expect(sum((r) => r.notionalCost)).toBeCloseTo(totals.notionalCost, 10);
 	});
 });

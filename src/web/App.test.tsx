@@ -60,6 +60,22 @@ const PAYLOAD: UsagePayload = {
 			{ skill: "pdf", invocations: 1, responses: 1, notionalCost: 0.5 },
 		],
 	},
+	latency: {
+		sources: [
+			{ source: "claude", responses: 2, timed: 2 },
+			{ source: "other", responses: 1, timed: 0 },
+		],
+		byModel: [
+			{
+				provider: "p",
+				model: "alpha",
+				responses: 2,
+				p50: 2_500,
+				p95: 3_800,
+				p99: 3_970,
+			},
+		],
+	},
 	skipped: { skipped: 0, total: 1 },
 };
 
@@ -121,6 +137,8 @@ describe("App", () => {
 			within(t).getByRole("heading", { name: "Needs pricing" }),
 		efficiency: (t) => within(t).getByRole("heading", { name: "Efficiency" }),
 		skills: (t) => within(t).getByRole("heading", { name: "Skills" }),
+		latency: (t) =>
+			within(t).getByRole("heading", { name: "Response latency" }),
 	};
 
 	/** The nav's links, each with the element its href points at. */
@@ -148,6 +166,7 @@ describe("App", () => {
 			"Needs pricing",
 			"Efficiency",
 			"Skills",
+			"Response latency",
 		]);
 		expect(nav.style.position).toBe("sticky");
 		// Each link lands on the section it is named for: swapping two ids, or putting one on an
@@ -320,6 +339,20 @@ describe("App", () => {
 		);
 	});
 
+	it("shows each model's p50, p95 and p99 response time, and which sources reported one", async () => {
+		render(<App load={async () => PAYLOAD} />);
+		const section = await screen.findByRole("region", {
+			name: "Response latency",
+		});
+		expect(
+			within(section)
+				.getAllByRole("row")
+				.map((row) => row.textContent),
+		).toEqual(["ModelResponsesp50p95p99", "alpha22.5 s3.8 s4.0 s"]);
+		expect(section.textContent).toContain("claude: 2 of 2 responses");
+		expect(section.textContent).toContain("other: not reported");
+	});
+
 	it("lists a model with no published price and its tokens, and says its cost is not counted", async () => {
 		render(
 			<App
@@ -438,6 +471,7 @@ function payloadFor(window: UsageWindow, cost: number): UsagePayload {
 			cacheWrite: 0,
 		},
 		skills: { reportingResponses: 0, bySkill: [] },
+		latency: { sources: [], byModel: [] },
 		skipped: { skipped: 0, total: 1 },
 	};
 }

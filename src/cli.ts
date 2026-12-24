@@ -10,6 +10,7 @@
 // (see vitest.config.ts's coverage.exclude and scripts/branch-guard.ts).
 import {
 	aggregateDaily,
+	aggregateLatency,
 	aggregateSkills,
 	aggregateTokenMix,
 } from "./aggregate.js";
@@ -254,6 +255,7 @@ export async function runCli(
 				previous: previousFor(window, now),
 				efficiency: aggregateTokenMix(priced, windowDayCount(window, now), now),
 				skills: aggregateSkills(priced, windowDayCount(window, now), now),
+				latency: aggregateLatency(priced, windowDayCount(window, now), now),
 				skipped,
 			});
 		};

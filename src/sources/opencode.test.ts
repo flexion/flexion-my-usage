@@ -785,6 +785,8 @@ describe("opencodeSource.read", () => {
 				timestamp: new Date(CREATED + 5_000),
 				sessionId: "ses_fixture_a",
 				messageId: "msg_fixture_001",
+				// time.completed - time.created in the fixture.
+				durationMs: 5_000,
 				tokens: {
 					input: 100,
 					output: 50,
@@ -812,6 +814,55 @@ describe("opencodeSource.read", () => {
 		expect(row?.timestamp.getTime()).toBe(9_000);
 	});
 
+	describe("response duration", () => {
+		// One message per case, each with its own time object; the duration is whatever the read
+		// returns for it, undefined when the row carries none.
+		async function durationFor(time: unknown): Promise<number | undefined> {
+			const dir = await sandbox();
+			const path = join(dir, "opencode.db");
+			const db = createDb(path);
+			insertMessage(db, "msg_fixture_001", assistantData({ time }));
+			db.close();
+			const rows = await opencodeSource.read(handleFor(path));
+			expect(rows.map((r) => r.messageId)).toEqual(["msg_fixture_001"]);
+			return rows[0]?.durationMs;
+		}
+
+		it("is the time from creation to completion, in milliseconds", async () => {
+			expect(await durationFor({ created: 1_000, completed: 9_250 })).toBe(
+				8_250,
+			);
+		});
+
+		it("is left off when the creation time is missing, not read as zero or as the epoch", async () => {
+			expect(await durationFor({ completed: 9_250 })).toBeUndefined();
+			expect(
+				await durationFor({ created: null, completed: 9_250 }),
+			).toBeUndefined();
+			expect(
+				await durationFor({ created: "1000", completed: 9_250 }),
+			).toBeUndefined();
+		});
+
+		it("is left off when completion is not after creation: zero or negative is not a measurement", async () => {
+			expect(
+				await durationFor({ created: 9_250, completed: 9_250 }),
+			).toBeUndefined();
+			expect(
+				await durationFor({ created: 9_500, completed: 9_250 }),
+			).toBeUndefined();
+		});
+
+		it("is left off when the creation time is zero or negative", async () => {
+			expect(
+				await durationFor({ created: 0, completed: 9_250 }),
+			).toBeUndefined();
+			expect(
+				await durationFor({ created: -5, completed: 9_250 }),
+			).toBeUndefined();
+		});
+	});
+
 	it("returns only the fields the pipeline needs", async () => {
 		const dir = await sandbox();
 		const path = join(dir, "opencode.db");
@@ -832,6 +883,7 @@ describe("opencodeSource.read", () => {
 
 		expect(rows).toHaveLength(1);
 		expect(Object.keys(rows[0] ?? {}).sort()).toEqual([
+			"durationMs",
 			"messageId",
 			"model",
 			"provider",

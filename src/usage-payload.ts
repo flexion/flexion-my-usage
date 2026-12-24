@@ -189,6 +189,38 @@ export function skillCoverage(skills: SkillsUsage): number | null {
 }
 
 /**
+ * How much of a source's window had a response time (myusage-gow.15): `timed` of its `responses`.
+ * A source with `timed` of 0 does not report one, which is not the same as responding in no time.
+ */
+export interface LatencySource {
+	source: string;
+	/** Responses from the source in the window. */
+	responses: number;
+	/** Of those, the ones with a known duration. */
+	timed: number;
+}
+
+/** One model's response times over the window, pooled across every source that reported them. */
+export interface ModelLatency {
+	provider: string;
+	model: string;
+	/** Responses with a known duration; the ones the percentiles are over. */
+	responses: number;
+	/** Milliseconds. */
+	p50: number;
+	p95: number;
+	p99: number;
+}
+
+/** The Response latency section's data for a window. */
+export interface LatencyUsage {
+	/** Every source with a response in the window, by name. */
+	sources: LatencySource[];
+	/** Models with at least one timed response, the most timed responses first. */
+	byModel: ModelLatency[];
+}
+
+/**
  * How many of the discovered databases failed to read, and how many were discovered in total
  * (myusage-4xu.98). A per-database read failure is non-fatal - the run continues on what's left,
  * with a warning on stderr - so the page names the count itself; otherwise a browser showing a
@@ -212,6 +244,8 @@ export interface UsagePayload {
 	efficiency: TokenMix;
 	/** Which named skills ran in the window and what they cost (myusage-gow.14). */
 	skills: SkillsUsage;
+	/** How long responses took, per model, for the Response latency section (myusage-gow.15). */
+	latency: LatencyUsage;
 	skipped: SkippedDatabases;
 }
 

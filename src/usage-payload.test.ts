@@ -46,6 +46,22 @@ describe("usagePayloadJson", () => {
 					{ skill: "pdf", invocations: 1, responses: 1, notionalCost: 0.5 },
 				],
 			},
+			latency: {
+				sources: [
+					{ source: "claude", responses: 2, timed: 2 },
+					{ source: "other", responses: 1, timed: 0 },
+				],
+				byModel: [
+					{
+						provider: "anthropic",
+						model: "m",
+						responses: 2,
+						p50: 1_500,
+						p95: 1_950,
+						p99: 1_990,
+					},
+				],
+			},
 			skipped: { skipped: 1, total: 3 },
 		};
 		expect(JSON.parse(usagePayloadJson(payload))).toEqual(payload);

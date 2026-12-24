@@ -1,6 +1,10 @@
+import { percentile } from "./percentile.js";
 import type { PricedRow } from "./pricing.js";
 import type {
 	DayBucket,
+	LatencySource,
+	LatencyUsage,
+	ModelLatency,
 	SkillsUsage,
 	SkillTotals,
 	TokenMix,
@@ -189,6 +193,67 @@ export function aggregateSkills(
 				b.notionalCost - a.notionalCost ||
 				b.invocations - a.invocations ||
 				a.skill.localeCompare(b.skill),
+		),
+	};
+}
+
+/**
+ * Response times over the same rolling window `aggregateDaily` covers, for the Response latency
+ * section (myusage-gow.15): p50, p95 and p99 of each model's durations, and per source how many
+ * of its responses had one. A response with no duration is left out of the percentiles, never
+ * counted as 0; a model is pooled across sources, since the figures are about the model.
+ */
+export function aggregateLatency(
+	rows: PricedRow[],
+	windowDays: number,
+	now: Date,
+): LatencyUsage {
+	const lastDay = dayNumber(now);
+	const firstDay = lastDay - (windowDays - 1);
+	const sources = new Map<string, LatencySource>();
+	const durations = new Map<
+		string,
+		{ provider: string; model: string; sorted: number[] }
+	>();
+	for (const row of rows) {
+		const day = dayNumber(row.timestamp);
+		if (day < firstDay || day > lastDay) continue;
+		let source = sources.get(row.source);
+		if (!source) {
+			source = { source: row.source, responses: 0, timed: 0 };
+			sources.set(row.source, source);
+		}
+		source.responses += 1;
+		if (row.durationMs === undefined) continue;
+		source.timed += 1;
+		const key = seriesKey(row.provider, row.model);
+		let model = durations.get(key);
+		if (!model) {
+			model = { provider: row.provider, model: row.model, sorted: [] };
+			durations.set(key, model);
+		}
+		model.sorted.push(row.durationMs);
+	}
+	const byModel: ModelLatency[] = [...durations.values()].map((entry) => {
+		const sorted = entry.sorted.sort((a, b) => a - b);
+		return {
+			provider: entry.provider,
+			model: entry.model,
+			responses: sorted.length,
+			p50: percentile(sorted, 0.5),
+			p95: percentile(sorted, 0.95),
+			p99: percentile(sorted, 0.99),
+		};
+	});
+	return {
+		sources: [...sources.values()].sort((a, b) =>
+			a.source.localeCompare(b.source),
+		),
+		byModel: byModel.sort(
+			(a, b) =>
+				b.responses - a.responses ||
+				a.provider.localeCompare(b.provider) ||
+				a.model.localeCompare(b.model),
 		),
 	};
 }

@@ -15,8 +15,9 @@ import type { NormalizedUsageRow, SourceHandle, UsageSource } from "./types.js";
 // cache_read_input_tokens, cache_creation_input_tokens }. A response with several content
 // blocks is written as several lines sharing one `message.id`, so rows are de-duplicated by that
 // id. Only those fields are read: `message.content` (the text) and everything else on a line
-// is parsed past, never inspected or kept. The one addition is skills (see below), which reads
-// only the shape of user lines and the name of a Skill tool call.
+// is parsed past, never inspected or kept. The additions are skills and duration (see below).
+// Skills read only the shape of user lines and the name of a Skill tool call; duration reads
+// only the timestamp of user lines.
 //
 // The provider is read off the model id (see providerFor): Bedrock and Vertex ids are priced under
 // their own cloud's rule, anything else as Anthropic API usage.
@@ -28,6 +29,12 @@ import type { NormalizedUsageRow, SourceHandle, UsageSource } from "./types.js";
 // not a tool result and not Claude Code's own injected text, `isMeta` or tied to a tool call) or another skill is called.
 // Lines marked `isSidechain` (a sub-agent's own conversation) neither end a turn nor start a
 // skill, but their responses are inside whatever skill the turn is in.
+//
+// Duration: a response's duration is the time from the latest user line before it (a prompt or a
+// tool result) to the response's last line. Lines of any other type (system, progress,
+// queue-operation, file-history-snapshot, ...) are ignored, with or without a timestamp, so they
+// neither start nor shorten it. It is left off when there is no such user line, when either
+// timestamp is unusable, or when the response is not later than it.
 //
 // Anthropic's usage buckets are already disjoint (input_tokens excludes both cache buckets), and
 // thinking tokens are counted inside output_tokens, so `reasoning` stays 0 and the row is
@@ -82,6 +89,14 @@ export function providerFor(model: string): string {
 	if (BEDROCK_MODEL.test(model)) return PROVIDER_BEDROCK;
 	if (VERTEX_MODEL.test(model)) return PROVIDER_VERTEX;
 	return PROVIDER_ANTHROPIC;
+}
+
+// The epoch milliseconds of a line's `timestamp`, or undefined when it has none or cannot be read.
+function timeOf(record: Record<string, unknown>): number | undefined {
+	const raw = text(record.timestamp);
+	if (!raw) return undefined;
+	const ms = new Date(raw).getTime();
+	return Number.isNaN(ms) ? undefined : ms;
 }
 
 function parseRecord(line: string): Record<string, unknown> | undefined {
@@ -176,6 +191,10 @@ interface Response {
 	/** The skill active when the response's first line was written. */
 	skill: string | undefined;
 	invocations: string[];
+	/** When the user line just before the response's first line was written, if it says. */
+	startedAt: number | undefined;
+	/** When the response's latest usable line was written; meaningful once `row` is set. */
+	endedAt: number;
 }
 
 // The directory listing the scan uses, a seam so a failure in one project is testable without
@@ -226,10 +245,12 @@ export const claudeSource = {
 		const byMessageId = new Map<string, Response>();
 		const seenCalls = new Set<string>();
 		let activeSkill: string | undefined;
+		let lastUserAt: number | undefined;
 		for (const line of (await readFile(handle.path, "utf8")).split("\n")) {
 			const record = parseRecord(line);
 			if (!record) continue;
 			if (record.type === "user") {
+				lastUserAt = timeOf(record);
 				if (startsTurn(record)) activeSkill = undefined;
 				continue;
 			}
@@ -239,7 +260,13 @@ export const claudeSource = {
 			if (!message || !messageId) continue;
 			let response = byMessageId.get(messageId);
 			if (!response) {
-				response = { row: undefined, skill: activeSkill, invocations: [] };
+				response = {
+					row: undefined,
+					skill: activeSkill,
+					invocations: [],
+					startedAt: lastUserAt,
+					endedAt: 0,
+				};
 				byMessageId.set(messageId, response);
 			}
 			if (record.isSidechain !== true) {
@@ -251,6 +278,7 @@ export const claudeSource = {
 				}
 			}
 			const row = parseRow(record, message, messageId, sessionId);
+			if (row) response.endedAt = row.timestamp.getTime();
 			// Lines of one response share its id; usage only grows as the response streams, so the
 			// line with the most output tokens is the finished one.
 			if (
@@ -261,10 +289,18 @@ export const claudeSource = {
 			}
 		}
 		const rows: NormalizedUsageRow[] = [];
-		for (const { row, skill, invocations } of byMessageId.values()) {
+		for (const {
+			row,
+			skill,
+			invocations,
+			startedAt,
+			endedAt,
+		} of byMessageId.values()) {
 			if (!row) continue;
+			const durationMs = startedAt === undefined ? 0 : endedAt - startedAt;
 			rows.push({
 				...row,
+				...(durationMs > 0 ? { durationMs } : {}),
 				skillsReported: true,
 				...(skill === undefined ? {} : { skill }),
 				...(invocations.length === 0 ? {} : { skillInvocations: invocations }),

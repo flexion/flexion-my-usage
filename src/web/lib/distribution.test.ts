@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { DayBucket } from "../../usage-payload";
-import { dayDistribution, percentile } from "./distribution";
+import { dayDistribution } from "./distribution";
 
 function day(date: string, notionalCost: number, tokens = 0): DayBucket {
 	return { day: date, byModel: {}, notionalCost, tokens, responses: 0 };
@@ -12,16 +12,6 @@ function costDays(costs: number[]): DayBucket[] {
 		day(`2026-09-${String(i + 1).padStart(2, "0")}`, cost),
 	);
 }
-
-describe("percentile", () => {
-	it("interpolates linearly between the two nearest ranks of a sorted list", () => {
-		const sorted = [1, 2, 3, 4];
-		expect(percentile(sorted, 0)).toBe(1);
-		expect(percentile(sorted, 0.5)).toBe(2.5);
-		expect(percentile(sorted, 1)).toBe(4);
-		expect(percentile([10], 0.9)).toBe(10);
-	});
-});
 
 describe("dayDistribution", () => {
 	it("has nothing to show for a window with no usage at all", () => {

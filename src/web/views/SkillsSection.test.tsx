@@ -6,7 +6,9 @@ import { SkillsSection } from "./SkillsSection";
 
 afterEach(cleanup);
 
-const skill = (over: Partial<SkillTotals> & { skill: string }): SkillTotals => ({
+const skill = (
+	over: Partial<SkillTotals> & { skill: string },
+): SkillTotals => ({
 	invocations: 1,
 	responses: 0,
 	notionalCost: 0,
@@ -29,8 +31,18 @@ describe("SkillsSection", () => {
 		renderSection({
 			reportingResponses: 100,
 			bySkill: [
-				skill({ skill: "pdf", invocations: 3, responses: 12, notionalCost: 4.5 }),
-				skill({ skill: "plugin:review", invocations: 1, responses: 2, notionalCost: 0.0045 }),
+				skill({
+					skill: "pdf",
+					invocations: 3,
+					responses: 12,
+					notionalCost: 4.5,
+				}),
+				skill({
+					skill: "plugin:review",
+					invocations: 1,
+					responses: 2,
+					notionalCost: 0.0045,
+				}),
 				skill({ skill: "lonely", invocations: 2 }),
 			],
 		});
@@ -82,7 +94,7 @@ describe("SkillsSection", () => {
 			bySkill: [skill({ skill: "a", responses: 1 })],
 		});
 		expect(section().textContent).toContain(
-			"the responses after it in the same turn",
+			"after it was called, in the same turn",
 		);
 		expect(section().textContent).toContain("Needs pricing");
 	});

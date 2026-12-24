@@ -22,6 +22,19 @@ export interface NormalizedUsageRow {
 	 */
 	reasoningUnreported?: true;
 	/**
+	 * Set by a source whose transcripts record which skills ran (Claude Code), so a row with no
+	 * `skill` means "ran outside any skill", not "unknown". Absent for sources with no skill data
+	 * (opencode); the Skills section leaves those rows out of its coverage figure.
+	 */
+	skillsReported?: true;
+	/**
+	 * The skill this response ran inside: the last one invoked earlier in the same turn, by name
+	 * only. A response that merely invokes a skill is not inside it (it is the one deciding to).
+	 */
+	skill?: string;
+	/** Names of the skills this response invoked, one entry per call (a repeat is two calls). */
+	skillInvocations?: string[];
+	/**
 	 * Every bucket must be finite and non-negative before `UsageSource.read()` returns the row.
 	 * Nothing downstream re-clamps the bucket values themselves (`pricing.ts`'s `count()` guards
 	 * only the cost math, not the raw tokens): `price()` copies these values unchanged onto

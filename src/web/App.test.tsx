@@ -56,7 +56,9 @@ const PAYLOAD: UsagePayload = {
 	},
 	skills: {
 		reportingResponses: 2,
-		bySkill: [{ skill: "pdf", invocations: 1, responses: 1, notionalCost: 0.5 }],
+		bySkill: [
+			{ skill: "pdf", invocations: 1, responses: 1, notionalCost: 0.5 },
+		],
 	},
 	skipped: { skipped: 0, total: 1 },
 };
@@ -296,7 +298,9 @@ describe("App", () => {
 			/>,
 		);
 		const section = await screen.findByRole("region", { name: "Skills" });
-		expect(section.textContent).toContain("No source in this window records which skills ran");
+		expect(section.textContent).toContain(
+			"No source in this window records which skills ran",
+		);
 		expect(within(section).queryByRole("table")).toBeNull();
 	});
 

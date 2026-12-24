@@ -8,7 +8,11 @@
 // called and what was written. src/index.ts is the only place the real dependencies are wired
 // in, and it does nothing else; that split is what keeps index.ts a logic-free composition root
 // (see vitest.config.ts's coverage.exclude and scripts/branch-guard.ts).
-import { aggregateDaily, aggregateTokenMix } from "./aggregate.js";
+import {
+	aggregateDaily,
+	aggregateSkills,
+	aggregateTokenMix,
+} from "./aggregate.js";
 import { parseCliArgs, USAGE } from "./cli-args.js";
 import { NODE_FLOOR, nodeUpgradeMessage } from "./node-version.js";
 import { parsePackageVersion } from "./package-version.js";
@@ -249,6 +253,7 @@ export async function runCli(
 				days: daysFor(window, now),
 				previous: previousFor(window, now),
 				efficiency: aggregateTokenMix(priced, windowDayCount(window, now), now),
+				skills: aggregateSkills(priced, windowDayCount(window, now), now),
 				skipped,
 			});
 		};

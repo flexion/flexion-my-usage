@@ -42,7 +42,9 @@ describe("usagePayloadJson", () => {
 			},
 			skills: {
 				reportingResponses: 2,
-				bySkill: [{ skill: "pdf", invocations: 1, responses: 1, notionalCost: 0.5 }],
+				bySkill: [
+					{ skill: "pdf", invocations: 1, responses: 1, notionalCost: 0.5 },
+				],
 			},
 			skipped: { skipped: 1, total: 3 },
 		};

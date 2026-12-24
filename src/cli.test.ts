@@ -384,7 +384,9 @@ describe("runCli: the happy path", () => {
 		// Every row is priced at 0.5 by the fake.
 		expect(servedPayload(r, "7d").skills).toEqual({
 			reportingResponses: 4,
-			bySkill: [{ skill: "pdf", invocations: 1, responses: 2, notionalCost: 1 }],
+			bySkill: [
+				{ skill: "pdf", invocations: 1, responses: 2, notionalCost: 1 },
+			],
 		});
 		expect(servedPayload(r, "30d").skills.bySkill.map((s) => s.skill)).toEqual([
 			"pdf",

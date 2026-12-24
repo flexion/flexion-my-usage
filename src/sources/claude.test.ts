@@ -75,7 +75,9 @@ function assistantLine(options: LineOptions = {}): string {
 			type: "message",
 			role: "assistant",
 			model: options.model ?? "claude-opus-4-5-20251101",
-			content: options.content ?? [{ type: "text", text: "SECRET MESSAGE TEXT" }],
+			content: options.content ?? [
+				{ type: "text", text: "SECRET MESSAGE TEXT" },
+			],
 			usage: options.usage ?? {
 				input_tokens: 10,
 				output_tokens: 20,
@@ -97,10 +99,7 @@ function skillUse(skill: unknown, id = `toolu_${String(skill)}`): unknown {
 }
 
 /** A user line: a prompt typed by a person, a tool result, or injected skill text. */
-function userLine(
-	content: unknown,
-	top: Record<string, unknown> = {},
-): string {
+function userLine(content: unknown, top: Record<string, unknown> = {}): string {
 	return JSON.stringify({
 		type: "user",
 		timestamp: "2026-03-04T05:06:06.000Z",
@@ -320,6 +319,7 @@ describe("claudeSource.read", () => {
 				timestamp: "2026-03-04T05:06:07.000Z",
 				message: { id: "u", role: "user", content: "hi" },
 			}),
+			JSON.stringify({ type: "summary", message: { id: "s", usage: {} } }),
 			JSON.stringify({ type: "assistant" }),
 			JSON.stringify({
 				type: "assistant",
@@ -445,11 +445,7 @@ describe("claudeSource.read: skills", () => {
 	// A read of `lines`, as [messageId, skill the response ran inside, skills it invoked].
 	async function skillsOf(lines: string[]) {
 		const rows = await readLines(lines);
-		return rows.map((row) => [
-			row.messageId,
-			row.skill,
-			row.skillInvocations,
-		]);
+		return rows.map((row) => [row.messageId, row.skill, row.skillInvocations]);
 	}
 
 	it("flags every row as coming from a source that records skills, with no skill when none ran", async () => {
@@ -551,7 +547,10 @@ describe("claudeSource.read: skills", () => {
 	});
 
 	it("keeps a response's skill and invocations when a later, fuller line of it replaces the row", async () => {
-		const usage = (output: number) => ({ input_tokens: 1, output_tokens: output });
+		const usage = (output: number) => ({
+			input_tokens: 1,
+			output_tokens: output,
+		});
 		const rows = await readLines([
 			assistantLine({ id: "m", usage: usage(5), content: [skillUse("pdf")] }),
 			assistantLine({ id: "m", usage: usage(90), content: [{ type: "text" }] }),
@@ -813,7 +812,9 @@ describe("claudeSource through runCli: one response in two transcripts", () => {
 		// Four responses at a notional $1 each; two of them ran inside the one invocation.
 		expect(JSON.parse(data).skills).toEqual({
 			reportingResponses: 4,
-			bySkill: [{ skill: "pdf", invocations: 1, responses: 2, notionalCost: 2 }],
+			bySkill: [
+				{ skill: "pdf", invocations: 1, responses: 2, notionalCost: 2 },
+			],
 		});
 	});
 });

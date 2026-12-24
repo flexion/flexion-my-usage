@@ -19,6 +19,7 @@ import { SECTION_IDS, SECTION_SCROLL_MARGIN } from "./sections";
 import { DailyCostSection } from "./views/DailyCostSection";
 import { EfficiencySection } from "./views/EfficiencySection";
 import { ModelTableSection } from "./views/ModelTableSection";
+import { SkillsSection } from "./views/SkillsSection";
 import { UnpricedSection } from "./views/UnpricedSection";
 import { UsageKpis } from "./views/UsageKpis";
 
@@ -64,7 +65,7 @@ function Dashboard({
 	payload: UsagePayload;
 	window: UsageWindow;
 }) {
-	const { days, previous, efficiency, skipped } = payload;
+	const { days, previous, efficiency, skills, skipped } = payload;
 	const labelFor = modelLabeler(days);
 	return (
 		<>
@@ -89,6 +90,11 @@ function Dashboard({
 			<ModelTableSection models={rankModels(days)} labelFor={labelFor} />
 			<UnpricedSection models={unpricedModels(days)} labelFor={labelFor} />
 			<EfficiencySection mix={efficiency} windowLabel={windowLabel(window)} />
+			<SkillsSection
+				skills={skills}
+				totalResponses={efficiency.responses}
+				windowLabel={windowLabel(window)}
+			/>
 		</>
 	);
 }

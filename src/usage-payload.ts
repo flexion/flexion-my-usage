@@ -156,6 +156,38 @@ export function efficiencyOf(mix: TokenMix): Efficiency | null {
 	};
 }
 
+/** One named skill's use in the window (myusage-gow.14). */
+export interface SkillTotals {
+	skill: string;
+	/** How many times the skill was called. */
+	invocations: number;
+	/** Responses that ran inside it: those after a call, in the same turn. */
+	responses: number;
+	/** Notional cost of those responses. */
+	notionalCost: number;
+}
+
+/** The Skills section's data for a window. */
+export interface SkillsUsage {
+	/**
+	 * Responses in the window from sources that record skills: the denominator of coverage. Zero
+	 * means no source in the window has skill data, which is not the same as no skill having run.
+	 */
+	reportingResponses: number;
+	/** Largest notional cost first (see aggregateSkills). */
+	bySkill: SkillTotals[];
+}
+
+/**
+ * The share of the recording sources' responses that ran inside a skill, or null when no source
+ * recorded skills (nothing to divide by).
+ */
+export function skillCoverage(skills: SkillsUsage): number | null {
+	if (skills.reportingResponses === 0) return null;
+	const inside = skills.bySkill.reduce((n, entry) => n + entry.responses, 0);
+	return inside / skills.reportingResponses;
+}
+
 /**
  * How many of the discovered databases failed to read, and how many were discovered in total
  * (myusage-4xu.98). A per-database read failure is non-fatal - the run continues on what's left,
@@ -178,6 +210,8 @@ export interface UsagePayload {
 	previous: PeriodTotals;
 	/** The window's token mix, for the Efficiency section (myusage-gow.4). */
 	efficiency: TokenMix;
+	/** Which named skills ran in the window and what they cost (myusage-gow.14). */
+	skills: SkillsUsage;
 	skipped: SkippedDatabases;
 }
 

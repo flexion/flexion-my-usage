@@ -736,7 +736,9 @@ describe("aggregateSkills", () => {
 			skills([pricedRow(), pricedRow(), claude(), claude({ skill: "pdf" })]),
 		).toEqual({
 			reportingResponses: 2,
-			bySkill: [{ skill: "pdf", invocations: 0, responses: 1, notionalCost: 0 }],
+			bySkill: [
+				{ skill: "pdf", invocations: 0, responses: 1, notionalCost: 0 },
+			],
 		});
 	});
 
@@ -746,7 +748,11 @@ describe("aggregateSkills", () => {
 				claude({ skillInvocations: ["pdf"] }),
 				claude({ skill: "pdf", notionalCost: 0.5 }),
 				claude({ skill: "pdf", notionalCost: 0.25 }),
-				claude({ skillInvocations: ["pdf", "docx"], skill: "pdf", notionalCost: 1 }),
+				claude({
+					skillInvocations: ["pdf", "docx"],
+					skill: "pdf",
+					notionalCost: 1,
+				}),
 				claude({ skill: "docx", notionalCost: 0.125 }),
 				claude({ notionalCost: 9 }),
 			]),
@@ -769,14 +775,20 @@ describe("aggregateSkills", () => {
 	});
 
 	it("orders by cost, then invocations, then name", () => {
+		const row = (skill: string, invocations: number, notionalCost: number) =>
+			claude({
+				skill,
+				notionalCost,
+				skillInvocations: Array.from({ length: invocations }, () => skill),
+			});
 		const order = skills([
-			claude({ skillInvocations: ["b-few"], skill: "b-few", notionalCost: 1 }),
-			claude({ skillInvocations: ["a-many", "a-many"], skill: "a-many", notionalCost: 1 }),
-			claude({ skillInvocations: ["c-name"], skill: "c-name", notionalCost: 1 }),
-			claude({ skillInvocations: ["z-cheap"], skill: "z-cheap", notionalCost: 0.5 }),
-			claude({ skillInvocations: ["b-few"] }),
+			row("a-few", 1, 1),
+			row("b-many", 2, 1),
+			row("d-name", 1, 1),
+			row("c-name", 1, 1),
+			row("z-cheap", 5, 0.5),
 		]).bySkill.map((entry) => entry.skill);
-		expect(order).toEqual(["a-many", "b-few", "c-name", "z-cheap"]);
+		expect(order).toEqual(["b-many", "a-few", "c-name", "d-name", "z-cheap"]);
 	});
 
 	it("covers the same window as the daily buckets: rows outside its days are left out", () => {

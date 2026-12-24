@@ -12,6 +12,7 @@ import { SectionHeader } from "../components/SectionHeader";
 import { formatCurrency, formatTokens } from "../lib/formatters";
 import { groupModelFamilies } from "../lib/modelFamily";
 import type { ModelRow } from "../lib/modelStacks";
+import { SECTION_IDS } from "../sections";
 
 const TH: CSSProperties = {
 	padding: "0.5rem 0.75rem",
@@ -163,7 +164,11 @@ export function ModelTableSection({
 	const [openFamilies, setOpenFamilies] = useState<Record<string, boolean>>({});
 	const totalCost = models.reduce((sum, row) => sum + row.notionalCost, 0);
 	return (
-		<Card label="By model" style={{ padding: 0, overflow: "hidden" }}>
+		<Card
+			label="By model"
+			id={SECTION_IDS.byModel}
+			style={{ padding: 0, overflow: "hidden" }}
+		>
 			<div style={{ padding: "1.25rem 1.5rem 0.5rem" }}>
 				<SectionHeader title="By Model" />
 				<p

@@ -9,9 +9,12 @@ import {
 } from "../usage-payload";
 import { type UsageWindow, WINDOW_OPTIONS, windowLabel } from "../usage-window";
 import { MeasureToggle } from "./components/MeasureToggle";
+import { SectionNav } from "./components/SectionNav";
 import { SkeletonChart, SkeletonKpiRow } from "./components/Skeleton";
 import { modelLabeler, rankModels } from "./lib/modelStacks";
+import { useScrollToHash } from "./lib/useScrollToHash";
 import { useWindowParam } from "./lib/useWindowParam";
+import { SECTION_IDS, SECTION_SCROLL_MARGIN } from "./sections";
 import { DailyCostSection } from "./views/DailyCostSection";
 import { EfficiencySection } from "./views/EfficiencySection";
 import { ModelTableSection } from "./views/ModelTableSection";
@@ -63,13 +66,19 @@ function Dashboard({
 	const labelFor = modelLabeler(days);
 	return (
 		<>
+			<SectionNav />
 			<SkipNote skipped={skipped} />
-			<UsageKpis
-				totals={periodTotals(days)}
-				previous={previous}
-				previousDays={days.length}
-				windowLabel={windowLabel(window)}
-			/>
+			<div
+				id={SECTION_IDS.overview}
+				style={{ scrollMarginTop: SECTION_SCROLL_MARGIN }}
+			>
+				<UsageKpis
+					totals={periodTotals(days)}
+					previous={previous}
+					previousDays={days.length}
+					windowLabel={windowLabel(window)}
+				/>
+			</div>
 			<DailyCostSection
 				days={days}
 				labelFor={labelFor}
@@ -118,6 +127,7 @@ export function App({
 }) {
 	const [selected, choose] = useWindowParam();
 	const [state, setState] = useState<State>({ status: "loading" });
+	useScrollToHash(state.status === "ready");
 	useEffect(() => {
 		// An answer for a window the reader has since left must not replace the current one.
 		let current = true;

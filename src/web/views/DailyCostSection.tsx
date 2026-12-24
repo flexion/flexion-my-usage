@@ -53,6 +53,7 @@ import {
 	StackedTooltip,
 	stackColorFor,
 } from "../lib/stackedSeries";
+import { SECTION_IDS } from "../sections";
 import { DayDetail } from "./DayDetail";
 
 type StackBy = "none" | "model";
@@ -226,7 +227,7 @@ export function DailyCostSection({
 		: stacks.keys;
 
 	return (
-		<Card label={fmt.title("Daily")}>
+		<Card label={fmt.title("Daily")} id={SECTION_IDS.dailyCost}>
 			<CardHeader>
 				<SectionHeader
 					title={fmt.title("Daily")}

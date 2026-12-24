@@ -85,6 +85,148 @@ describe("App", () => {
 		expect(screen.queryByRole("status")).toBeNull();
 	});
 
+	/** What each link's target must hold, so a link can't land on the wrong (or an empty) section. */
+	const SECTION_CONTENT: Record<string, (target: HTMLElement) => unknown> = {
+		overview: (t) => within(t).getByRole("region", { name: "Notional Cost" }),
+		"daily-cost": (t) => within(t).getByRole("heading", { name: "Daily Cost" }),
+		"by-model": (t) => within(t).getByRole("heading", { name: "By Model" }),
+		efficiency: (t) => within(t).getByRole("heading", { name: "Efficiency" }),
+	};
+
+	/** The nav's links, each with the element its href points at. */
+	async function navTargets() {
+		const nav = await screen.findByRole("navigation", { name: "Sections" });
+		const links = within(nav).getAllByRole("link");
+		return {
+			nav,
+			links,
+			targets: links.map((link) => {
+				const id = (link.getAttribute("href") ?? "").slice(1);
+				return { id, target: document.getElementById(id) };
+			}),
+		};
+	}
+
+	it("puts a sticky nav over the page with a link to each of its sections", async () => {
+		render(<App load={async () => PAYLOAD} />);
+		const { nav, links, targets } = await navTargets();
+		expect(links.map((link) => link.textContent)).toEqual([
+			"Overview",
+			"Daily cost",
+			"By model",
+			"Efficiency",
+		]);
+		expect(nav.style.position).toBe("sticky");
+		// Each link lands on the section it is named for: swapping two ids, or putting one on an
+		// empty element, leaves a link pointing at the wrong content.
+		expect(targets.map(({ id }) => id)).toEqual(Object.keys(SECTION_CONTENT));
+		for (const { id, target } of targets) {
+			expect(target, `anchor ${id}`).not.toBeNull();
+			expect(
+				() => SECTION_CONTENT[id]?.(target as HTMLElement),
+				id,
+			).not.toThrow();
+		}
+	});
+
+	it("keeps the anchors in the nav's order down the page", async () => {
+		render(<App load={async () => PAYLOAD} />);
+		const { targets } = await navTargets();
+		for (let i = 1; i < targets.length; i++) {
+			const before = targets[i - 1]?.target as HTMLElement;
+			const after = targets[i]?.target as HTMLElement;
+			expect(
+				before.compareDocumentPosition(after) &
+					Node.DOCUMENT_POSITION_FOLLOWING,
+				`${targets[i]?.id} comes after ${targets[i - 1]?.id}`,
+			).toBeTruthy();
+		}
+	});
+
+	it("gives every anchor the same scroll margin, so each lands below the bar", async () => {
+		render(<App load={async () => PAYLOAD} />);
+		const { targets } = await navTargets();
+		const margins = targets.map(
+			({ target }) => (target as HTMLElement).style.scrollMarginTop,
+		);
+		expect(margins[0]).not.toBe("");
+		expect(new Set(margins).size).toBe(1);
+	});
+
+	it("has no section nav while the data is loading or after it fails", async () => {
+		const { unmount } = render(<App load={() => new Promise(() => {})} />);
+		expect(screen.queryByRole("navigation", { name: "Sections" })).toBeNull();
+		unmount();
+		render(
+			<App
+				load={async () => {
+					throw new Error("down");
+				}}
+			/>,
+		);
+		await screen.findByRole("alert");
+		expect(screen.queryByRole("navigation", { name: "Sections" })).toBeNull();
+	});
+
+	/** Records what the page is asked to bring into view, and whether the nav was there then. */
+	async function withScrollRecorder(
+		run: (scrolled: string[]) => Promise<void>,
+	) {
+		const scrolled: string[] = [];
+		const original = Element.prototype.scrollIntoView;
+		Element.prototype.scrollIntoView = function (this: Element) {
+			const nav = document.querySelector('nav[aria-label="Sections"]');
+			scrolled.push(`${this.id}${nav ? "" : " (before the nav)"}`);
+		};
+		try {
+			await run(scrolled);
+		} finally {
+			Element.prototype.scrollIntoView = original;
+		}
+	}
+
+	it("opens at the section a #hash names, once the data and the nav are on the page", async () => {
+		await withScrollRecorder(async (scrolled) => {
+			window.history.replaceState(null, "", "/#by-model");
+			let resolve: (payload: UsagePayload) => void = () => {};
+			render(
+				<App
+					load={() =>
+						new Promise<UsagePayload>((r) => {
+							resolve = r;
+						})
+					}
+				/>,
+			);
+			// Nothing to scroll to yet, so the browser's own attempt at load found nothing.
+			expect(scrolled).toEqual([]);
+			resolve(PAYLOAD);
+			await screen.findByRole("region", { name: "By model" });
+			await waitFor(() => expect(scrolled).toEqual(["by-model"]));
+			// The element it scrolled to is the By model section, not just any element with that id.
+			expect(
+				document.getElementById("by-model")?.getAttribute("aria-label"),
+			).toBe("By model");
+		});
+	});
+
+	it("still opens at the #hash when the first load failed and another window then loads", async () => {
+		await withScrollRecorder(async (scrolled) => {
+			window.history.replaceState(null, "", "/?window=7d#efficiency");
+			const load = (window: UsageWindow) =>
+				window === "7d"
+					? Promise.reject(new Error("down"))
+					: Promise.resolve(payloadFor(window, COSTS[window]));
+			render(<App load={load} />);
+			await screen.findByRole("alert");
+			// The failed state is not "ready", so it must not use up the one scroll to the hash.
+			expect(scrolled).toEqual([]);
+			fireEvent.click(screen.getByRole("button", { name: "90 days" }));
+			await kpiCost("$90.00");
+			await waitFor(() => expect(scrolled).toEqual(["efficiency"]));
+		});
+	});
+
 	it("shows the window's efficiency: cache hit rate, averages per response, reasoning share", async () => {
 		render(<App load={async () => PAYLOAD} />);
 		const section = await screen.findByRole("region", { name: "Efficiency" });

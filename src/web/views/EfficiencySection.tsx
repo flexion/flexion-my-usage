@@ -7,6 +7,7 @@ import { Card } from "../components/Card";
 import { KpiCard } from "../components/KpiCard";
 import { SectionHeader } from "../components/SectionHeader";
 import { formatPercent, formatTokens } from "../lib/formatters";
+import { SECTION_IDS } from "../sections";
 
 export function EfficiencySection({
 	mix,
@@ -17,7 +18,7 @@ export function EfficiencySection({
 }) {
 	const efficiency = efficiencyOf(mix);
 	return (
-		<Card label="Efficiency">
+		<Card label="Efficiency" id={SECTION_IDS.efficiency}>
 			<SectionHeader title="Efficiency" />
 			{efficiency === null ? (
 				<p

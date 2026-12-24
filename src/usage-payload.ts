@@ -55,6 +55,15 @@ export interface TokenMix {
 	input: number;
 	output: number;
 	reasoning: number;
+	/**
+	 * The part of `output` that came from sources reporting reasoning separately. Output from a
+	 * source that doesn't (Claude Code counts thinking inside output) is left out: its
+	 * `reasoning` of 0 is "not split out", so counting its output would dilute the reasoning
+	 * share toward a 0% nobody measured. See efficiencyOf.
+	 */
+	reasoningReportedOutput: number;
+	/** How many of the window's responses came from a source reporting reasoning separately. */
+	reasoningReportedResponses: number;
 	cacheRead: number;
 	cacheWrite: number;
 }
@@ -67,8 +76,20 @@ export interface Efficiency {
 	avgInputPerResponse: number;
 	/** Output-side tokens (output plus reasoning) per response. */
 	avgOutputPerResponse: number;
-	/** Reasoning tokens over output-side tokens. */
+	/**
+	 * Reasoning tokens over the output-side tokens of sources that report reasoning, so a mixed
+	 * window is measured only where a split exists. Null when that basis is empty.
+	 */
 	reasoningShare: number | null;
+	/**
+	 * Whether any response in the window came from a source that reports reasoning separately,
+	 * independent of its token totals: a reporting source whose responses carry no output yet has
+	 * no share (null) but did report. False only when every source lacks the split, so the page
+	 * says "not reported" instead of 0%.
+	 */
+	reasoningReported: boolean;
+	/** True when some of the window's responses came from sources that don't report reasoning. */
+	reasoningPartial: boolean;
 }
 
 /** `part` over `whole`, or null when there is no whole to divide by. */
@@ -86,11 +107,14 @@ export function efficiencyOf(mix: TokenMix): Efficiency | null {
 	if (mix.responses === 0) return null;
 	const inputSide = mix.input + mix.cacheRead + mix.cacheWrite;
 	const outputSide = mix.output + mix.reasoning;
+	const reasoningBasis = mix.reasoningReportedOutput + mix.reasoning;
 	return {
 		cacheHitRate: ratio(mix.cacheRead, inputSide),
 		avgInputPerResponse: inputSide / mix.responses,
 		avgOutputPerResponse: outputSide / mix.responses,
-		reasoningShare: ratio(mix.reasoning, outputSide),
+		reasoningShare: ratio(mix.reasoning, reasoningBasis),
+		reasoningReported: mix.reasoningReportedResponses > 0,
+		reasoningPartial: mix.reasoningReportedResponses < mix.responses,
 	};
 }
 

@@ -21,7 +21,8 @@ import type { NormalizedUsageRow, SourceHandle, UsageSource } from "./types.js";
 // their own cloud's rule, anything else as Anthropic API usage.
 //
 // Anthropic's usage buckets are already disjoint (input_tokens excludes both cache buckets), and
-// thinking tokens are counted inside output_tokens, so `reasoning` stays 0.
+// thinking tokens are counted inside output_tokens, so `reasoning` stays 0 and the row is
+// flagged `reasoningUnreported`: the 0 is "not split out", not "did not reason".
 
 const SOURCE = "claude";
 // The provider rule a row is priced under (pricing-match.ts keys its rules by these ids).
@@ -115,6 +116,7 @@ function parseLine(
 		timestamp,
 		sessionId,
 		messageId,
+		reasoningUnreported: true,
 		tokens,
 	};
 }

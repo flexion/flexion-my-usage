@@ -15,6 +15,13 @@ export interface NormalizedUsageRow {
 	/** Stable per-response id, used as the idempotency key. */
 	messageId: string;
 	/**
+	 * Set by a source whose usage has no separate reasoning count (Claude Code counts thinking
+	 * tokens inside `output`), so `tokens.reasoning` is 0 because the split is unknown, not
+	 * because the model did not reason. Absent for sources that report reasoning separately.
+	 * The Efficiency section leaves such rows' output out of the reasoning share.
+	 */
+	reasoningUnreported?: true;
+	/**
 	 * Every bucket must be finite and non-negative before `UsageSource.read()` returns the row.
 	 * Nothing downstream re-clamps the bucket values themselves (`pricing.ts`'s `count()` guards
 	 * only the cost math, not the raw tokens): `price()` copies these values unchanged onto

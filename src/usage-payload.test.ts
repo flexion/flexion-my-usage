@@ -34,6 +34,8 @@ describe("usagePayloadJson", () => {
 				input: 600,
 				output: 300,
 				reasoning: 100,
+				reasoningReportedOutput: 300,
+				reasoningReportedResponses: 2,
 				cacheRead: 0,
 				cacheWrite: 0,
 			},
@@ -70,6 +72,8 @@ describe("efficiencyOf", () => {
 		input: 0,
 		output: 0,
 		reasoning: 0,
+		reasoningReportedOutput: 0,
+		reasoningReportedResponses: 0,
 		cacheRead: 0,
 		cacheWrite: 0,
 		...over,
@@ -106,13 +110,92 @@ describe("efficiencyOf", () => {
 	});
 
 	it("reasoning share is reasoning over output-side tokens", () => {
-		expect(
-			efficiencyOf(mix({ output: 75, reasoning: 25 }))?.reasoningShare,
-		).toBe(0.25);
+		const figures = efficiencyOf(
+			mix({
+				output: 75,
+				reasoning: 25,
+				reasoningReportedOutput: 75,
+				reasoningReportedResponses: 1,
+			}),
+		);
+		expect(figures?.reasoningShare).toBe(0.25);
+		expect(figures?.reasoningReported).toBe(true);
+		expect(figures?.reasoningPartial).toBe(false);
 	});
 
-	it("reasoning share is a real zero when the model answered with no reasoning, null when it produced nothing", () => {
-		expect(efficiencyOf(mix({ output: 10 }))?.reasoningShare).toBe(0);
-		expect(efficiencyOf(mix({ input: 10 }))?.reasoningShare).toBeNull();
+	it("reasoning share is a real zero when a reporting source answered with no reasoning", () => {
+		const real = efficiencyOf(
+			mix({
+				output: 10,
+				reasoningReportedOutput: 10,
+				reasoningReportedResponses: 1,
+			}),
+		);
+		expect(real?.reasoningShare).toBe(0);
+		expect(real?.reasoningReported).toBe(true);
+	});
+
+	it("a reporting source whose output-side tokens are all reasoning is a 100% share", () => {
+		const figures = efficiencyOf(
+			mix({ reasoning: 40, reasoningReportedResponses: 1 }),
+		);
+		expect(figures?.reasoningShare).toBe(1);
+		expect(figures?.reasoningReported).toBe(true);
+	});
+
+	it("a reporting source with no output-side tokens has no share but still reported", () => {
+		// An opencode window of input-only responses: the source does report reasoning, so the page
+		// must not say it is unavailable.
+		const figures = efficiencyOf(
+			mix({ input: 10, reasoningReportedResponses: 1 }),
+		);
+		expect(figures?.reasoningShare).toBeNull();
+		expect(figures?.reasoningReported).toBe(true);
+		expect(figures?.reasoningPartial).toBe(false);
+	});
+
+	it("a reporting source with only input-only responses beside output from a non-reporting source has no share but output to show", () => {
+		const figures = efficiencyOf(
+			mix({
+				responses: 2,
+				input: 17,
+				output: 8_000,
+				reasoningReportedOutput: 0,
+				reasoningReportedResponses: 1,
+			}),
+		);
+		expect(figures?.reasoningShare).toBeNull();
+		expect(figures?.reasoningReported).toBe(true);
+		expect(figures?.reasoningPartial).toBe(true);
+		expect(figures?.avgOutputPerResponse).toBe(4_000);
+	});
+
+	it("reasoning share is null, and flagged not reported, when every response came from a source with no reasoning split", () => {
+		const figures = efficiencyOf(
+			mix({ output: 5_000, reasoningReportedOutput: 0 }),
+		);
+		expect(figures?.reasoningShare).toBeNull();
+		expect(figures?.reasoningReported).toBe(false);
+		expect(figures?.reasoningPartial).toBe(true);
+		// The other figures are unaffected.
+		expect(figures?.avgOutputPerResponse).toBe(5_000);
+	});
+
+	it("in a mixed window, reasoning share covers only the output of sources that report it, and is marked partial", () => {
+		// 1,000 reasoning against 1,000 reported output; the 9,000 unreported output is left out of
+		// the share rather than diluting it to 10%.
+		const figures = efficiencyOf(
+			mix({
+				responses: 2,
+				output: 10_000,
+				reasoning: 1_000,
+				reasoningReportedOutput: 1_000,
+				reasoningReportedResponses: 1,
+			}),
+		);
+		expect(figures?.reasoningShare).toBe(0.5);
+		expect(figures?.reasoningReported).toBe(true);
+		expect(figures?.reasoningPartial).toBe(true);
+		expect(figures?.avgOutputPerResponse).toBe(5_500);
 	});
 });

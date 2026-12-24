@@ -303,6 +303,8 @@ describe("runCli: the happy path", () => {
 			input: 17,
 			output: 2,
 			reasoning: 4,
+			reasoningReportedOutput: 2,
+			reasoningReportedResponses: 2,
 			cacheRead: 8,
 			cacheWrite: 32,
 		});
@@ -313,6 +315,26 @@ describe("runCli: the happy path", () => {
 		expect(servedPayload(r, "30d").efficiency).toMatchObject({
 			responses: 4,
 			input: 209,
+		});
+	});
+
+	it("keeps output from a source with no reasoning split out of the reasoning basis in the served payload", async () => {
+		const reporting = row("with-split", 0);
+		reporting.tokens = { ...reporting.tokens, output: 10, reasoning: 5 };
+		const unreporting = row("no-split", 0);
+		unreporting.source = "claude";
+		unreporting.reasoningUnreported = true;
+		unreporting.tokens = { ...unreporting.tokens, output: 1_000 };
+		const r = record({
+			discover: async () => [HANDLE_A],
+			read: async () => [reporting, unreporting],
+		});
+		expect(await runCli([], r.deps)).toBe(EXIT_OK);
+		expect(servedPayload(r).efficiency).toMatchObject({
+			output: 1_010,
+			reasoning: 5,
+			reasoningReportedOutput: 10,
+			reasoningReportedResponses: 1,
 		});
 	});
 
@@ -327,6 +349,8 @@ describe("runCli: the happy path", () => {
 			input: 0,
 			output: 0,
 			reasoning: 0,
+			reasoningReportedOutput: 0,
+			reasoningReportedResponses: 0,
 			cacheRead: 0,
 			cacheWrite: 0,
 		});

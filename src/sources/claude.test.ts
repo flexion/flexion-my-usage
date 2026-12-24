@@ -211,6 +211,8 @@ describe("claudeSource.read", () => {
 				timestamp: new Date("2026-03-04T05:06:07.000Z"),
 				sessionId: "sess-1",
 				messageId: "msg_1",
+				// Thinking tokens are inside output_tokens: no reasoning split to report.
+				reasoningUnreported: true,
 				tokens: {
 					input: 10,
 					output: 20,

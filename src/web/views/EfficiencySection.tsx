@@ -2,12 +2,32 @@
 // how much of the input came from the prompt cache, how big a response is on average, and how
 // much of what the model wrote was reasoning. A window with no responses gets an honest empty
 // state rather than a row of zeros, which would read as "measured, and nothing happened".
-import { efficiencyOf, type TokenMix } from "../../usage-payload";
+import {
+	type Efficiency,
+	efficiencyOf,
+	type TokenMix,
+} from "../../usage-payload";
 import { Card } from "../components/Card";
 import { KpiCard } from "../components/KpiCard";
 import { SectionHeader } from "../components/SectionHeader";
 import { formatPercent, formatTokens } from "../lib/formatters";
 import { SECTION_IDS } from "../sections";
+
+/** What the Reasoning share tile says about its figure, which is "-" whenever there is no share. */
+function reasoningNote(efficiency: Efficiency): string {
+	if (!efficiency.reasoningReported) {
+		return "not reported by this window's sources";
+	}
+	if (efficiency.reasoningShare === null) {
+		// No share with output in the window means that output came from sources with no split.
+		return efficiency.avgOutputPerResponse === 0
+			? "no output yet"
+			: "not reported by this window's sources";
+	}
+	return efficiency.reasoningPartial
+		? "of output plus reasoning, for sources that report it"
+		: "of output plus reasoning tokens";
+}
 
 export function EfficiencySection({
 	mix,
@@ -57,7 +77,7 @@ export function EfficiencySection({
 					<KpiCard
 						label="Reasoning share"
 						value={formatPercent(efficiency.reasoningShare)}
-						sub={`${windowLabel} · reasoning over output-side tokens`}
+						sub={`${windowLabel} · ${reasoningNote(efficiency)}`}
 					/>
 				</div>
 			)}

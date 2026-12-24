@@ -19,6 +19,18 @@ export interface ModelTotals {
 	responses: number;
 }
 
+/**
+ * The five token buckets, disjoint per pricing.ts, summed over a stretch of responses. Their sum
+ * is the stretch's `tokens`; the split is what the Daily Cost chart stacks in Tokens mode.
+ */
+export interface TokenBuckets {
+	input: number;
+	output: number;
+	reasoning: number;
+	cacheRead: number;
+	cacheWrite: number;
+}
+
 export interface DayBucket {
 	/** Local calendar day, YYYY-MM-DD. */
 	day: string;
@@ -26,6 +38,8 @@ export interface DayBucket {
 	notionalCost: number;
 	tokens: number;
 	responses: number;
+	/** The day's `tokens`, split by bucket, across every model. */
+	tokenBuckets: TokenBuckets;
 }
 
 /** A model with usage no published rate covered, its unpriced tokens summed over the window. */

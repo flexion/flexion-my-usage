@@ -4,16 +4,26 @@
 // pie of each model's share of the window, with a list of values and percents beside it), and
 // the click-a-day drill-down (plus the keyboard-operable date input that mirrors it).
 //
+// Two more things from the dashboard: the calendar-aware date axis (lib/dateAxis.ts: month
+// boundaries named, other days thinned so 30 and 90 bars stay readable), and the per-bucket
+// token stack (lib/tokenBucketSeries.ts): Total in Tokens mode stacks each day's input, output,
+// cache read, cache write and reasoning instead of drawing one bar for their sum.
+//
 // Left behind, because this page has nothing for them to show: the billed-vs-subscription split
-// and its hatched bars (every figure here is one notional measure), the previous-period
-// reference line and month-to-date projection (one fixed window, no comparison period), and the
-// per-bucket token stack (the data route carries token totals only).
+// and its hatched bars (every figure here is one notional measure), and the previous-period
+// reference line and month-to-date projection (one fixed window, no comparison period).
 //
 // One deliberate change: bars don't animate in. Recharts' grow-from-zero animation made the
 // drawn chart depend on frame timing, which is also what made it untestable deterministically
 // in jsdom, and a page read once over loopback gains nothing from the motion. The pie doesn't
 // animate in either.
-import { type RefObject, useCallback, useRef, useState } from "react";
+import {
+	type ReactElement,
+	type RefObject,
+	useCallback,
+	useRef,
+	useState,
+} from "react";
 import {
 	Bar,
 	BarChart,
@@ -39,6 +49,7 @@ import {
 	GRID_STYLE,
 	TOOLTIP_CURSOR,
 } from "../lib/chartTheme";
+import { dateAxis } from "../lib/dateAxis";
 import {
 	buildModelStacks,
 	OTHER_KEY,
@@ -53,6 +64,11 @@ import {
 	StackedTooltip,
 	stackColorFor,
 } from "../lib/stackedSeries";
+import {
+	activeTokenBuckets,
+	tokenBucketLabel,
+	tokenBucketRows,
+} from "../lib/tokenBucketSeries";
 import { SECTION_IDS } from "../sections";
 import { DayDetail } from "./DayDetail";
 
@@ -218,6 +234,11 @@ export function DailyCostSection({
 	// Pie mode only exists under By model; Total always draws bars.
 	const showPie = stackBy === "model" && shape === "pie";
 	const shares = toPercentShares(sumByKey(stacks.rows));
+	const axis = dateAxis(days.map((d) => d.day));
+	// Total in Tokens mode splits each day into its token buckets; Total in Cost mode has no split.
+	const bucketRows = tokenBucketRows(days);
+	const bucketKeys = activeTokenBuckets(bucketRows);
+	const byBucket = stackBy === "none" && metric === "tokens";
 	const legendKeys = stacks.hasOther
 		? [...stacks.keys, OTHER_KEY]
 		: stacks.keys;
@@ -225,6 +246,57 @@ export function DailyCostSection({
 	const renderKeys = stacks.hasOther
 		? [OTHER_KEY, ...stacks.keys]
 		: stacks.keys;
+
+	/** The grid, both axes and the tooltip every daily chart shares. */
+	const chartFrame = (tooltip: ReactElement) => (
+		<>
+			<CartesianGrid {...GRID_STYLE} vertical={false} />
+			<XAxis
+				dataKey="date"
+				{...AXIS_STYLE}
+				ticks={axis.ticks}
+				tickFormatter={axis.format}
+				interval={0}
+			/>
+			<YAxis tickFormatter={fmt.axis} {...AXIS_STYLE} width={62} />
+			<Tooltip cursor={TOOLTIP_CURSOR} content={tooltip} />
+		</>
+	);
+
+	/** Bars stacked bottom to top in `keys` order, colored by rank in `namedKeys`. */
+	const stackedChart = (
+		rows: SeriesRow[],
+		keys: string[],
+		namedKeys: string[],
+		displayKey: (key: string) => string,
+	) => (
+		<BarChart
+			data={rows}
+			margin={CHART_MARGIN}
+			onMouseLeave={() => setHoveredKey(null)}
+			style={{ cursor: "pointer" }}
+		>
+			{chartFrame(
+				<StackedTooltip
+					displayKey={displayKey}
+					hoveredKey={hoveredKey}
+					formatValue={fmt.value}
+				/>,
+			)}
+			{keys.map((key) => (
+				<Bar
+					key={key}
+					dataKey={key}
+					stackId="a"
+					fill={stackColorFor(key, namedKeys)}
+					name={displayKey(key)}
+					onMouseEnter={() => setHoveredKey(key)}
+					onClick={onBarClick}
+					isAnimationActive={false}
+				/>
+			))}
+		</BarChart>
+	);
 
 	return (
 		<Card label={fmt.title("Daily")} id={SECTION_IDS.dailyCost}>
@@ -313,57 +385,22 @@ export function DailyCostSection({
 						initialDimension={INITIAL_DIMENSION}
 					>
 						{stackBy === "model" ? (
-							<BarChart
-								data={stacks.rows}
-								margin={CHART_MARGIN}
-								onMouseLeave={() => setHoveredKey(null)}
-								style={{ cursor: "pointer" }}
-							>
-								<CartesianGrid {...GRID_STYLE} vertical={false} />
-								<XAxis dataKey="date" {...AXIS_STYLE} />
-								<YAxis tickFormatter={fmt.axis} {...AXIS_STYLE} width={62} />
-								<Tooltip
-									cursor={TOOLTIP_CURSOR}
-									content={
-										<StackedTooltip
-											displayKey={labelFor}
-											hoveredKey={hoveredKey}
-											formatValue={fmt.value}
-										/>
-									}
-								/>
-								{renderKeys.map((key) => (
-									<Bar
-										key={key}
-										dataKey={key}
-										stackId="a"
-										fill={stackColorFor(key, stacks.keys)}
-										name={labelFor(key)}
-										onMouseEnter={() => setHoveredKey(key)}
-										onClick={onBarClick}
-										isAnimationActive={false}
-									/>
-								))}
-							</BarChart>
+							stackedChart(stacks.rows, renderKeys, stacks.keys, labelFor)
+						) : byBucket ? (
+							stackedChart(bucketRows, bucketKeys, bucketKeys, tokenBucketLabel)
 						) : (
 							<BarChart
 								data={totalRows(days, metric, TOTAL_KEY)}
 								margin={CHART_MARGIN}
 								style={{ cursor: "pointer" }}
 							>
-								<CartesianGrid {...GRID_STYLE} vertical={false} />
-								<XAxis dataKey="date" {...AXIS_STYLE} />
-								<YAxis tickFormatter={fmt.axis} {...AXIS_STYLE} width={62} />
-								<Tooltip
-									cursor={TOOLTIP_CURSOR}
-									content={
-										<StackedTooltip
-											displayKey={labelFor}
-											hoveredKey={TOTAL_KEY}
-											formatValue={fmt.value}
-										/>
-									}
-								/>
+								{chartFrame(
+									<StackedTooltip
+										displayKey={labelFor}
+										hoveredKey={TOTAL_KEY}
+										formatValue={fmt.value}
+									/>,
+								)}
 								<Bar
 									dataKey={TOTAL_KEY}
 									shape={<RoundedBar />}
@@ -386,6 +423,12 @@ export function DailyCostSection({
 					</ResponsiveContainer>
 					{stackBy === "model" && (
 						<StackedSeriesLegend stackKeys={legendKeys} displayKey={labelFor} />
+					)}
+					{byBucket && (
+						<StackedSeriesLegend
+							stackKeys={bucketKeys}
+							displayKey={tokenBucketLabel}
+						/>
 					)}
 				</>
 			)}

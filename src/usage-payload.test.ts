@@ -28,6 +28,13 @@ describe("usagePayloadJson", () => {
 					notionalCost: 1.25,
 					tokens: 1000,
 					responses: 2,
+					tokenBuckets: {
+						input: 600,
+						output: 300,
+						reasoning: 100,
+						cacheRead: 0,
+						cacheWrite: 0,
+					},
 				},
 			],
 			previous: { notionalCost: 0.5, tokens: 400, responses: 1 },

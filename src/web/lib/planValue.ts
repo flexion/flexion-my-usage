@@ -6,7 +6,7 @@
  * A month for proration: 30 days, so the default 30-day window is exactly one month's price.
  * (A calendar month would make the same window cost a different share of the price in February.)
  */
-export const DAYS_PER_MONTH = 30;
+const DAYS_PER_MONTH = 30;
 
 export interface PlanValue {
 	/** The monthly price scaled to the window's length. */

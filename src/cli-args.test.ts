@@ -174,7 +174,7 @@ describe("parseCliArgs: --plan", () => {
 			expect(result.ok).toBe(false);
 			if (result.ok) return;
 			expect(result.message).toContain(
-				`--plan must be a monthly price in dollars above zero, such as 20 or 17.50, not "${raw}"`,
+				`--plan must be a price in dollars like 20 or 17.50, at least 0.01, up to 7 digits, not "${raw}"`,
 			);
 			expect(result.message).toContain("Run my-usage --help for usage.");
 		},
@@ -194,6 +194,9 @@ describe("parsePlan", () => {
 		["17.50", 17.5],
 		["0.99", 0.99],
 		["007", 7],
+		["0.01", 0.01],
+		["9999999.99", 9999999.99],
+		["9999999", 9999999],
 	])("%s -> %d", (raw, expected) => {
 		expect(parsePlan(raw)).toBe(expected);
 	});
@@ -211,14 +214,15 @@ describe("parsePlan", () => {
 		"Infinity",
 		"x",
 		"",
+		"+5",
+		"0.00",
+		"0.001",
+		`0.${"0".repeat(323)}5`,
+		`1${"0".repeat(308)}`,
+		"12345678",
+		"1.234",
 	])("%s -> undefined", (raw) => {
 		expect(parsePlan(raw)).toBeUndefined();
-	});
-});
-
-describe("parsePlan: past what a number can hold", () => {
-	it("a price too long to be finite is rejected rather than shown as Infinity", () => {
-		expect(parsePlan("9".repeat(400))).toBeUndefined();
 	});
 });
 

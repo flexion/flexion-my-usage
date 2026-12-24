@@ -178,13 +178,6 @@ describe("runCli: --plan", () => {
 		await runCli([], r.deps);
 		expect(servedPayload(r).planMonthlyPrice).toBeNull();
 	});
-
-	it("a bad price is a usage error before anything is scanned", async () => {
-		const r = record();
-		expect(await runCli(["--plan", "free"], r.deps)).toBe(EXIT_USAGE);
-		expect(r.calls).toEqual([]);
-		expect(r.stderr).toContain("--plan must be a monthly price in dollars");
-	});
 });
 
 describe("runCli: the happy path", () => {

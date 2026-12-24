@@ -1,7 +1,6 @@
 import { readdir, readFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, join } from "node:path";
-import { zstdDecompressSync } from "node:zlib";
 import type { ListDirectory } from "./claude.js";
 import { handleDiscoverError } from "./opencode.js";
 import type { NormalizedUsageRow, SourceHandle, UsageSource } from "./types.js";
@@ -187,11 +186,15 @@ export async function discoverRollouts(
 	}
 }
 
+// node:zlib's zstd functions only exist from Node 22.15. Imported statically they would fail the
+// whole module graph's link on an older Node, before the Node-version preflight in cli.ts can print
+// its upgrade message (even for --version and --help). So node:zlib loads on the first compressed
+// rollout, like node:sqlite in opencode.ts.
 async function readRollout(path: string): Promise<string> {
 	const raw = await readFile(path);
-	return (COMPRESSED.test(path) ? zstdDecompressSync(raw) : raw).toString(
-		"utf8",
-	);
+	if (!COMPRESSED.test(path)) return raw.toString("utf8");
+	const { zstdDecompressSync } = await import("node:zlib");
+	return zstdDecompressSync(raw).toString("utf8");
 }
 
 export const codexSource = {

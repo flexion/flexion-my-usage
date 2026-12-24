@@ -64,32 +64,33 @@ describe("src/index.ts as a real process", () => {
 	// "node:zlib"` anywhere under index.ts fails to link on an older Node, with a SyntaxError that
 	// lands before the Node-version preflight can print its upgrade message (even for --version
 	// and --help). The preload strips zstd from node:zlib to stand in for that Node.
-	it.each([
-		["--version"],
-		["--help"],
-	])("%s still runs when node:zlib has no zstd (an older Node)", async (flag) => {
-		const fakeHome = await fixtureDir();
+	it.each([["--version"], ["--help"]])(
+		"%s still runs when node:zlib has no zstd (an older Node)",
+		async (flag) => {
+			const fakeHome = await fixtureDir();
 
-		const result = spawnSync(
-			process.execPath,
-			["--import", WITHOUT_ZSTD, "--import", "tsx", ENTRY, flag],
-			{
-				cwd: REPO_ROOT,
-				encoding: "utf8",
-				timeout: 30_000,
-				killSignal: "SIGKILL",
-				env: {
-					PATH: process.env.PATH,
-					HOME: fakeHome,
-					USERPROFILE: fakeHome,
-					XDG_DATA_HOME: `${fakeHome}/.local/share`,
-					XDG_CACHE_HOME: `${fakeHome}/.cache`,
+			const result = spawnSync(
+				process.execPath,
+				["--import", WITHOUT_ZSTD, "--import", "tsx", ENTRY, flag],
+				{
+					cwd: REPO_ROOT,
+					encoding: "utf8",
+					timeout: 30_000,
+					killSignal: "SIGKILL",
+					env: {
+						PATH: process.env.PATH,
+						HOME: fakeHome,
+						USERPROFILE: fakeHome,
+						XDG_DATA_HOME: `${fakeHome}/.local/share`,
+						XDG_CACHE_HOME: `${fakeHome}/.cache`,
+					},
 				},
-			},
-		);
+			);
 
-		expect(result.stderr).not.toContain("SyntaxError");
-		expect(result.status).toBe(0);
-		expect(result.stdout).not.toBe("");
-	}, 40_000);
+			expect(result.stderr).not.toContain("SyntaxError");
+			expect(result.status).toBe(0);
+			expect(result.stdout).not.toBe("");
+		},
+		40_000,
+	);
 });

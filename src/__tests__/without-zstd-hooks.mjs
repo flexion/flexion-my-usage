@@ -18,7 +18,9 @@ export async function load(url, context, nextLoad) {
 	);
 	const source = [
 		'const z = process.getBuiltinModule("node:zlib");',
-		...names.map((name) => `export const ${name} = z[${JSON.stringify(name)}];`),
+		...names.map(
+			(name) => `export const ${name} = z[${JSON.stringify(name)}];`,
+		),
 		`export default { ${names.map((name) => `${JSON.stringify(name)}: z[${JSON.stringify(name)}]`).join(", ")} };`,
 	].join("\n");
 	return { format: "module", source, shortCircuit: true };

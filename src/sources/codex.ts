@@ -186,10 +186,12 @@ export async function discoverRollouts(
 	}
 }
 
-// node:zlib's zstd functions only exist from Node 22.15. Imported statically they would fail the
-// whole module graph's link on an older Node, before the Node-version preflight in cli.ts can print
-// its upgrade message (even for --version and --help). So node:zlib loads on the first compressed
-// rollout, like node:sqlite in opencode.ts.
+// node:zlib's zstd functions only exist from Node 22.15 (and not in 23.0-23.7). A static named
+// import of one would fail to link on an older Node, with a SyntaxError that lands before the
+// Node-version preflight in cli.ts can print its upgrade message, so node:zlib loads on the
+// first compressed rollout, like node:sqlite in opencode.ts. This keeps only this file out of
+// that failure: other modules that touch zstd at load time (undici, see pricing-table.ts) need
+// the same treatment, and src/index.integration.test.ts checks the entry point as a whole.
 async function readRollout(path: string): Promise<string> {
 	const raw = await readFile(path);
 	if (!COMPRESSED.test(path)) return raw.toString("utf8");

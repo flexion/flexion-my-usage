@@ -5,6 +5,7 @@
 // while here every (provider, model) pair opencode recorded is already its own series.
 import type { DayBucket, ModelTotals } from "../../usage-payload";
 import type { Metric } from "./chartMeasure";
+import { rankBy } from "./modelRanking";
 
 /** The Other stack's key, shared with stackedSeries.tsx's colors and labels. */
 export const OTHER_KEY = "__other";
@@ -129,19 +130,16 @@ export function rankModels(days: DayBucket[]): ModelRow[] {
 				notionalCost: 0,
 				tokens: 0,
 				unpricedTokens: 0,
+				responses: 0,
 			};
 			row.notionalCost += totals.notionalCost;
 			row.tokens += totals.tokens;
 			row.unpricedTokens += totals.unpricedTokens;
+			row.responses += totals.responses;
 			rows.set(key, row);
 		}
 	}
-	return [...rows.values()].sort(
-		(a, b) =>
-			b.notionalCost - a.notionalCost ||
-			b.tokens - a.tokens ||
-			a.key.localeCompare(b.key),
-	);
+	return rankBy([...rows.values()], "cost");
 }
 
 /**

@@ -225,31 +225,27 @@ describe("ModelTableSection", () => {
 		).toContain("1.5k");
 	});
 
-	it("draws each row's share as a bar as wide as the share, and says the measure it is a share of", () => {
+	it("draws each row's share as a bar filled to the share, and says the measure it is a share of", () => {
 		section(sonnetAndOpus());
 		const bars = screen.getAllByRole("meter");
 		expect(bars.map((bar) => bar.getAttribute("aria-label"))).toEqual([
 			"Claude Sonnet share of cost",
 			"claude-opus-4-1 share of cost",
 		]);
-		expect(bars.map((bar) => bar.getAttribute("aria-valuenow"))).toEqual([
+		expect(bars.map((bar) => bar.getAttribute("value"))).toEqual([
 			"62.5",
 			"37.5",
 		]);
-		expect(
-			bars.map((bar) => (bar.firstElementChild as HTMLElement).style.width),
-		).toEqual(["62.5%", "37.5%"]);
 		rankBy("Responses");
 		const byResponses = screen.getAllByRole("meter");
 		expect(byResponses.map((bar) => bar.getAttribute("aria-label"))).toEqual([
 			"claude-opus-4-1 share of responses",
 			"Claude Sonnet share of responses",
 		]);
-		expect(
-			byResponses.map(
-				(bar) => (bar.firstElementChild as HTMLElement).style.width,
-			),
-		).toEqual(["52.6%", "47.4%"]);
+		expect(byResponses.map((bar) => bar.getAttribute("value"))).toEqual([
+			"52.6",
+			"47.4",
+		]);
 		rankBy("Tokens");
 		expect(
 			screen.getAllByRole("meter")[0]?.getAttribute("aria-label"),
@@ -266,7 +262,7 @@ describe("ModelTableSection", () => {
 			"claude-sonnet-4 share of cost",
 			"claude-opus-4-1 share of cost",
 		]);
-		expect(bars.map((bar) => bar.getAttribute("aria-valuenow"))).toEqual([
+		expect(bars.map((bar) => bar.getAttribute("value"))).toEqual([
 			"62.5",
 			"50",
 			"12.5",
@@ -453,14 +449,12 @@ describe("ModelTableSection", () => {
 		expect(table()[1]?.slice(1)).toEqual(["4", "10", "$0.00", "-"]);
 		fireEvent.click(familyButton("Claude Sonnet"));
 		expect(table().slice(2)).toEqual([
-			["claude-sonnet-4-5no rate", "2", "5", "$0.00", "-"],
 			["claude-sonnet-4no rate", "2", "5", "$0.00", "-"],
+			["claude-sonnet-4-5no rate", "2", "5", "$0.00", "-"],
 		]);
 		expect(
-			screen
-				.getAllByRole("meter")
-				.map((bar) => (bar.firstElementChild as HTMLElement).style.width),
-		).toEqual(["0%", "0%", "0%"]);
+			screen.getAllByRole("meter").map((bar) => bar.getAttribute("value")),
+		).toEqual(["0", "0", "0"]);
 		expect(screen.getByRole("table").textContent).not.toContain("NaN");
 		rankBy("Tokens");
 		expect(table()[1]?.slice(-1)).toEqual(["100.0%"]);

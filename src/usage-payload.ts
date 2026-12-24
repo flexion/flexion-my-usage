@@ -15,6 +15,8 @@ export interface ModelTotals {
 	tokens: number;
 	/** Tokens billed at cost 0 because no published rate covered them. */
 	unpricedTokens: number;
+	/** Responses from this model on the day. */
+	responses: number;
 }
 
 export interface DayBucket {

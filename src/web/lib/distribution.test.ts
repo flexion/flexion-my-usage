@@ -3,7 +3,20 @@ import type { DayBucket } from "../../usage-payload";
 import { dayDistribution } from "./distribution";
 
 function day(date: string, notionalCost: number, tokens = 0): DayBucket {
-	return { day: date, byModel: {}, notionalCost, tokens, responses: 0 };
+	return {
+		day: date,
+		byModel: {},
+		notionalCost,
+		tokens,
+		responses: 0,
+		tokenBuckets: {
+			input: 0,
+			output: 0,
+			reasoning: 0,
+			cacheRead: 0,
+			cacheWrite: 0,
+		},
+	};
 }
 
 /** Days 2026-09-01.. costing `costs`, one each. */

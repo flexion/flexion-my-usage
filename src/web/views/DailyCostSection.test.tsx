@@ -10,7 +10,7 @@ import {
 	within,
 } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
-import type { DayBucket, ModelTotals } from "../../usage-payload";
+import type { DayBucket, ModelTotals, TokenBuckets } from "../../usage-payload";
 import { modelKey, modelLabeler } from "../lib/modelStacks";
 import { OTHER_COLOR } from "../lib/stackedSeries";
 import { DailyCostSection, RoundedBar } from "./DailyCostSection";
@@ -32,20 +32,37 @@ function totals(
 	};
 }
 
-function day(date: string, models: ModelTotals[]): DayBucket {
+function day(
+	date: string,
+	models: ModelTotals[],
+	tokenBuckets?: Partial<TokenBuckets>,
+): DayBucket {
+	const tokens = models.reduce((sum, m) => sum + m.tokens, 0);
 	return {
 		day: date,
 		byModel: Object.fromEntries(models.map((m) => [modelKey(m), m])),
 		notionalCost: models.reduce((sum, m) => sum + m.notionalCost, 0),
-		tokens: models.reduce((sum, m) => sum + m.tokens, 0),
+		tokens,
 		responses: models.length,
+		tokenBuckets: {
+			input: tokens,
+			output: 0,
+			reasoning: 0,
+			cacheRead: 0,
+			cacheWrite: 0,
+			...tokenBuckets,
+		},
 	};
 }
 
 // Three days: two models on the first, one on the second, nothing on the third.
 const DAYS = [
-	day("2026-09-01", [totals("alpha", 2, 100), totals("beta", 1, 900)]),
-	day("2026-09-02", [totals("alpha", 3, 50)]),
+	day("2026-09-01", [totals("alpha", 2, 100), totals("beta", 1, 900)], {
+		input: 300,
+		output: 200,
+		cacheRead: 500,
+	}),
+	day("2026-09-02", [totals("alpha", 3, 50)], { input: 20, cacheWrite: 30 }),
 	day("2026-09-03", []),
 ];
 
@@ -67,6 +84,15 @@ function barShapes(container: HTMLElement): Element[] {
 /** The Total chart's drawn bar paths (RoundedBar's output). */
 function roundedPaths(container: HTMLElement): Element[] {
 	return [...container.querySelectorAll(".recharts-bar-rectangle path")];
+}
+
+/** The x axis's drawn tick labels, left to right. */
+function xTicks(container: HTMLElement): string[] {
+	return [
+		...container.querySelectorAll(
+			".recharts-xAxis-tick-labels .recharts-cartesian-axis-tick-value",
+		),
+	].map((t) => t.textContent ?? "");
 }
 
 function pressed(name: string): string | null {
@@ -264,6 +290,90 @@ describe("DailyCostSection", () => {
 		const { container } = renderSection([day("2026-09-01", [])]);
 		expect(screen.getByText("No usage recorded in this window.")).toBeTruthy();
 		expect(container.querySelector(".recharts-wrapper")).toBeNull();
+	});
+
+	it("labels the x axis by calendar: the month named on its first day, other days by number", () => {
+		const { container } = renderSection();
+		expect(xTicks(container)).toEqual(["Sep", "2", "3"]);
+	});
+
+	it("thins a 30-day axis and names the month boundary instead of crowding every date", () => {
+		const month = Array.from({ length: 30 }, (_, i) =>
+			day(`2026-09-${String(i + 1).padStart(2, "0")}`, [totals("alpha", 1, 1)]),
+		);
+		const { container } = renderSection(month, "Last 30 days");
+		expect(xTicks(container)).toEqual([
+			"Sep",
+			"4",
+			"7",
+			"10",
+			"13",
+			"16",
+			"19",
+			"22",
+			"25",
+			"28",
+		]);
+	});
+
+	it("thins the axis on the Total chart the same way", () => {
+		const month = Array.from({ length: 30 }, (_, i) =>
+			day(`2026-09-${String(i + 1).padStart(2, "0")}`, [totals("alpha", 1, 1)]),
+		);
+		const { container } = renderSection(month, "Last 30 days");
+		fireEvent.click(screen.getByRole("button", { name: "Total" }));
+		expect(xTicks(container)).toHaveLength(10);
+		expect(xTicks(container)[0]).toBe("Sep");
+	});
+
+	it("Total in Tokens mode stacks each day by token bucket, with a legend of the buckets in use", () => {
+		const { container } = renderSection();
+		fireEvent.click(screen.getByRole("button", { name: "Tokens" }));
+		fireEvent.click(screen.getByRole("button", { name: "Total" }));
+		const legend = screen.getByRole("list", { name: "Legend" });
+		expect(
+			within(legend)
+				.getAllByRole("listitem")
+				.map((li) => li.textContent),
+		).toEqual(["Input", "Output", "Cache read", "Cache write"]);
+		// Day one: input, output, cache read. Day two: input, cache write. Day three is empty.
+		expect(barShapes(container).length).toBeGreaterThanOrEqual(5);
+		// The segments are drawn in the legend's colors, not the single accent bar's.
+		const swatches = [...legend.querySelectorAll("[data-swatch]")].map((el) =>
+			el.getAttribute("data-swatch"),
+		);
+		expect(new Set(swatches).size).toBe(4);
+		const fills = new Set(
+			[...container.querySelectorAll(".recharts-bar-rectangle path")].map((p) =>
+				p.getAttribute("fill"),
+			),
+		);
+		expect([...fills].sort()).toEqual([...swatches].sort());
+	});
+
+	it("Total in Cost mode is still one bar per day with no legend", () => {
+		renderSection();
+		fireEvent.click(screen.getByRole("button", { name: "Total" }));
+		expect(screen.queryByRole("list", { name: "Legend" })).toBeNull();
+	});
+
+	it("a bucket-stack segment opens its day's detail, and clicking it again closes it", () => {
+		const { container } = renderSection();
+		fireEvent.click(screen.getByRole("button", { name: "Tokens" }));
+		fireEvent.click(screen.getByRole("button", { name: "Total" }));
+		fireEvent.click(barShapes(container)[0] as Element);
+		expect(
+			screen.getByRole("dialog", { name: "Usage on 2026-09-01" }),
+		).toBeTruthy();
+		fireEvent.click(barShapes(container)[0] as Element);
+		expect(screen.queryByRole("dialog", { name: /Usage on/ })).toBeNull();
+	});
+
+	it("an empty token window says so instead of drawing a bucket stack", () => {
+		renderSection([day("2026-09-01", [])]);
+		fireEvent.click(screen.getByRole("button", { name: "Tokens" }));
+		fireEvent.click(screen.getByRole("button", { name: "Total" }));
+		expect(screen.getByText("No usage recorded in this window.")).toBeTruthy();
 	});
 });
 

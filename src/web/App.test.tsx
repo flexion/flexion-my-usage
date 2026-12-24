@@ -95,6 +95,8 @@ describe("App", () => {
 	const SECTION_CONTENT: Record<string, (target: HTMLElement) => unknown> = {
 		overview: (t) => within(t).getByRole("region", { name: "Notional Cost" }),
 		"daily-cost": (t) => within(t).getByRole("heading", { name: "Daily Cost" }),
+		distribution: (t) =>
+			within(t).getByRole("heading", { name: "Cost distribution by day" }),
 		"by-model": (t) => within(t).getByRole("heading", { name: "By Model" }),
 		"needs-pricing": (t) =>
 			within(t).getByRole("heading", { name: "Needs pricing" }),
@@ -121,6 +123,7 @@ describe("App", () => {
 		expect(links.map((link) => link.textContent)).toEqual([
 			"Overview",
 			"Daily cost",
+			"Distribution",
 			"By model",
 			"Needs pricing",
 			"Efficiency",

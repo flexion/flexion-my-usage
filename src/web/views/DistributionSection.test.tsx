@@ -1,0 +1,129 @@
+// @vitest-environment jsdom
+// Renders the real histogram - recharts included - in jsdom (ResponsiveContainer's
+// initialDimension gives it a size to lay out against) and reads what it draws.
+import {
+	cleanup,
+	fireEvent,
+	render,
+	screen,
+	within,
+} from "@testing-library/react";
+import { afterEach, describe, expect, it } from "vitest";
+import type { DayBucket } from "../../usage-payload";
+import { DistributionSection } from "./DistributionSection";
+
+afterEach(cleanup);
+
+function day(date: string, notionalCost: number, tokens: number): DayBucket {
+	return { day: date, byModel: {}, notionalCost, tokens, responses: 1 };
+}
+
+// Costs 1..10 dollars, tokens 1k..10k, plus a quiet day.
+const DAYS: DayBucket[] = [
+	...Array.from({ length: 10 }, (_, i) =>
+		day(`2026-09-${String(i + 1).padStart(2, "0")}`, i + 1, (i + 1) * 1000),
+	),
+	day("2026-09-11", 0, 0),
+];
+
+function renderSection(days: DayBucket[] = DAYS, windowLabel = "Last 11 days") {
+	return render(
+		<DistributionSection days={days} windowLabel={windowLabel} />,
+	);
+}
+
+function pressed(name: string): string | null {
+	return screen.getByRole("button", { name }).getAttribute("aria-pressed");
+}
+
+/** The readout's figures as "label value" pairs, e.g. "Median day $5.50". */
+function readout(): string[] {
+	return within(screen.getByRole("list", { name: "Day figures" }))
+		.getAllByRole("listitem")
+		.map((li) => li.textContent ?? "");
+}
+
+describe("DistributionSection", () => {
+	it("opens on cost with the window named and a heading that says what is binned", () => {
+		renderSection();
+		expect(
+			screen.getByRole("heading", { name: "Cost distribution by day" }),
+		).toBeTruthy();
+		expect(pressed("Cost")).toBe("true");
+		expect(screen.getByText("Last 11 days")).toBeTruthy();
+		expect(screen.getByText(/Notional: tokens x published rates/)).toBeTruthy();
+	});
+
+	it("states the median day, the p90 day and the heaviest day in words", () => {
+		renderSection();
+		expect(readout()).toEqual([
+			"Median day $5.50",
+			"p90 day $9.10",
+			"Heaviest day 2026-09-10 $10.00",
+		]);
+	});
+
+	it("says how many days it counted and that quiet days are left out", () => {
+		renderSection();
+		expect(
+			screen.getByText("10 days with usage; days with none are left out."),
+		).toBeTruthy();
+		cleanup();
+		renderSection([day("2026-09-01", 3, 5)]);
+		expect(
+			screen.getByText("1 day with usage; days with none are left out."),
+		).toBeTruthy();
+	});
+
+	it("draws one bar per bin that holds days and marks the median and p90 on the axis", () => {
+		const { container } = renderSection();
+		// Ten active days over ten bins: each bin holds one day.
+		expect(container.querySelectorAll(".recharts-bar-rectangle").length).toBe(
+			10,
+		);
+		const marks = [
+			...container.querySelectorAll(".recharts-reference-line"),
+		].map((line) => line.textContent);
+		expect(marks).toEqual(["Median", "p90"]);
+	});
+
+	it("labels the axis with the bin ranges in dollars", () => {
+		const { container } = renderSection();
+		const ticks = [...container.querySelectorAll(".recharts-xAxis text")].map(
+			(t) => t.textContent,
+		);
+		expect(ticks).toContain("$0.00-$1.00");
+		expect(ticks).toContain("$9.00-$10.00");
+	});
+
+	it("follows the Cost | Tokens toggle: the same days, binned and worded by tokens", () => {
+		const { container } = renderSection();
+		fireEvent.click(screen.getByRole("button", { name: "Tokens" }));
+		expect(pressed("Tokens")).toBe("true");
+		expect(
+			screen.getByRole("heading", { name: "Tokens distribution by day" }),
+		).toBeTruthy();
+		expect(screen.getByText(/Tokens are counted, not billed/)).toBeTruthy();
+		expect(readout()).toEqual([
+			"Median day 5.5k",
+			"p90 day 9.1k",
+			"Heaviest day 2026-09-10 10.0k",
+		]);
+		const ticks = [...container.querySelectorAll(".recharts-xAxis text")].map(
+			(t) => t.textContent,
+		);
+		expect(ticks).toContain("0-1.0k");
+		fireEvent.click(screen.getByRole("button", { name: "Cost" }));
+		expect(readout()[0]).toBe("Median day $5.50");
+	});
+
+	it("a window with no usage says so instead of drawing an empty chart", () => {
+		const { container } = renderSection([
+			day("2026-09-01", 0, 0),
+			day("2026-09-02", 0, 0),
+		]);
+		expect(screen.getByText("No usage recorded in this window.")).toBeTruthy();
+		expect(container.querySelector(".recharts-wrapper")).toBeNull();
+		expect(screen.queryByRole("list", { name: "Day figures" })).toBeNull();
+	});
+});

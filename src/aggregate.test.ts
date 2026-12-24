@@ -4,13 +4,18 @@ import {
 	aggregateDaily,
 	aggregateLatency,
 	aggregateProjects,
+	aggregateSessions,
 	aggregateSkills,
 	aggregateTokenMix,
 	type DayBucket,
 	type ModelTotals,
 } from "./aggregate.js";
 import type { PricedRow } from "./pricing.js";
-import { periodTotals, unpricedModels } from "./usage-payload.js";
+import {
+	periodTotals,
+	TOP_SESSIONS,
+	unpricedModels,
+} from "./usage-payload.js";
 
 // Every test runs in one fixed zone that observes daylight saving, never the machine's own. On a
 // UTC runner local days and UTC days coincide, so a bucketing that wrongly used UTC days would
@@ -1166,6 +1171,191 @@ describe("aggregateProjects", () => {
 				3,
 			).map((entry) => entry.project),
 		).toEqual(["/first", "/last"]);
+	});
+});
+
+describe("aggregateSessions", () => {
+	const sessions = (rows: PricedRow[], windowDays = 3) =>
+		aggregateSessions(rows, windowDays, now());
+	const inSession = (
+		sessionId: string,
+		over: Parameters<typeof pricedRow>[0] = {},
+	) => pricedRow({ sessionId, ...over });
+
+	it("has nothing to report for a window with no responses", () => {
+		expect(sessions([])).toEqual([]);
+	});
+
+	it("sums a session's responses, tokens and notional cost, and says where and when it began", () => {
+		expect(
+			sessions([
+				inSession("s1", {
+					source: "claude",
+					project: "/work/a",
+					timestamp: at(2026, 9, 18, 10, 30),
+					notionalCost: 1,
+					tokens: { input: 10 },
+				}),
+				inSession("s1", {
+					source: "claude",
+					project: "/work/a",
+					timestamp: at(2026, 9, 18, 11, 0),
+					notionalCost: 0.5,
+					tokens: { output: 5, cacheRead: 100 },
+				}),
+			]),
+		).toEqual([
+			{
+				sessionId: "s1",
+				source: "claude",
+				project: "/work/a",
+				start: at(2026, 9, 18, 10, 30).toISOString(),
+				responses: 2,
+				tokens: 115,
+				notionalCost: 1.5,
+				models: [
+					{
+						provider: "anthropic",
+						model: "claude-sonnet-4-5",
+						responses: 2,
+						tokens: 115,
+						unpricedTokens: 0,
+						notionalCost: 1.5,
+					},
+				],
+			},
+		]);
+	});
+
+	it("starts a session at its earliest response whatever order the rows come in", () => {
+		const [session] = sessions([
+			inSession("s1", { timestamp: at(2026, 9, 19, 9) }),
+			inSession("s1", { timestamp: at(2026, 9, 18, 8) }),
+			inSession("s1", { timestamp: at(2026, 9, 19, 7) }),
+		]);
+		expect(session?.start).toBe(at(2026, 9, 18, 8).toISOString());
+	});
+
+	it("takes the project from the earliest response that names one, else 'unknown'", () => {
+		const bySession = (rows: PricedRow[]) =>
+			Object.fromEntries(
+				sessions(rows).map((entry) => [entry.sessionId, entry.project]),
+			);
+		expect(
+			bySession([
+				inSession("late", { timestamp: at(2026, 9, 19, 9), project: "/later" }),
+				inSession("late", { timestamp: at(2026, 9, 18, 9), project: "/first" }),
+				inSession("gap", { timestamp: at(2026, 9, 18, 9) }),
+				inSession("gap", { timestamp: at(2026, 9, 18, 10), project: "/found" }),
+				inSession("none", {}),
+			]),
+		).toEqual({ late: "/first", gap: "/found", none: "unknown" });
+	});
+
+	it("lists each model a session used with its own figures, costliest first, unpriced tokens flagged", () => {
+		const [session] = sessions([
+			inSession("s1", {
+				model: "cheap",
+				notionalCost: 1,
+				tokens: { input: 10 },
+			}),
+			inSession("s1", {
+				model: "dear",
+				notionalCost: 4,
+				tokens: { input: 20 },
+			}),
+			inSession("s1", {
+				model: "dear",
+				provider: "other",
+				notionalCost: 4,
+				tokens: { input: 5 },
+			}),
+			inSession("s1", {
+				model: "free",
+				unpriced: true,
+				tokens: { input: 7 },
+			}),
+		]);
+		expect(
+			session?.models.map((m) => [
+				m.provider,
+				m.model,
+				m.responses,
+				m.tokens,
+				m.unpricedTokens,
+				m.notionalCost,
+			]),
+		).toEqual([
+			["anthropic", "dear", 1, 20, 0, 4],
+			["other", "dear", 1, 5, 0, 4],
+			["anthropic", "cheap", 1, 10, 0, 1],
+			["anthropic", "free", 1, 7, 7, 0],
+		]);
+	});
+
+	it("keeps the same session id from two sources apart", () => {
+		expect(
+			sessions([
+				inSession("s1", { source: "claude", notionalCost: 1 }),
+				inSession("s1", { source: "codex", notionalCost: 2 }),
+			]).map((entry) => [entry.source, entry.responses]),
+		).toEqual([
+			["codex", 1],
+			["claude", 1],
+		]);
+	});
+
+	it("orders by cost, then tokens, then start, then session id", () => {
+		expect(
+			sessions([
+				inSession("e", { notionalCost: 1, tokens: { input: 5 } }),
+				inSession("d", { notionalCost: 1, tokens: { input: 9 } }),
+				inSession("c", {
+					notionalCost: 1,
+					tokens: { input: 5 },
+					timestamp: at(2026, 9, 18, 9),
+				}),
+				inSession("b", { notionalCost: 1, tokens: { input: 5 } }),
+				inSession("z", { notionalCost: 4 }),
+			]).map((entry) => entry.sessionId),
+		).toEqual(["z", "d", "c", "b", "e"]);
+	});
+
+	it("keeps only the TOP_SESSIONS costliest", () => {
+		const rows = Array.from({ length: TOP_SESSIONS + 3 }, (_, i) =>
+			inSession(`s${i}`, { notionalCost: i }),
+		);
+		const top = sessions(rows);
+		expect(top).toHaveLength(TOP_SESSIONS);
+		expect(top[0]?.sessionId).toBe(`s${TOP_SESSIONS + 2}`);
+		expect(top.at(-1)?.sessionId).toBe("s3");
+	});
+
+	it("covers the same window as the daily buckets: rows outside its days are left out", () => {
+		expect(
+			sessions(
+				[
+					inSession("old", { timestamp: at(2026, 9, 16, 23) }),
+					inSession("first", { timestamp: at(2026, 9, 17, 0) }),
+					inSession("last", { timestamp: at(2026, 9, 19, 23) }),
+					inSession("future", { timestamp: at(2026, 9, 20, 0) }),
+				],
+				3,
+			).map((entry) => entry.sessionId),
+		).toEqual(["first", "last"]);
+	});
+
+	it("counts only a session's in-window responses, so a session that began before the window starts at its first one inside it", () => {
+		const [session] = sessions(
+			[
+				inSession("s1", { timestamp: at(2026, 9, 16, 9), notionalCost: 100 }),
+				inSession("s1", { timestamp: at(2026, 9, 18, 9), notionalCost: 1 }),
+			],
+			3,
+		);
+		expect(session?.responses).toBe(1);
+		expect(session?.notionalCost).toBe(1);
+		expect(session?.start).toBe(at(2026, 9, 18, 9).toISOString());
 	});
 });
 

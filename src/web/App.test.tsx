@@ -104,6 +104,27 @@ const PAYLOAD: UsagePayload = {
 			notionalCost: 1.25,
 		},
 	],
+	sessions: [
+		{
+			sessionId: "ses_main",
+			source: "claude",
+			project: "/home/me/code/app",
+			start: new Date(2026, 8, 1, 9, 5).toISOString(),
+			responses: 2,
+			tokens: 400,
+			notionalCost: 1.25,
+			models: [
+				{
+					provider: "p",
+					model: "alpha",
+					responses: 2,
+					tokens: 400,
+					unpricedTokens: 0,
+					notionalCost: 1.25,
+				},
+			],
+		},
+	],
 	breakdown: [
 		{
 			day: "2026-09-01",
@@ -199,6 +220,10 @@ describe("App", () => {
 				"table",
 			).textContent,
 		).toContain("code/app");
+		// The sessions table is fed this window's sessions.
+		const sessions = within(screen.getByRole("region", { name: "Sessions" }));
+		expect(sessions.getByRole("table").textContent).toContain("2026-09-01 09:05");
+		expect(sessions.getByRole("table").textContent).toContain("code/app");
 		// Nothing skipped, so no callout.
 		expect(screen.queryByRole("status")).toBeNull();
 	});
@@ -213,6 +238,7 @@ describe("App", () => {
 		"needs-pricing": (t) =>
 			within(t).getByRole("heading", { name: "Needs pricing" }),
 		projects: (t) => within(t).getByRole("heading", { name: "Projects" }),
+		sessions: (t) => within(t).getByRole("heading", { name: "Sessions" }),
 		efficiency: (t) => within(t).getByRole("heading", { name: "Efficiency" }),
 		skills: (t) => within(t).getByRole("heading", { name: "Skills" }),
 		latency: (t) =>
@@ -244,6 +270,7 @@ describe("App", () => {
 			"By model",
 			"Needs pricing",
 			"Projects",
+			"Sessions",
 			"Efficiency",
 			"Skills",
 			"Response latency",
@@ -656,6 +683,7 @@ function payloadFor(window: UsageWindow, cost: number): UsagePayload {
 		},
 		skills: { reportingResponses: 0, bySkill: [] },
 		projects: [],
+		sessions: [],
 		breakdown: [],
 		latency: { sources: [], byModel: [] },
 		planMonthlyPrice: null,

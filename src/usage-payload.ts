@@ -281,7 +281,7 @@ export interface UsagePayload {
 	/** Where the window's usage came from, largest notional cost first (myusage-gow.17). */
 	projects: ProjectTotals[];
 	/**
-	 * The window's usage per day, source and model, oldest day first, for the CSV export
+	 * The window's usage per day, source, provider and model, oldest day first, for the CSV export
 	 * (myusage-gow.18). Quiet days have no row, unlike `days`.
 	 */
 	breakdown: UsageRow[];

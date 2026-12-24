@@ -39,11 +39,13 @@ function renderSection(rows: UsageRow[]) {
 const section = () => screen.getByRole("region", { name: "Export" });
 
 describe("ExportSection", () => {
-	it("says the file is built here from the data on the page and goes nowhere", () => {
+	it("the note names the window, the row grain and that nothing is sent", () => {
 		renderSection([usageRow()]);
 		expect(screen.getByRole("heading", { name: "Export" })).toBeTruthy();
 		expect(section().textContent).toContain("Last 30 days");
-		expect(section().textContent).toContain("one row per day and model");
+		expect(section().textContent).toContain(
+			"one row per day, source, provider and model",
+		);
 		expect(section().textContent).toContain("nothing is sent anywhere");
 	});
 

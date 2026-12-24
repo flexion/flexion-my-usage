@@ -1,5 +1,5 @@
 // Export for the window: a Download CSV button that saves the usage on the page, one row per day,
-// source and model, as a file (ported from the forked dashboard's team cost export, for one
+// source, provider and model, as a file (ported from the forked dashboard's team cost export, for one
 // person). The file is built here, in the browser, from the data already loaded; saving it is the
 // `save` the page was given, and nothing is sent anywhere.
 import type { CSSProperties } from "react";
@@ -21,7 +21,7 @@ export function ExportSection({
 	windowLabel,
 	save,
 }: {
-	/** The window's usage per day, source and model, as the data route sends it. */
+	/** The window's usage per day, source, provider and model, as the data route sends it. */
 	rows: UsageRow[];
 	filename: string;
 	windowLabel: string;
@@ -35,7 +35,7 @@ export function ExportSection({
 			) : (
 				<>
 					<p style={NOTE}>
-						{windowLabel}: one row per day and model, with its source, provider,
+						{windowLabel}: one row per day, source, provider and model, with its
 						responses, the five token counts and notional cost. The file is
 						built in this page from the data above, so nothing is sent anywhere.
 					</p>

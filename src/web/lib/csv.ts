@@ -1,12 +1,12 @@
 // The CSV export's text (myusage-gow.18), ported from the forked dashboard's team cost export for
-// one person: one row per day, source and model. Plain data in, plain text out - the download
+// one person: one row per day, source, provider and model. Plain data in, plain text out - the download
 // itself (a Blob and a link) is saveFile.ts's, so everything that decides what the file says is
 // here and tested.
 import type { DayBucket, UsageRow } from "../../usage-payload";
 import type { UsageWindow } from "../../usage-window";
 
 /** The columns, in order. Snake case with units, so a spreadsheet's column names read plainly. */
-export const USAGE_CSV_HEADER = [
+const USAGE_CSV_HEADER = [
 	"date",
 	"source",
 	"provider",
@@ -72,11 +72,11 @@ export function usageCsv(rows: UsageRow[]): string {
 	return `${lines.join("\r\n")}\r\n`;
 }
 
-/** The download's name: the window and the days it spans, e.g. my-usage-30d-2026-08-03-to-2026-09-01.csv. */
+/**
+ * The download's name: the window and the days it spans, e.g.
+ * my-usage-30d-2026-08-03-to-2026-09-01.csv. `days` is never empty: aggregateDaily always returns
+ * the whole window, quiet days included.
+ */
 export function csvFilename(window: UsageWindow, days: DayBucket[]): string {
-	const first = days[0];
-	const last = days.at(-1);
-	return first === undefined || last === undefined
-		? `my-usage-${window}.csv`
-		: `my-usage-${window}-${first.day}-to-${last.day}.csv`;
+	return `my-usage-${window}-${days[0]?.day}-to-${days.at(-1)?.day}.csv`;
 }

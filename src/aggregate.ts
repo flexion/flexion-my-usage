@@ -297,7 +297,7 @@ export function aggregateProjects(
 }
 
 /**
- * Responses, the five token buckets and notional cost per day, source and model over the same
+ * Responses, the five token buckets and notional cost per day, source, provider and model over the same
  * rolling window `aggregateDaily` covers, for the CSV export (myusage-gow.18). Summed over its
  * rows these match the daily buckets' totals. Ordered by day (oldest first), then source,
  * provider and model, so an export of the same data is the same file.

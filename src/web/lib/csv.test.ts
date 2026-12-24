@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { DayBucket, UsageRow } from "../../usage-payload";
-import { csvCell, csvFilename, USAGE_CSV_HEADER, usageCsv } from "./csv";
+import { csvCell, csvFilename, usageCsv } from "./csv";
 
 const usageRow = (over: Partial<UsageRow> = {}): UsageRow => ({
 	day: "2026-09-01",
@@ -93,22 +93,27 @@ describe("csvCell", () => {
 	});
 });
 
+// The columns again, written out here rather than read from csv.ts, so the tests below index
+// by name against a header the file itself doesn't get to define.
+const COLUMNS = [
+	"date",
+	"source",
+	"provider",
+	"model",
+	"responses",
+	"input_tokens",
+	"output_tokens",
+	"cache_read_tokens",
+	"cache_write_tokens",
+	"reasoning_tokens",
+	"notional_cost_usd",
+] as const;
+
 describe("usageCsv", () => {
 	it("starts with the header: date, source, provider, model, responses, the five token buckets, then notional cost", () => {
-		expect(USAGE_CSV_HEADER).toEqual([
-			"date",
-			"source",
-			"provider",
-			"model",
-			"responses",
-			"input_tokens",
-			"output_tokens",
-			"cache_read_tokens",
-			"cache_write_tokens",
-			"reasoning_tokens",
-			"notional_cost_usd",
-		]);
-		expect(usageCsv([])).toBe(`${USAGE_CSV_HEADER.join(",")}\r\n`);
+		expect(usageCsv([])).toBe(
+			"date,source,provider,model,responses,input_tokens,output_tokens,cache_read_tokens,cache_write_tokens,reasoning_tokens,notional_cost_usd\r\n",
+		);
 	});
 
 	it("writes one CRLF-terminated line per row, in the header's column order", () => {
@@ -132,7 +137,7 @@ describe("usageCsv", () => {
 		expect(text.endsWith("\r\n")).toBe(true);
 		expect(text.replace(/\r\n/g, "")).not.toMatch(/[\r\n]/);
 		expect(parseCsv(text)).toEqual([
-			[...USAGE_CSV_HEADER],
+			[...COLUMNS],
 			[
 				"2026-09-01",
 				"claude",
@@ -175,7 +180,7 @@ describe("usageCsv", () => {
 			"'-x",
 			"'=cmd|' /C calc'!A0",
 		]);
-		expect(parseCsv(text)[1]).toHaveLength(USAGE_CSV_HEADER.length);
+		expect(parseCsv(text)[1]).toHaveLength(COLUMNS.length);
 	});
 
 	it("keeps a cost to six places, so a floating sum doesn't print as 0.30000000000000004", () => {
@@ -204,11 +209,8 @@ describe("usageCsv", () => {
 			}),
 		];
 		const body = parseCsv(usageCsv(rows)).slice(1);
-		const column = (name: (typeof USAGE_CSV_HEADER)[number]) =>
-			body.reduce(
-				(n, line) => n + Number(line[USAGE_CSV_HEADER.indexOf(name)]),
-				0,
-			);
+		const column = (name: (typeof COLUMNS)[number]) =>
+			body.reduce((n, line) => n + Number(line[COLUMNS.indexOf(name)]), 0);
 		expect(body).toHaveLength(rows.length);
 		expect(column("responses")).toBe(6);
 		expect(column("input_tokens")).toBe(5);
@@ -234,9 +236,5 @@ describe("csvFilename", () => {
 		expect(csvFilename("mtd", [day("2026-09-01")])).toBe(
 			"my-usage-mtd-2026-09-01-to-2026-09-01.csv",
 		);
-	});
-
-	it("names just the window for no days", () => {
-		expect(csvFilename("7d", [])).toBe("my-usage-7d.csv");
 	});
 });

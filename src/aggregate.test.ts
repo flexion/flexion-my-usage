@@ -1092,6 +1092,14 @@ describe("aggregateBreakdown", () => {
 		]);
 	});
 
+	it("orders a day's rows by source whatever order they arrived in", () => {
+		const out = breakdown([
+			pricedRow({ source: "codex" }),
+			pricedRow({ source: "claude" }),
+		]);
+		expect(out.map((r) => r.source)).toEqual(["claude", "codex"]);
+	});
+
 	it("orders by day, oldest first, then source, provider and model; quiet days have no row", () => {
 		const out = breakdown([
 			pricedRow({ timestamp: at(2026, 9, 19), model: "b" }),

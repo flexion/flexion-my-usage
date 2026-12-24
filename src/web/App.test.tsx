@@ -491,8 +491,8 @@ describe("App", () => {
 		]);
 	});
 
-	it("exports the window that is picked, not the one the page opened on", async () => {
-		const saved: string[] = [];
+	it("exports the window that is picked: its rows and a filename naming it, not the window the page opened on", async () => {
+		const saved: { filename: string; text: string }[] = [];
 		const load = async (window: UsageWindow) => ({
 			...PAYLOAD,
 			breakdown: [
@@ -502,15 +502,21 @@ describe("App", () => {
 				},
 			],
 		});
-		render(<App save={(_, text) => saved.push(text)} load={load} />);
+		render(
+			<App
+				save={(filename, text) => saved.push({ filename, text })}
+				load={load}
+			/>,
+		);
 		fireEvent.click(screen.getByRole("button", { name: "7 days" }));
 		await waitFor(() =>
 			expect(screen.getByRole("button", { name: "Download CSV" })).toBeTruthy(),
 		);
 		fireEvent.click(screen.getByRole("button", { name: "Download CSV" }));
 		expect(saved).toHaveLength(1);
-		expect(saved[0]).toContain(",m-7d,");
-		expect(saved[0]).not.toContain(",m-30d,");
+		expect(saved[0]?.filename).toMatch(/^my-usage-7d-/);
+		expect(saved[0]?.text).toContain(",m-7d,");
+		expect(saved[0]?.text).not.toContain(",m-30d,");
 	});
 
 	it("a failed load shows the error and a hint instead of the dashboard", async () => {

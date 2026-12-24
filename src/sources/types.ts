@@ -15,6 +15,13 @@ export interface NormalizedUsageRow {
 	/** Stable per-response id, used as the idempotency key. */
 	messageId: string;
 	/**
+	 * How long the response took to arrive, in milliseconds; absent when the source cannot say.
+	 * Sources measure it differently (opencode: creation to completion; Claude Code: from the
+	 * prompt or tool result before it to the response's last line), so it is absent rather than
+	 * 0 when unknown, and never zero or negative.
+	 */
+	durationMs?: number;
+	/**
 	 * Set by a source whose usage has no separate reasoning count (Claude Code counts thinking
 	 * tokens inside `output`), so `tokens.reasoning` is 0 because the split is unknown, not
 	 * because the model did not reason. Absent for sources that report reasoning separately.

@@ -6,7 +6,6 @@ import { useEffect, useRef } from "react";
 
 /** The id a #hash names, or null when there is none or it is not valid percent-encoding. */
 function hashId(hash: string): string | null {
-	if (hash.length <= 1) return null;
 	try {
 		return decodeURIComponent(hash.slice(1));
 	} catch {

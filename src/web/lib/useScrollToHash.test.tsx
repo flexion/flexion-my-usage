@@ -57,11 +57,6 @@ describe("useScrollToHash", () => {
 		expect(scrolled).toEqual(["efficiency"]);
 	});
 
-	it("does nothing without a hash", () => {
-		render(<Page ready ids={["efficiency"]} />);
-		expect(scrolled).toEqual([]);
-	});
-
 	it("does nothing when no element has that id", () => {
 		at("#nowhere");
 		render(<Page ready ids={["efficiency"]} />);

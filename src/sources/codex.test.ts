@@ -244,21 +244,24 @@ describe("codexSource.discover", () => {
 		expect(handles.every((h) => h.source === codexSource.name)).toBe(true);
 	});
 
-	it("does not follow a symlink, to a rollout or to a directory", async () => {
-		const home = await isolatedHome();
-		vi.stubEnv("CODEX_HOME", home);
-		const real = await writeRollout(home, "real", [], "2026/03/04");
-		const day = join(home, "sessions", "2026", "03", "04");
-		await symlink(real, join(day, "rollout-2026-03-04T05-06-07-link.jsonl"));
-		await symlink(
-			join(home, "sessions", "2026", "03"),
-			join(home, "sessions", "2026", "loop"),
-		);
+	it.skipIf(process.platform === "win32")(
+		"does not follow a symlink, to a rollout or to a directory",
+		async () => {
+			const home = await isolatedHome();
+			vi.stubEnv("CODEX_HOME", home);
+			const real = await writeRollout(home, "real", [], "2026/03/04");
+			const day = join(home, "sessions", "2026", "03", "04");
+			await symlink(real, join(day, "rollout-2026-03-04T05-06-07-link.jsonl"));
+			await symlink(
+				join(home, "sessions", "2026", "03"),
+				join(home, "sessions", "2026", "loop"),
+			);
 
-		const handles = await codexSource.discover();
+			const handles = await codexSource.discover();
 
-		expect(handles).toEqual([{ source: "codex", path: real }]);
-	});
+			expect(handles).toEqual([{ source: "codex", path: real }]);
+		},
+	);
 
 	it("finds a compressed rollout, rollout-*.jsonl.zst", async () => {
 		const home = await isolatedHome();
@@ -754,7 +757,7 @@ describe("codexSource.read: rollouts without token_usage_record (older Codex)", 
 		// included, rewritten with the time of the fork.
 		const fork = [
 			sessionMeta({ id: "fork" }, "2026-03-05T00:00:00.000Z"),
-			sessionMeta(),
+			sessionMeta({}, "2026-03-05T00:00:00.500Z"),
 			turnContext(),
 			tokenCount(first, first, "2026-03-05T00:00:01.000Z"),
 			tokenCount(first, total, "2026-03-05T00:00:02.000Z"),
@@ -785,7 +788,7 @@ describe("codexSource.read: rollouts without token_usage_record (older Codex)", 
 		expect(dedupeRows([...a, ...b])).toHaveLength(2);
 	});
 
-	it("builds the id from the session, usage and model, not from the line's time", async () => {
+	it("builds the id from the session, running total and model, not from the line's time", async () => {
 		const only = usage();
 		const at = (timestamp: string, model: string) => [
 			sessionMeta(),
@@ -928,7 +931,10 @@ describe("codexSource.read: pairing a token_usage_record with its token_count", 
 		]);
 
 		expect(rows).toHaveLength(2);
-		expect(rows.every((row) => row.messageId.startsWith("legacy:"))).toBe(true);
+		expect(rows.map((row) => row.timestamp)).toEqual([
+			new Date("2026-03-04T05:06:08.000Z"),
+			new Date("2026-03-04T05:06:09.000Z"),
+		]);
 	});
 
 	it("falls back to the token_count when the record has no usage", async () => {
@@ -945,7 +951,7 @@ describe("codexSource.read: pairing a token_usage_record with its token_count", 
 		]);
 
 		expect(rows).toHaveLength(1);
-		expect(rows[0]?.messageId.startsWith("legacy:")).toBe(true);
+		expect(rows.map((row) => row.timestamp)).toEqual([new Date(TS)]);
 	});
 
 	it("does not let a token_count without info use up the pairing", async () => {
@@ -999,6 +1005,39 @@ describe("codexSource.read: pairing a token_usage_record with its token_count", 
 		]);
 
 		expect(rows.map((row) => row.messageId)).toEqual(["resp_1", "resp_2"]);
+	});
+
+	it("keeps a count with a new total and no record of its own after a record whose count repeated the thread total", async () => {
+		const second = usage({ input_tokens: 2000, total_tokens: 2050 });
+		const both = usage({
+			input_tokens: 3000,
+			cached_input_tokens: 800,
+			total_tokens: 3050,
+		});
+
+		const rows = await readLines([
+			sessionMeta(),
+			turnContext(),
+			record({ id: "resp_1", usage: fresh, thread: total }),
+			tokenCount(fresh, total, "2026-03-04T05:06:07.100Z"),
+			// A rollout resumed by an older Codex: a count with no record of its own.
+			tokenCount(second, both, "2026-03-04T05:06:09.000Z"),
+		]);
+
+		expect(rows).toHaveLength(2);
+		expect(rows[0]?.messageId).toBe("resp_1");
+		expect(rows[1]?.timestamp).toEqual(new Date("2026-03-04T05:06:09.000Z"));
+	});
+
+	it("pairs a record that has no thread total with the next count", async () => {
+		const rows = await readLines([
+			sessionMeta(),
+			turnContext(),
+			recordWithoutTotal({ id: "resp_1", usage: fresh, thread: total }),
+			tokenCount(fresh, total),
+		]);
+
+		expect(rows.map((row) => row.messageId)).toEqual(["resp_1"]);
 	});
 
 	it("does not take a thread total off a record that produced no row", async () => {

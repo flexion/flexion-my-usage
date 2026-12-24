@@ -32,7 +32,7 @@ import type { NormalizedUsageRow, SourceHandle, UsageSource } from "./types.js";
 //                       total, which it repeats). A rollout from before token_usage_record
 //                       existed has only these, and no response id: the row's id is then built
 //                       from the thread (the latest session_meta before the line), the running
-//                       total, the latest response's usage and the model. The line's timestamp is
+//                       total and the model. The line's timestamp is
 //                       left out on purpose: a fork copies the parent's lines, session_meta
 //                       included, with fresh timestamps, so the copy gets the parent's id, while
 //                       another thread with the same usage gets its own. Within a thread the id
@@ -232,6 +232,9 @@ export const codexSource = {
 		let scope = context.sessionId;
 		// Whether the last token_usage_record that produced a row has not yet met its token_count.
 		let awaitingCount = false;
+		// The thread total the pending record carries, whose count repeats it; undefined when the
+		// record has none, and then only its position pairs it with its count.
+		let pendingTotal: string | undefined;
 		for (const record of records) {
 			const payload = asRecord(record.payload);
 			if (!payload) continue;
@@ -256,7 +259,8 @@ export const codexSource = {
 				// A record that produced no row leaves its token_count to be read as a legacy one.
 				awaitingCount = row !== undefined;
 				const thread = asRecord(payload.thread_token_usage);
-				if (row && thread) totals.add(totalKey(thread));
+				pendingTotal = row && thread ? totalKey(thread) : undefined;
+				if (pendingTotal) totals.add(pendingTotal);
 			} else if (
 				record.type === "event_msg" &&
 				payload.type === "token_count"
@@ -266,9 +270,13 @@ export const codexSource = {
 				const last = asRecord(info?.last_token_usage);
 				if (!total || !last) continue;
 				const key = totalKey(total);
-				// A total already seen is the same response written again; it is not the count a
-				// pending record is waiting for.
-				if (totals.has(key)) continue;
+				// A total already seen is the same response written again. It is the count a pending
+				// record is waiting for only when it repeats that record's own thread total; any
+				// other seen total is a stale repeat and leaves the pairing open.
+				if (totals.has(key)) {
+					if (key === pendingTotal) awaitingCount = false;
+					continue;
+				}
 				totals.add(key);
 				if (awaitingCount) {
 					awaitingCount = false;
@@ -277,7 +285,7 @@ export const codexSource = {
 				keep(
 					parseRow(
 						context,
-						`legacy:${scope}:${key}:${totalKey(last)}:${model}`,
+						`legacy:${scope}:${key}:${model}`,
 						model,
 						record,
 						last,

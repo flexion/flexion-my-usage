@@ -23,15 +23,21 @@ import type { NormalizedUsageRow, SourceHandle, UsageSource } from "./types.js";
 //   token_usage_record  one per completed response: payload.response_id (the Responses API
 //                       response id), payload.model, and payload.usage, that response's own
 //                       usage. `turn_token_usage` and `thread_token_usage` beside it are running
-//                       totals and are not read.
+//                       totals; only the latter is read, to recognize the token_count that
+//                       repeats it.
 //   event_msg           with payload.type "token_count": payload.info.last_token_usage is the
 //                       latest response's usage and info.total_token_usage the running total.
 //                       Every response writes one right after its token_usage_record, so it is
-//                       skipped there. A rollout from before token_usage_record existed has only
-//                       these, and no response id: the row's id is then built from the line's
-//                       timestamp and the running total, which is stable across a copy of the
-//                       rollout and unique within a thread because the total only grows.
-//                       A token_count written again with the same total is the same response.
+//                       skipped there, paired by position (and by the record's thread_token_usage
+//                       total, which it repeats). A rollout from before token_usage_record
+//                       existed has only these, and no response id: the row's id is then built
+//                       from the thread (the latest session_meta before the line), the running
+//                       total, the latest response's usage and the model. The line's timestamp is
+//                       left out on purpose: a fork copies the parent's lines, session_meta
+//                       included, with fresh timestamps, so the copy gets the parent's id, while
+//                       another thread with the same usage gets its own. Within a thread the id
+//                       is unique because the total only grows. A token_count written again with
+//                       the same total is the same response.
 //
 // A usage object is { input_tokens, cached_input_tokens, cache_write_input_tokens, output_tokens,
 // reasoning_output_tokens, total_tokens }. Unlike opencode's buckets these overlap: input_tokens
@@ -213,52 +219,65 @@ export const codexSource = {
 		const keep = (row: NormalizedUsageRow | undefined) => {
 			const seen = row && byMessageId.get(row.messageId);
 			// Of a response written more than once, usage only grows as it streams: keep the fullest.
+			// Reasoning counts as output here; dedupeRows compares the plain output only, so across
+			// files it can keep a different copy of a response that grew only in reasoning.
 			if (row && (!seen || tokenTotal(row) > tokenTotal(seen))) {
 				byMessageId.set(row.messageId, row);
 			}
 		};
 		const totals = new Set<string>();
 		let model: string | undefined;
-		// Whether the last token_usage_record has not yet met its own token_count.
+		// The thread a line belongs to: the latest session_meta before it. A fork copies its
+		// parent's session_meta along with the lines, so copies share the parent's scope.
+		let scope = context.sessionId;
+		// Whether the last token_usage_record that produced a row has not yet met its token_count.
 		let awaitingCount = false;
 		for (const record of records) {
 			const payload = asRecord(record.payload);
 			if (!payload) continue;
-			if (record.type === "turn_context") {
+			if (record.type === "session_meta") {
+				scope = text(payload.id) ?? scope;
+			} else if (record.type === "turn_context") {
 				model = text(payload.model) ?? model;
 			} else if (record.type === "token_usage_record") {
-				awaitingCount = true;
 				const responseId = text(payload.response_id);
 				const usage = asRecord(payload.usage);
-				if (responseId && usage) {
-					keep(
-						parseRow(
-							context,
-							responseId,
-							text(payload.model) ?? model,
-							record,
-							usage,
-						),
-					);
-				}
+				const row =
+					responseId && usage
+						? parseRow(
+								context,
+								responseId,
+								text(payload.model) ?? model,
+								record,
+								usage,
+							)
+						: undefined;
+				keep(row);
+				// A record that produced no row leaves its token_count to be read as a legacy one.
+				awaitingCount = row !== undefined;
+				const thread = asRecord(payload.thread_token_usage);
+				if (row && thread) totals.add(totalKey(thread));
 			} else if (
 				record.type === "event_msg" &&
 				payload.type === "token_count"
 			) {
-				const paired = awaitingCount;
-				awaitingCount = false;
 				const info = asRecord(payload.info);
 				const total = asRecord(info?.total_token_usage);
 				const last = asRecord(info?.last_token_usage);
 				if (!total || !last) continue;
 				const key = totalKey(total);
-				const repeat = paired || totals.has(key);
+				// A total already seen is the same response written again; it is not the count a
+				// pending record is waiting for.
+				if (totals.has(key)) continue;
 				totals.add(key);
-				if (repeat) continue;
+				if (awaitingCount) {
+					awaitingCount = false;
+					continue;
+				}
 				keep(
 					parseRow(
 						context,
-						`legacy:${text(record.timestamp)}:${key}`,
+						`legacy:${scope}:${key}:${totalKey(last)}:${model}`,
 						model,
 						record,
 						last,

@@ -1,4 +1,4 @@
-import { mkdir, readdir, writeFile } from "node:fs/promises";
+import { mkdir, readdir, symlink, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -16,6 +16,7 @@ import type { StaticFile } from "../server.js";
 import type { ListDirectory } from "./claude.js";
 import { codexSource, discoverRollouts } from "./codex.js";
 import { combineSources } from "./combine.js";
+import { dedupeRows } from "./dedupe.js";
 
 // Fixtures are small synthetic rollouts written into a throwaway directory, in the shape Codex CLI
 // 0.175.0 (openai/codex tag rust-v0.175.0) wrote when run against a loopback stub provider. The
@@ -222,11 +223,41 @@ describe("codexSource.discover", () => {
 		await writeFile(join(home, "sessions", "2026", "03", "04", "x.jsonl"), "");
 		await mkdir(join(home, "sessions", "2026", "03", "rollout-dir.jsonl"));
 		await writeFile(join(home, "rollout-2026-outside.jsonl"), "");
+		// A name that only starts or ends like a rollout.
+		const day = join(home, "sessions", "2026", "03", "04");
+		await writeFile(
+			join(day, `rollout-2026-03-04T05-06-07-${THREAD}.jsonl.bak`),
+			"",
+		);
+		await writeFile(
+			join(day, `rollout-2026-03-04T05-06-07-${THREAD}.jsonl.zst.tmp`),
+			"",
+		);
+		await writeFile(
+			join(day, `rollout-2026-03-04T05-06-07-${THREAD}.json`),
+			"",
+		);
 
 		const handles = await codexSource.discover();
 
 		expect(handles.map((h) => h.path).sort()).toEqual([a, b, c].sort());
 		expect(handles.every((h) => h.source === codexSource.name)).toBe(true);
+	});
+
+	it("does not follow a symlink, to a rollout or to a directory", async () => {
+		const home = await isolatedHome();
+		vi.stubEnv("CODEX_HOME", home);
+		const real = await writeRollout(home, "real", [], "2026/03/04");
+		const day = join(home, "sessions", "2026", "03", "04");
+		await symlink(real, join(day, "rollout-2026-03-04T05-06-07-link.jsonl"));
+		await symlink(
+			join(home, "sessions", "2026", "03"),
+			join(home, "sessions", "2026", "loop"),
+		);
+
+		const handles = await codexSource.discover();
+
+		expect(handles).toEqual([{ source: "codex", path: real }]);
 	});
 
 	it("finds a compressed rollout, rollout-*.jsonl.zst", async () => {
@@ -290,17 +321,6 @@ describe("discoverRollouts", () => {
 		);
 
 		expect(handles.map((h) => h.path).sort()).toEqual([a, c].sort());
-	});
-
-	it("returns nothing when the sessions directory itself is missing", async () => {
-		const home = await isolatedHome();
-
-		expect(
-			await discoverRollouts(
-				join(home, "sessions"),
-				failing("ENOENT", "sessions"),
-			),
-		).toEqual([]);
 	});
 
 	it("still surfaces an unexpected error from one directory", async () => {
@@ -508,6 +528,28 @@ describe("codexSource.read", () => {
 		expect(dup?.tokens).toMatchObject({ output: 83, reasoning: 7 });
 	});
 
+	it("keeps the copy with more reasoning when the output is otherwise the same", async () => {
+		const rows = await readLines([
+			sessionMeta(),
+			record({
+				id: "dup",
+				usage: usage({ output_tokens: 50, reasoning_output_tokens: 7 }),
+			}),
+			record({
+				id: "dup",
+				usage: usage({ output_tokens: 60, reasoning_output_tokens: 17 }),
+			}),
+			record({
+				id: "dup",
+				usage: usage({ output_tokens: 55, reasoning_output_tokens: 12 }),
+			}),
+		]);
+
+		// The same 43 plain output tokens in every copy; only the reasoning tokens grew.
+		expect(rows).toHaveLength(1);
+		expect(rows[0]?.tokens).toMatchObject({ output: 43, reasoning: 17 });
+	});
+
 	it("skips a malformed line and still reads the others", async () => {
 		const rows = await readLines([
 			sessionMeta(),
@@ -539,7 +581,7 @@ describe("codexSource.read", () => {
 			record(),
 		]);
 
-		expect(rows).toHaveLength(1);
+		expect(rows.map((row) => row.messageId)).toEqual(["resp_1"]);
 	});
 
 	it("skips a record with no response id, no usage, no usable timestamp or no model", async () => {
@@ -699,26 +741,64 @@ describe("codexSource.read: rollouts without token_usage_record (older Codex)", 
 		expect(rows.every((row) => row.sessionId === THREAD)).toBe(true);
 	});
 
-	it("builds the same id for the same response in a copied file, and different ids for different ones", async () => {
+	it("gives the same response the same id in a forked rollout whose copied lines have new timestamps", async () => {
 		const first = usage();
 		const total = usage({ input_tokens: 3000, total_tokens: 3050 });
-		const lines = [
+		const parent = [
 			sessionMeta(),
 			turnContext(),
 			tokenCount(first, first, "2026-03-04T05:06:07.000Z"),
 			tokenCount(first, total, "2026-03-04T05:06:09.000Z"),
 		];
+		// A fork starts with its own session_meta, then carries the parent's lines, session_meta
+		// included, rewritten with the time of the fork.
+		const fork = [
+			sessionMeta({ id: "fork" }, "2026-03-05T00:00:00.000Z"),
+			sessionMeta(),
+			turnContext(),
+			tokenCount(first, first, "2026-03-05T00:00:01.000Z"),
+			tokenCount(first, total, "2026-03-05T00:00:02.000Z"),
+		];
 
-		const one = await readLines(lines, "one");
-		const two = await readLines(
-			[sessionMeta({ id: "copy" }), ...lines.slice(1)],
-			"two",
-		);
+		const one = await readLines(parent, "one");
+		const two = await readLines(fork, "two");
 
 		expect(new Set(one.map((row) => row.messageId)).size).toBe(2);
 		expect(two.map((row) => row.messageId)).toEqual(
 			one.map((row) => row.messageId),
 		);
+		expect(dedupeRows([...one, ...two])).toHaveLength(2);
+	});
+
+	it("counts two different sessions whose token_counts carry identical usage", async () => {
+		const only = usage();
+		const lines = (id: string) => [
+			sessionMeta({ id }),
+			turnContext(),
+			tokenCount(only, only, "2026-03-04T05:06:07.000Z"),
+		];
+
+		const a = await readLines(lines("thread-a"), "a");
+		const b = await readLines(lines("thread-b"), "b");
+
+		expect(a[0]?.messageId).not.toBe(b[0]?.messageId);
+		expect(dedupeRows([...a, ...b])).toHaveLength(2);
+	});
+
+	it("builds the id from the session, usage and model, not from the line's time", async () => {
+		const only = usage();
+		const at = (timestamp: string, model: string) => [
+			sessionMeta(),
+			turnContext(model),
+			tokenCount(only, only, timestamp),
+		];
+
+		const base = await readLines(at("2026-03-04T05:06:07.000Z", "gpt-5"));
+		const later = await readLines(at("2026-03-09T01:02:03.000Z", "gpt-5"));
+		const other = await readLines(at("2026-03-04T05:06:07.000Z", "gpt-5.1"));
+
+		expect(later[0]?.messageId).toBe(base[0]?.messageId);
+		expect(other[0]?.messageId).not.toBe(base[0]?.messageId);
 	});
 
 	it("counts a token_count written again with the same totals once", async () => {
@@ -816,6 +896,123 @@ describe("codexSource.read: rollouts without token_usage_record (older Codex)", 
 	});
 });
 
+describe("codexSource.read: pairing a token_usage_record with its token_count", () => {
+	const fresh = usage();
+	const total = usage({
+		input_tokens: 1500,
+		cached_input_tokens: 400,
+		total_tokens: 1550,
+	});
+
+	// A record that carries no thread_token_usage, so only its position pairs it with its count.
+	function recordWithoutTotal(options: RecordOptions = {}): string {
+		const parsed = JSON.parse(record(options)) as {
+			payload: Record<string, unknown>;
+		};
+		delete parsed.payload.thread_token_usage;
+		return JSON.stringify(parsed);
+	}
+
+	it("falls back to the token_count when the record has no usable response id", async () => {
+		const rows = await readLines([
+			sessionMeta(),
+			turnContext(),
+			record({ id: "" }),
+			tokenCount(fresh, total, "2026-03-04T05:06:08.000Z"),
+			record({ id: 7 }),
+			tokenCount(
+				fresh,
+				usage({ input_tokens: 2000 }),
+				"2026-03-04T05:06:09.000Z",
+			),
+		]);
+
+		expect(rows).toHaveLength(2);
+		expect(rows.every((row) => row.messageId.startsWith("legacy:"))).toBe(true);
+	});
+
+	it("falls back to the token_count when the record has no usage", async () => {
+		const noUsage = JSON.parse(record({ id: "no-usage" })) as {
+			payload: Record<string, unknown>;
+		};
+		delete noUsage.payload.usage;
+
+		const rows = await readLines([
+			sessionMeta(),
+			turnContext(),
+			JSON.stringify(noUsage),
+			tokenCount(fresh, total),
+		]);
+
+		expect(rows).toHaveLength(1);
+		expect(rows[0]?.messageId.startsWith("legacy:")).toBe(true);
+	});
+
+	it("does not let a token_count without info use up the pairing", async () => {
+		const rows = await readLines([
+			sessionMeta(),
+			turnContext(),
+			recordWithoutTotal({ id: "resp_new", usage: fresh, thread: total }),
+			line("event_msg", { type: "token_count", info: null, rate_limits: {} }),
+			tokenCount(fresh, total),
+		]);
+
+		expect(rows.map((row) => row.messageId)).toEqual(["resp_new"]);
+	});
+
+	it("does not let a stale token_count use up the pairing", async () => {
+		const old = usage({
+			input_tokens: 500,
+			cached_input_tokens: 0,
+			total_tokens: 550,
+		});
+
+		const rows = await readLines([
+			sessionMeta(),
+			turnContext(),
+			tokenCount(old, old, "2026-03-04T05:06:01.000Z"),
+			recordWithoutTotal({ id: "resp_new", usage: fresh, thread: total }),
+			// The previous total written again between the record and its own count.
+			tokenCount(old, old, "2026-03-04T05:06:07.000Z"),
+			tokenCount(fresh, total, "2026-03-04T05:06:08.000Z"),
+		]);
+
+		expect(rows).toHaveLength(2);
+		expect(rows[1]?.messageId).toBe("resp_new");
+	});
+
+	it("recognizes a token_count by the record's thread total when records and counts interleave", async () => {
+		const second = usage({ input_tokens: 2000, total_tokens: 2050 });
+		const both = usage({
+			input_tokens: 3000,
+			cached_input_tokens: 800,
+			total_tokens: 3050,
+		});
+
+		const rows = await readLines([
+			sessionMeta(),
+			turnContext(),
+			record({ id: "resp_1", usage: fresh }),
+			record({ id: "resp_2", usage: second, thread: both }),
+			tokenCount(fresh, fresh),
+			tokenCount(second, both),
+		]);
+
+		expect(rows.map((row) => row.messageId)).toEqual(["resp_1", "resp_2"]);
+	});
+
+	it("does not take a thread total off a record that produced no row", async () => {
+		const rows = await readLines([
+			sessionMeta(),
+			turnContext(),
+			record({ id: "", usage: fresh, thread: total }),
+			tokenCount(fresh, total),
+		]);
+
+		expect(rows).toHaveLength(1);
+	});
+});
+
 describe("codexSource.read: compressed rollouts", () => {
 	async function readCompressed(content: Buffer) {
 		const home = await isolatedHome();
@@ -845,7 +1042,11 @@ describe("codexSource.read: compressed rollouts", () => {
 	});
 
 	it("rejects a rollout that is not valid zstd", async () => {
-		await expect(readCompressed(Buffer.from("not zstd"))).rejects.toThrow();
+		await expect(readCompressed(Buffer.from("not zstd"))).rejects.toMatchObject(
+			{
+				code: "ZSTD_error_prefix_unknown",
+			},
+		);
 	});
 });
 

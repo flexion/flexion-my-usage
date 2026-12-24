@@ -148,8 +148,9 @@ export function DistributionSection({
 							color: "var(--color-text-subtle)",
 						}}
 					>
-						{dist.activeDays} {dist.activeDays === 1 ? "day" : "days"} with
-						usage; days with none are left out.
+						{dist.activeDays} {dist.activeDays === 1 ? "day" : "days"} with{" "}
+						{metric === "tokens" ? "usage" : "a cost"}; days with none are left
+						out.
 					</p>
 					<ResponsiveContainer
 						width="100%"
@@ -180,28 +181,46 @@ export function DistributionSection({
 									fontSize={11}
 								/>
 							</Bar>
-							<ReferenceLine
-								x={dist.medianBin}
-								stroke={CHART_COLORS.selected}
-								strokeDasharray="4 3"
-								label={{
-									value: "Median",
-									position: "top",
-									fill: CHART_COLORS.selected,
-									fontSize: 11,
-								}}
-							/>
-							<ReferenceLine
-								x={dist.p90Bin}
-								stroke={P90_COLOR}
-								strokeDasharray="4 3"
-								label={{
-									value: "p90",
-									position: "top",
-									fill: P90_COLOR,
-									fontSize: 11,
-								}}
-							/>
+							{dist.medianBin === dist.p90Bin ? (
+								// One mark, not two stacked on the same line with their labels
+								// printed over each other (always so with a single active day).
+								<ReferenceLine
+									x={dist.medianBin}
+									stroke={CHART_COLORS.selected}
+									strokeDasharray="4 3"
+									label={{
+										value: "Median + p90",
+										position: "top",
+										fill: CHART_COLORS.selected,
+										fontSize: 11,
+									}}
+								/>
+							) : (
+								<>
+									<ReferenceLine
+										x={dist.medianBin}
+										stroke={CHART_COLORS.selected}
+										strokeDasharray="4 3"
+										label={{
+											value: "Median",
+											position: "top",
+											fill: CHART_COLORS.selected,
+											fontSize: 11,
+										}}
+									/>
+									<ReferenceLine
+										x={dist.p90Bin}
+										stroke={P90_COLOR}
+										strokeDasharray="4 3"
+										label={{
+											value: "p90",
+											position: "top",
+											fill: P90_COLOR,
+											fontSize: 11,
+										}}
+									/>
+								</>
+							)}
 						</BarChart>
 					</ResponsiveContainer>
 				</>

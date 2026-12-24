@@ -53,19 +53,18 @@ export function percentile(sorted: number[], p: number): number {
 export function dayDistribution(
 	days: DayBucket[],
 	metric: Metric,
-	maxBins: number = MAX_BINS,
 ): Distribution | null {
 	const active = days
 		.map((d) => ({
 			day: d.day,
 			value: metric === "tokens" ? d.tokens : d.notionalCost,
 		}))
-		.filter((d) => Number.isFinite(d.value) && d.value > 0);
+		.filter((d) => d.value > 0);
 	if (active.length === 0) return null;
 
 	const sorted = active.map((d) => d.value).sort((a, b) => a - b);
 	const max = sorted[sorted.length - 1] as number;
-	const binCount = Math.min(maxBins, active.length);
+	const binCount = Math.min(MAX_BINS, active.length);
 	const width = max / binCount;
 	const binOf = (value: number) =>
 		Math.min(binCount - 1, Math.floor(value / width));

@@ -44,12 +44,11 @@ describe("dayDistribution", () => {
 		expect(dist?.p90).toBeCloseTo(9.1, 10);
 	});
 
-	it("reads tokens instead of cost when asked, and ignores non-finite values", () => {
+	it("reads tokens instead of cost when asked", () => {
 		const days = [
 			day("2026-09-01", 100, 10),
 			day("2026-09-02", 1, 30),
-			day("2026-09-03", 0, Number.NaN),
-			day("2026-09-04", 0, Number.POSITIVE_INFINITY),
+			day("2026-09-03", 0, 0),
 		];
 		const dist = dayDistribution(days, "tokens");
 		expect(dist?.activeDays).toBe(2);
@@ -121,6 +120,9 @@ describe("dayDistribution", () => {
 		const same = dayDistribution(costDays([2, 2, 2]), "cost");
 		expect(same?.median).toBe(2);
 		expect(same?.p90).toBe(2);
-		expect(same?.bins.reduce((sum, b) => sum + b.count, 0)).toBe(3);
+		// Three days of $2 over three bins of width 2/3: all of them in the last bin.
+		expect(same?.bins.map((b) => b.count)).toEqual([0, 0, 3]);
+		expect(same?.medianBin).toBe(2);
+		expect(same?.p90Bin).toBe(2);
 	});
 });

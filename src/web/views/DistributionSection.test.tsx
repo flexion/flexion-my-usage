@@ -41,6 +41,38 @@ function readout(): string[] {
 		.map((li) => li.textContent ?? "");
 }
 
+/** The chart's x-axis tick texts and x positions, one per bin. */
+function tickTexts(container: HTMLElement): string[] {
+	return [
+		...container.querySelectorAll(
+			".recharts-xAxis-tick-labels .recharts-cartesian-axis-tick-value",
+		),
+	].map((t) => t.textContent ?? "");
+}
+
+function tickXs(container: HTMLElement): number[] {
+	return [
+		...container.querySelectorAll(
+			".recharts-xAxis-tick-labels .recharts-cartesian-axis-tick-value",
+		),
+	].map((t) => Number(t.getAttribute("x")));
+}
+
+/** The x of the reference line label reading `name`. */
+function labelX(container: HTMLElement, name: string): number {
+	const label = [...container.querySelectorAll("text.recharts-label")].find(
+		(t) => t.textContent === name,
+	);
+	return Number(label?.getAttribute("x"));
+}
+
+/** The bar count labels, left to right (empty bins draw none). */
+function counts(container: HTMLElement): string[] {
+	return [...container.querySelectorAll(".recharts-label-list text")].map(
+		(t) => t.textContent ?? "",
+	);
+}
+
 describe("DistributionSection", () => {
 	it("opens on cost with the window named and a heading that says what is binned", () => {
 		renderSection();
@@ -63,35 +95,107 @@ describe("DistributionSection", () => {
 
 	it("says how many days it counted and that quiet days are left out", () => {
 		renderSection();
+		fireEvent.click(screen.getByRole("button", { name: "Tokens" }));
 		expect(
 			screen.getByText("10 days with usage; days with none are left out."),
 		).toBeTruthy();
 		cleanup();
 		renderSection([day("2026-09-01", 3, 5)]);
+		fireEvent.click(screen.getByRole("button", { name: "Tokens" }));
 		expect(
 			screen.getByText("1 day with usage; days with none are left out."),
 		).toBeTruthy();
 	});
 
-	it("draws a bar for each bin that holds days and marks the median and p90 on the axis", () => {
+	it("on Cost counts days with a cost, since a day on unpriced models has usage but no cost", () => {
+		renderSection();
+		expect(
+			screen.getByText("10 days with a cost; days with none are left out."),
+		).toBeTruthy();
+		cleanup();
+		renderSection([day("2026-09-01", 3, 5)]);
+		expect(
+			screen.getByText("1 day with a cost; days with none are left out."),
+		).toBeTruthy();
+		// A day with tokens but no cost is left out of the cost count, and counted for tokens.
+		cleanup();
+		renderSection([day("2026-09-01", 3, 5), day("2026-09-02", 0, 7)]);
+		expect(
+			screen.getByText("1 day with a cost; days with none are left out."),
+		).toBeTruthy();
+		fireEvent.click(screen.getByRole("button", { name: "Tokens" }));
+		expect(
+			screen.getByText("2 days with usage; days with none are left out."),
+		).toBeTruthy();
+	});
+
+	it("draws a bar for each bin that holds days, with its count, and marks the median and p90 over their bins", () => {
 		const { container } = renderSection();
-		// Ten active days, $1 to $10, over ten $1 bins: the first bin is empty (no bar) and the
-		// last holds both $9 and $10.
+		// Ten active days, $1 to $10, over ten $1 bins: the first bin is empty (no bar, no count)
+		// and the last holds both $9 and $10.
+		expect(container.querySelectorAll(".recharts-bar-rectangle").length).toBe(
+			9,
+		);
+		expect(counts(container)).toEqual([
+			"1",
+			"1",
+			"1",
+			"1",
+			"1",
+			"1",
+			"1",
+			"1",
+			"2",
+		]);
+		expect(container.querySelectorAll(".recharts-reference-line").length).toBe(
+			2,
+		);
+		// The median ($5.50) falls in the $5-$6 bin, the sixth tick; p90 ($9.10) in the last.
+		const xs = tickXs(container);
+		expect(xs).toHaveLength(10);
+		expect(labelX(container, "Median")).toBeCloseTo(xs[5] as number, 0);
+		expect(labelX(container, "p90")).toBeCloseTo(xs[9] as number, 0);
+	});
+
+	it("keeps ranges that print alike apart: ten days of a fraction of a cent still draw ten bins and both marks", () => {
+		// $0.002 to $0.02: the axis rounds several bins' edges to the same text, so a text-keyed
+		// axis would fold them together and put the marks on the wrong bin.
+		const { container } = renderSection(
+			Array.from({ length: 10 }, (_, i) =>
+				day(`2026-09-${String(i + 1).padStart(2, "0")}`, (i + 1) * 0.002, 1),
+			),
+		);
+		const text = tickTexts(container);
+		expect(text).toHaveLength(10);
+		expect(new Set(text).size).toBeLessThan(10);
+		const xs = tickXs(container);
+		expect(new Set(xs).size).toBe(10);
 		expect(container.querySelectorAll(".recharts-bar-rectangle").length).toBe(
 			9,
 		);
 		expect(container.querySelectorAll(".recharts-reference-line").length).toBe(
 			2,
 		);
-		// The median's mark sits over the $5-$6 bin and p90's over the last one, so p90 is to the right.
-		const labelX = (name: string) =>
-			Number(
-				[...container.querySelectorAll("text.recharts-label")]
-					.find((t) => t.textContent === name)
-					?.getAttribute("x"),
-			);
-		expect(labelX("Median")).toBeGreaterThan(0);
-		expect(labelX("p90")).toBeGreaterThan(labelX("Median"));
+		expect(labelX(container, "Median")).toBeCloseTo(xs[5] as number, 0);
+		expect(labelX(container, "p90")).toBeCloseTo(xs[9] as number, 0);
+	});
+
+	it("draws one mark, reading Median + p90, when both fall in the same bin", () => {
+		// One active day: its median and p90 are the same day, in the same (only) bin.
+		const { container } = renderSection([day("2026-09-01", 3, 5)]);
+		expect(container.querySelectorAll(".recharts-reference-line").length).toBe(
+			1,
+		);
+		const labels = [...container.querySelectorAll("text.recharts-label")]
+			.map((t) => t.textContent)
+			.filter((t) => t !== "1");
+		expect(labels).toEqual(["Median + p90"]);
+		expect(labelX(container, "Median + p90")).toBeCloseTo(
+			tickXs(container)[0] as number,
+			0,
+		);
+		// Not two marks, so nothing to read over the top of anything else.
+		expect(screen.queryByText("p90")).toBeNull();
 	});
 
 	it("labels the axis with the bin ranges in dollars", () => {

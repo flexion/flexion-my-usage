@@ -85,6 +85,71 @@ describe("App", () => {
 		expect(screen.queryByRole("status")).toBeNull();
 	});
 
+	it("puts a sticky nav over the page with a link to each of its sections, each landing below the bar", async () => {
+		render(<App load={async () => PAYLOAD} />);
+		const nav = await screen.findByRole("navigation", { name: "Sections" });
+		const links = within(nav).getAllByRole("link");
+		expect(links.map((link) => link.textContent)).toEqual([
+			"Overview",
+			"Daily cost",
+			"By model",
+			"Efficiency",
+		]);
+		expect(nav.style.position).toBe("sticky");
+		for (const link of links) {
+			const id = (link.getAttribute("href") ?? "").slice(1);
+			const target = document.getElementById(id);
+			expect(target, `anchor ${id}`).not.toBeNull();
+			// The bar covers the top of the viewport, so an anchor must stop short of it.
+			expect(target?.style.scrollMarginTop).toBe("4rem");
+		}
+		const efficiency = document.getElementById("efficiency");
+		expect(efficiency?.getAttribute("aria-label")).toBe("Efficiency");
+	});
+
+	it("has no section nav while the data is loading or after it fails", async () => {
+		const { unmount } = render(<App load={() => new Promise(() => {})} />);
+		expect(screen.queryByRole("navigation", { name: "Sections" })).toBeNull();
+		unmount();
+		render(
+			<App
+				load={async () => {
+					throw new Error("down");
+				}}
+			/>,
+		);
+		await screen.findByRole("alert");
+		expect(screen.queryByRole("navigation", { name: "Sections" })).toBeNull();
+	});
+
+	it("opens at the section a #hash names once the data has loaded", async () => {
+		const scrolled: string[] = [];
+		const original = Element.prototype.scrollIntoView;
+		Element.prototype.scrollIntoView = function (this: Element) {
+			scrolled.push(this.id);
+		};
+		try {
+			window.history.replaceState(null, "", "/#by-model");
+			let resolve: (payload: UsagePayload) => void = () => {};
+			render(
+				<App
+					load={() =>
+						new Promise<UsagePayload>((r) => {
+							resolve = r;
+						})
+					}
+				/>,
+			);
+			// Nothing to scroll to yet, so the browser's own attempt at load found nothing.
+			expect(scrolled).toEqual([]);
+			resolve(PAYLOAD);
+			await screen.findByRole("region", { name: "By model" });
+			await waitFor(() => expect(scrolled).toEqual(["by-model"]));
+		} finally {
+			Element.prototype.scrollIntoView = original;
+		}
+	});
+
 	it("shows the window's efficiency: cache hit rate, averages per response, reasoning share", async () => {
 		render(<App load={async () => PAYLOAD} />);
 		const section = await screen.findByRole("region", { name: "Efficiency" });

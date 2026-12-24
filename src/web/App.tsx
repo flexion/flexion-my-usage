@@ -6,6 +6,7 @@ import {
 	periodTotals,
 	type SkippedDatabases,
 	type UsagePayload,
+	unpricedModels,
 } from "../usage-payload";
 import { type UsageWindow, WINDOW_OPTIONS, windowLabel } from "../usage-window";
 import { MeasureToggle } from "./components/MeasureToggle";
@@ -18,6 +19,7 @@ import { SECTION_IDS, SECTION_SCROLL_MARGIN } from "./sections";
 import { DailyCostSection } from "./views/DailyCostSection";
 import { EfficiencySection } from "./views/EfficiencySection";
 import { ModelTableSection } from "./views/ModelTableSection";
+import { UnpricedSection } from "./views/UnpricedSection";
 import { UsageKpis } from "./views/UsageKpis";
 
 type State =
@@ -85,6 +87,7 @@ function Dashboard({
 				windowLabel={windowLabel(window)}
 			/>
 			<ModelTableSection models={rankModels(days)} labelFor={labelFor} />
+			<UnpricedSection models={unpricedModels(days)} labelFor={labelFor} />
 			<EfficiencySection mix={efficiency} windowLabel={windowLabel(window)} />
 		</>
 	);

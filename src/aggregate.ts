@@ -3,13 +3,11 @@ import type { DayBucket, TokenMix } from "./usage-payload.js";
 
 // The bucket shapes live in usage-payload.ts, the data route's wire contract, so the page and
 // this aggregation share one definition. Re-exported so existing importers keep one entry point.
-export type { DayBucket, ModelTotals, TokenMix } from "./usage-payload.js";
-
-export interface UnpricedModel {
-	provider: string;
-	model: string;
-	tokens: number;
-}
+export type {
+	DayBucket,
+	ModelTotals,
+	TokenMix,
+} from "./usage-payload.js";
 
 /**
  * All five token buckets, disjoint per pricing.ts, summed into one response total.
@@ -142,34 +140,4 @@ export function aggregateTokenMix(
 		mix.cacheWrite += row.tokens.cacheWrite;
 	}
 	return mix;
-}
-
-/**
- * Every model with unpriced usage anywhere in `days`, tokens summed across days, largest first
- * (ties broken by model id, then provider).
- */
-export function unpricedModels(days: DayBucket[]): UnpricedModel[] {
-	const totals = new Map<string, UnpricedModel>();
-	for (const day of days) {
-		for (const series of Object.values(day.byModel)) {
-			if (series.unpricedTokens === 0) continue;
-			const key = seriesKey(series.provider, series.model);
-			const existing = totals.get(key);
-			if (existing) {
-				existing.tokens += series.unpricedTokens;
-			} else {
-				totals.set(key, {
-					provider: series.provider,
-					model: series.model,
-					tokens: series.unpricedTokens,
-				});
-			}
-		}
-	}
-	return [...totals.values()].sort(
-		(a, b) =>
-			b.tokens - a.tokens ||
-			a.model.localeCompare(b.model) ||
-			a.provider.localeCompare(b.provider),
-	);
 }

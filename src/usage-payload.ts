@@ -2,8 +2,8 @@
 // frontend under src/web/ reads. Kept free of imports on purpose - src/web/ type-checks against
 // this file under its own DOM-only tsconfig, so anything this file pulled in (node:* modules,
 // the pricing pipeline) would drag Node's types into the browser build's program too.
-// aggregate.ts re-exports DayBucket/ModelTotals from here, so the aggregation code and the page
-// share one definition instead of two that could drift.
+// aggregate.ts re-exports the bucket types (DayBucket, ModelTotals, TokenMix) from here, so the
+// aggregation code and the page share one definition instead of two that could drift.
 
 /** Where the server serves the payload and the page fetches it from. */
 export const DATA_PATH = "/api/usage.json";
@@ -24,6 +24,44 @@ export interface DayBucket {
 	notionalCost: number;
 	tokens: number;
 	responses: number;
+}
+
+/** A model with usage no published rate covered, its unpriced tokens summed over the window. */
+export interface UnpricedModel {
+	provider: string;
+	model: string;
+	tokens: number;
+}
+
+/**
+ * Every model with unpriced usage anywhere in `days`, tokens summed across days, largest first
+ * (ties broken by model id, then provider). Moved here from aggregate.ts (myusage-gow.8) so the
+ * page can list them: the figures are the same, only the file changed.
+ */
+export function unpricedModels(days: DayBucket[]): UnpricedModel[] {
+	const totals = new Map<string, UnpricedModel>();
+	for (const day of days) {
+		for (const series of Object.values(day.byModel)) {
+			if (series.unpricedTokens === 0) continue;
+			const key = `${series.provider}\u0000${series.model}`;
+			const existing = totals.get(key);
+			if (existing) {
+				existing.tokens += series.unpricedTokens;
+			} else {
+				totals.set(key, {
+					provider: series.provider,
+					model: series.model,
+					tokens: series.unpricedTokens,
+				});
+			}
+		}
+	}
+	return [...totals.values()].sort(
+		(a, b) =>
+			b.tokens - a.tokens ||
+			a.model.localeCompare(b.model) ||
+			a.provider.localeCompare(b.provider),
+	);
 }
 
 /** A stretch of days' headline figures: what the KPI tiles show, summed over the days. */

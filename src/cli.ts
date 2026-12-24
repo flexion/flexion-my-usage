@@ -92,7 +92,8 @@ export const PRE_1_3_16_NOTE =
 export const NO_DATA_HINT =
 	"my-usage: no usage data found - looked for opencode under $XDG_DATA_HOME/opencode (or " +
 	"~/.local/share/opencode when XDG_DATA_HOME is unset) and for Claude Code under " +
-	"$CLAUDE_CONFIG_DIR/projects (or ~/.claude/projects when it is unset). If opencode " +
+	"$CLAUDE_CONFIG_DIR/projects (or ~/.claude/projects when it is unset) and for Codex CLI " +
+	"under $CODEX_HOME/sessions (or ~/.codex/sessions when it is unset). If opencode " +
 	"keeps its data somewhere else, point OPENCODE_DB at the file.\n";
 
 /** The one line printed for a failure: an Error's own message, or anything else as text. */

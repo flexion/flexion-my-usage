@@ -1,5 +1,10 @@
 import type { PricedRow } from "./pricing.js";
-import type { DayBucket, TokenMix } from "./usage-payload.js";
+import type {
+	DayBucket,
+	SkillsUsage,
+	SkillTotals,
+	TokenMix,
+} from "./usage-payload.js";
 
 // The bucket shapes live in usage-payload.ts, the data route's wire contract, so the page and
 // this aggregation share one definition. Re-exported so existing importers keep one entry point.
@@ -140,4 +145,50 @@ export function aggregateTokenMix(
 		mix.cacheWrite += row.tokens.cacheWrite;
 	}
 	return mix;
+}
+
+/**
+ * Per-skill invocations, following responses and notional cost over the same rolling window
+ * `aggregateDaily` covers, for the Skills section (myusage-gow.14). Only rows from sources that
+ * record skills (`skillsReported`) can show one or form the coverage basis. Ordered by cost, then
+ * invocations, then name, so equal skills keep a stable order.
+ */
+export function aggregateSkills(
+	rows: PricedRow[],
+	windowDays: number,
+	now: Date,
+): SkillsUsage {
+	const lastDay = dayNumber(now);
+	const firstDay = lastDay - (windowDays - 1);
+	const bySkill = new Map<string, SkillTotals>();
+	const entry = (skill: string): SkillTotals => {
+		let totals = bySkill.get(skill);
+		if (!totals) {
+			totals = { skill, invocations: 0, responses: 0, notionalCost: 0 };
+			bySkill.set(skill, totals);
+		}
+		return totals;
+	};
+	let reportingResponses = 0;
+	for (const row of rows) {
+		const day = dayNumber(row.timestamp);
+		if (day < firstDay || day > lastDay || !row.skillsReported) continue;
+		reportingResponses += 1;
+		for (const skill of row.skillInvocations ?? [])
+			entry(skill).invocations += 1;
+		if (row.skill !== undefined) {
+			const totals = entry(row.skill);
+			totals.responses += 1;
+			totals.notionalCost += row.notionalCost;
+		}
+	}
+	return {
+		reportingResponses,
+		bySkill: [...bySkill.values()].sort(
+			(a, b) =>
+				b.notionalCost - a.notionalCost ||
+				b.invocations - a.invocations ||
+				a.skill.localeCompare(b.skill),
+		),
+	};
 }

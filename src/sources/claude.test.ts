@@ -58,6 +58,10 @@ interface LineOptions {
 	model?: string;
 	timestamp?: string;
 	usage?: Record<string, unknown>;
+	/** Content blocks, instead of the single text block. */
+	content?: unknown;
+	/** Extra top-level fields on the line, e.g. isSidechain. */
+	top?: Record<string, unknown>;
 }
 
 function assistantLine(options: LineOptions = {}): string {
@@ -65,12 +69,15 @@ function assistantLine(options: LineOptions = {}): string {
 		type: "assistant",
 		sessionId: "ignored-in-favor-of-the-file-name",
 		timestamp: options.timestamp ?? "2026-03-04T05:06:07.000Z",
+		...options.top,
 		message: {
 			id: options.id ?? "msg_1",
 			type: "message",
 			role: "assistant",
 			model: options.model ?? "claude-opus-4-5-20251101",
-			content: [{ type: "text", text: "SECRET MESSAGE TEXT" }],
+			content: options.content ?? [
+				{ type: "text", text: "SECRET MESSAGE TEXT" },
+			],
 			usage: options.usage ?? {
 				input_tokens: 10,
 				output_tokens: 20,
@@ -80,6 +87,28 @@ function assistantLine(options: LineOptions = {}): string {
 		},
 	});
 }
+
+/** A Skill tool_use block, as Claude Code records the call. `args` is never read. */
+function skillUse(skill: unknown, id = `toolu_${String(skill)}`): unknown {
+	return {
+		type: "tool_use",
+		id,
+		name: "Skill",
+		input: { skill, args: "SECRET SKILL ARGS" },
+	};
+}
+
+/** A user line: a prompt typed by a person, a tool result, or injected skill text. */
+function userLine(content: unknown, top: Record<string, unknown> = {}): string {
+	return JSON.stringify({
+		type: "user",
+		timestamp: "2026-03-04T05:06:06.000Z",
+		...top,
+		message: { role: "user", content },
+	});
+}
+
+const TOOL_RESULT = [{ type: "tool_result", tool_use_id: "toolu_x" }];
 
 async function writeTranscript(
 	configDir: string,
@@ -213,6 +242,8 @@ describe("claudeSource.read", () => {
 				messageId: "msg_1",
 				// Thinking tokens are inside output_tokens: no reasoning split to report.
 				reasoningUnreported: true,
+				// Claude Code transcripts record which skills ran: a response with none is "no skill".
+				skillsReported: true,
 				tokens: {
 					input: 10,
 					output: 20,
@@ -287,6 +318,10 @@ describe("claudeSource.read", () => {
 				type: "user",
 				timestamp: "2026-03-04T05:06:07.000Z",
 				message: { id: "u", role: "user", content: "hi" },
+			}),
+			JSON.stringify({
+				...JSON.parse(assistantLine({ id: "s" })),
+				type: "summary",
 			}),
 			JSON.stringify({ type: "assistant" }),
 			JSON.stringify({
@@ -406,6 +441,268 @@ describe("claudeSource.read", () => {
 				path: join(home, "missing.jsonl"),
 			}),
 		).rejects.toThrow(/ENOENT/);
+	});
+});
+
+describe("claudeSource.read: skills", () => {
+	// A read of `lines`, as [messageId, skill the response ran inside, skills it invoked].
+	async function skillsOf(lines: string[]) {
+		const rows = await readLines(lines);
+		return rows.map((row) => [row.messageId, row.skill, row.skillInvocations]);
+	}
+
+	it("flags every row as coming from a source that records skills, with no skill when none ran", async () => {
+		const rows = await readLines([assistantLine({ id: "m1" })]);
+		expect(rows[0]?.skillsReported).toBe(true);
+		expect(rows[0]?.skill).toBeUndefined();
+		expect(rows[0]?.skillInvocations).toBeUndefined();
+	});
+
+	it("records the invocation on the response that made it and attributes the following responses to the skill", async () => {
+		const out = await skillsOf([
+			userLine("please do the thing"),
+			assistantLine({ id: "invoker", content: [skillUse("pdf")] }),
+			userLine(TOOL_RESULT),
+			assistantLine({ id: "after-1" }),
+			userLine(TOOL_RESULT),
+			assistantLine({ id: "after-2" }),
+		]);
+		expect(out).toEqual([
+			// The invoking response decided to run the skill; it was not inside it.
+			["invoker", undefined, ["pdf"]],
+			["after-1", "pdf", undefined],
+			["after-2", "pdf", undefined],
+		]);
+	});
+
+	it("ends the skill at the next prompt a person types, whether it is a string or content blocks", async () => {
+		const out = await skillsOf([
+			assistantLine({ id: "a", content: [skillUse("one")] }),
+			assistantLine({ id: "b" }),
+			userLine("a new prompt"),
+			assistantLine({ id: "c" }),
+			assistantLine({ id: "d", content: [skillUse("two")] }),
+			assistantLine({ id: "e" }),
+			userLine([{ type: "text", text: "another" }]),
+			assistantLine({ id: "f" }),
+		]);
+		expect(out).toEqual([
+			["a", undefined, ["one"]],
+			["b", "one", undefined],
+			["c", undefined, undefined],
+			["d", undefined, ["two"]],
+			["e", "two", undefined],
+			["f", undefined, undefined],
+		]);
+	});
+
+	it("does not end the skill at the text Claude Code injects for it, a meta user line", async () => {
+		const out = await skillsOf([
+			assistantLine({ id: "a", content: [skillUse("pdf")] }),
+			userLine(TOOL_RESULT),
+			userLine([{ type: "text", text: "SKILL BODY" }], { isMeta: true }),
+			assistantLine({ id: "b" }),
+		]);
+		expect(out).toEqual([
+			["a", undefined, ["pdf"]],
+			["b", "pdf", undefined],
+		]);
+	});
+
+	it("does not end the skill at a user line linked to a tool call, however it is visible", async () => {
+		const out = await skillsOf([
+			assistantLine({ id: "a", content: [skillUse("pdf")] }),
+			userLine([{ type: "text", text: "SKILL BODY" }], {
+				sourceToolUseID: "toolu_pdf",
+			}),
+			assistantLine({ id: "b" }),
+			// An empty or non-string link is no link: this is a person's prompt.
+			userLine("a new prompt", { sourceToolUseID: "" }),
+			assistantLine({ id: "c" }),
+			assistantLine({ id: "e", content: [skillUse("xlsx")] }),
+			userLine("another prompt", { sourceToolUseID: 42 }),
+			assistantLine({ id: "d" }),
+		]);
+		expect(out).toEqual([
+			["a", undefined, ["pdf"]],
+			["b", "pdf", undefined],
+			["c", undefined, undefined],
+			["e", undefined, ["xlsx"]],
+			["d", undefined, undefined],
+		]);
+	});
+
+	it("ends the skill at a user line that carries typed text alongside a tool result", async () => {
+		const out = await skillsOf([
+			assistantLine({ id: "a", content: [skillUse("pdf")] }),
+			userLine([
+				{ type: "tool_result", tool_use_id: "toolu_x" },
+				{ type: "text", text: "typed while the tool ran" },
+			]),
+			assistantLine({ id: "b" }),
+		]);
+		expect(out).toEqual([
+			["a", undefined, ["pdf"]],
+			["b", undefined, undefined],
+		]);
+	});
+
+	it("ignores user lines with no usable content when deciding where a turn ends", async () => {
+		const out = await skillsOf([
+			assistantLine({ id: "a", content: [skillUse("pdf")] }),
+			JSON.stringify({ type: "user" }),
+			userLine([]),
+			userLine(null),
+			userLine(42),
+			userLine([null, "text"]),
+			assistantLine({ id: "b" }),
+		]);
+		expect(out).toEqual([
+			["a", undefined, ["pdf"]],
+			["b", "pdf", undefined],
+		]);
+	});
+
+	it("hands over to a later skill, and a response inside one skill that invokes another stays in the first", async () => {
+		const out = await skillsOf([
+			assistantLine({ id: "a", content: [skillUse("outer")] }),
+			assistantLine({ id: "b", content: [skillUse("inner")] }),
+			assistantLine({ id: "c" }),
+		]);
+		expect(out).toEqual([
+			["a", undefined, ["outer"]],
+			["b", "outer", ["inner"]],
+			["c", "inner", undefined],
+		]);
+	});
+
+	it("takes the invocation from whichever line of a multi-line response carries it", async () => {
+		const out = await skillsOf([
+			assistantLine({ id: "m", content: [{ type: "text", text: "x" }] }),
+			assistantLine({ id: "m", content: [skillUse("late")] }),
+			assistantLine({ id: "next" }),
+		]);
+		expect(out).toEqual([
+			["m", undefined, ["late"]],
+			["next", "late", undefined],
+		]);
+	});
+
+	it("keeps a response's skill and invocations when a later, fuller line of it replaces the row", async () => {
+		const usage = (output: number) => ({
+			input_tokens: 1,
+			output_tokens: output,
+		});
+		const rows = await readLines([
+			assistantLine({ id: "a", content: [skillUse("outer")] }),
+			assistantLine({ id: "m", usage: usage(5), content: [skillUse("pdf")] }),
+			assistantLine({ id: "m", usage: usage(90), content: [{ type: "text" }] }),
+		]);
+		const m = rows.find((row) => row.messageId === "m");
+		expect(rows).toHaveLength(2);
+		expect(m?.tokens.output).toBe(90);
+		expect(m?.skill).toBe("outer");
+		expect(m?.skillInvocations).toEqual(["pdf"]);
+	});
+
+	it("counts one tool call once, even when its line is written twice", async () => {
+		const out = await skillsOf([
+			assistantLine({ id: "m", content: [skillUse("pdf", "toolu_same")] }),
+			assistantLine({ id: "m", content: [skillUse("pdf", "toolu_same")] }),
+		]);
+		expect(out).toEqual([["m", undefined, ["pdf"]]]);
+	});
+
+	it("counts two calls of the same skill as two invocations", async () => {
+		const out = await skillsOf([
+			assistantLine({
+				id: "m",
+				content: [skillUse("pdf", "toolu_1"), skillUse("pdf", "toolu_2")],
+			}),
+		]);
+		expect(out).toEqual([["m", undefined, ["pdf", "pdf"]]]);
+	});
+
+	it("only counts the Skill tool, with a named skill", async () => {
+		const out = await skillsOf([
+			assistantLine({
+				id: "m",
+				content: [
+					{ type: "tool_use", id: "t1", name: "Bash", input: { skill: "pdf" } },
+					{ type: "tool_use", id: "t2", name: "Skill", input: { skill: "" } },
+					{ type: "tool_use", id: "t3", name: "Skill", input: { skill: 7 } },
+					{ type: "tool_use", id: "t4", name: "Skill", input: {} },
+					{ type: "tool_use", id: "t5", name: "Skill" },
+					{ type: "tool_use", name: "Skill", input: { skill: "no-id" } },
+					{
+						type: "text",
+						id: "t6",
+						name: "Skill",
+						input: { skill: "text-block" },
+					},
+					null,
+					"Skill",
+				],
+			}),
+			assistantLine({ id: "next" }),
+		]);
+		expect(out).toEqual([
+			["m", undefined, undefined],
+			["next", undefined, undefined],
+		]);
+	});
+
+	it("reads a response whose content is not a list as having no invocations", async () => {
+		const out = await skillsOf([
+			assistantLine({ id: "a", content: skillUse("pdf") }),
+		]);
+		expect(out).toEqual([["a", undefined, undefined]]);
+	});
+
+	it("leaves a side chain (a sub-agent's lines) out of the turn: its prompt does not end the skill and its calls are not counted, but its responses are inside it", async () => {
+		const out = await skillsOf([
+			assistantLine({ id: "a", content: [skillUse("pdf")] }),
+			userLine("sub-agent prompt", { isSidechain: true }),
+			assistantLine({
+				id: "side",
+				top: { isSidechain: true },
+				content: [skillUse("hidden")],
+			}),
+			assistantLine({ id: "b" }),
+		]);
+		expect(out).toEqual([
+			["a", undefined, ["pdf"]],
+			["side", "pdf", undefined],
+			["b", "pdf", undefined],
+		]);
+	});
+
+	it("does not carry a skill from one transcript into another", async () => {
+		const home = await isolatedHome();
+		vi.stubEnv("CLAUDE_CONFIG_DIR", home);
+		await writeTranscript(home, "-proj", "one", [
+			assistantLine({ id: "a", content: [skillUse("pdf")] }),
+		]);
+		await writeTranscript(home, "-proj", "two", [assistantLine({ id: "b" })]);
+		const handles = await claudeSource.discover();
+		const rowsOf = async (name: string) => {
+			const handle = handles.find((h) => h.path.endsWith(`${name}.jsonl`));
+			if (!handle) throw new Error(`expected a handle for ${name}`);
+			return claudeSource.read(handle);
+		};
+		expect((await rowsOf("one"))[0]?.skillInvocations).toEqual(["pdf"]);
+		const two = await rowsOf("two");
+		expect(two).toHaveLength(1);
+		expect(two[0]?.skill).toBeUndefined();
+	});
+
+	it("never carries a prompt, skill arguments or message text into a row", async () => {
+		const rows = await readLines([
+			userLine("SECRET PROMPT"),
+			assistantLine({ id: "a", content: [skillUse("pdf")] }),
+			assistantLine({ id: "b" }),
+		]);
+		expect(JSON.stringify(rows)).not.toMatch(/SECRET/);
 	});
 });
 
@@ -542,5 +839,36 @@ describe("claudeSource through runCli: one response in two transcripts", () => {
 		expect(scanned).toBe(4);
 		const days = (JSON.parse(data) as { days: { responses: number }[] }).days;
 		expect(days.reduce((n, day) => n + day.responses, 0)).toBe(4);
+	});
+
+	it("serves each skill's invocations, responses and cost, counting a copied response once", async () => {
+		const home = await isolatedHome();
+		const today = new Date().toISOString();
+		const lines = [
+			userLine("go"),
+			assistantLine({
+				id: "msg_a",
+				timestamp: today,
+				content: [skillUse("pdf")],
+			}),
+			assistantLine({ id: "msg_b", timestamp: today }),
+			assistantLine({ id: "msg_c", timestamp: today }),
+		];
+		await writeTranscript(home, "-proj", "original", lines);
+		await writeTranscript(home, "-proj", "resumed", [
+			...lines,
+			userLine("again"),
+			assistantLine({ id: "msg_d", timestamp: today }),
+		]);
+
+		const { data } = await runOver(home);
+
+		// Four responses at a notional $1 each; two of them ran inside the one invocation.
+		expect(JSON.parse(data).skills).toEqual({
+			reportingResponses: 4,
+			bySkill: [
+				{ skill: "pdf", invocations: 1, responses: 2, notionalCost: 2 },
+			],
+		});
 	});
 });

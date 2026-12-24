@@ -54,6 +54,12 @@ const PAYLOAD: UsagePayload = {
 		cacheRead: 300,
 		cacheWrite: 0,
 	},
+	skills: {
+		reportingResponses: 2,
+		bySkill: [
+			{ skill: "pdf", invocations: 1, responses: 1, notionalCost: 0.5 },
+		],
+	},
 	skipped: { skipped: 0, total: 1 },
 };
 
@@ -99,6 +105,7 @@ describe("App", () => {
 		"needs-pricing": (t) =>
 			within(t).getByRole("heading", { name: "Needs pricing" }),
 		efficiency: (t) => within(t).getByRole("heading", { name: "Efficiency" }),
+		skills: (t) => within(t).getByRole("heading", { name: "Skills" }),
 	};
 
 	/** The nav's links, each with the element its href points at. */
@@ -124,6 +131,7 @@ describe("App", () => {
 			"By model",
 			"Needs pricing",
 			"Efficiency",
+			"Skills",
 		]);
 		expect(nav.style.position).toBe("sticky");
 		// Each link lands on the section it is named for: swapping two ids, or putting one on an
@@ -269,6 +277,33 @@ describe("App", () => {
 		expect(within(section).queryByText("0.0%")).toBeNull();
 	});
 
+	it("lists each skill that ran with its invocations, responses and cost, and how much of the window ran inside one", async () => {
+		render(<App load={async () => PAYLOAD} />);
+		const section = await screen.findByRole("region", { name: "Skills" });
+		expect(
+			within(section)
+				.getAllByRole("row")
+				.map((row) => row.textContent),
+		).toEqual(["SkillInvocationsResponsesNotional cost", "pdf11$0.50"]);
+		expect(section.textContent).toContain("1 of 2 responses (50.0%)");
+	});
+
+	it("says the skill share is over only the responses from sources that record skills, for the window shown", async () => {
+		render(
+			<App
+				load={async () => ({
+					...PAYLOAD,
+					efficiency: { ...PAYLOAD.efficiency, responses: 5 },
+				})}
+			/>,
+		);
+		const section = await screen.findByRole("region", { name: "Skills" });
+		expect(section.textContent).toContain("Last 30 days:");
+		expect(section.textContent).toContain(
+			"Only 2 of this window's 5 responses",
+		);
+	});
+
 	it("lists a model with no published price and its tokens, and says its cost is not counted", async () => {
 		render(
 			<App
@@ -386,6 +421,7 @@ function payloadFor(window: UsageWindow, cost: number): UsagePayload {
 			cacheRead: 0,
 			cacheWrite: 0,
 		},
+		skills: { reportingResponses: 0, bySkill: [] },
 		skipped: { skipped: 0, total: 1 },
 	};
 }

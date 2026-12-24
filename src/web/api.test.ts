@@ -16,6 +16,7 @@ const PAYLOAD: UsagePayload = {
 		cacheRead: 0,
 		cacheWrite: 0,
 	},
+	skills: { reportingResponses: 0, bySkill: [] },
 	skipped: { skipped: 0, total: 1 },
 };
 

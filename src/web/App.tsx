@@ -17,6 +17,7 @@ import { useScrollToHash } from "./lib/useScrollToHash";
 import { useWindowParam } from "./lib/useWindowParam";
 import { SECTION_IDS, SECTION_SCROLL_MARGIN } from "./sections";
 import { DailyCostSection } from "./views/DailyCostSection";
+import { DistributionSection } from "./views/DistributionSection";
 import { EfficiencySection } from "./views/EfficiencySection";
 import { ModelTableSection } from "./views/ModelTableSection";
 import { SkillsSection } from "./views/SkillsSection";
@@ -87,6 +88,7 @@ function Dashboard({
 				labelFor={labelFor}
 				windowLabel={windowLabel(window)}
 			/>
+			<DistributionSection days={days} windowLabel={windowLabel(window)} />
 			<ModelTableSection models={rankModels(days)} labelFor={labelFor} />
 			<UnpricedSection models={unpricedModels(days)} labelFor={labelFor} />
 			<EfficiencySection mix={efficiency} windowLabel={windowLabel(window)} />

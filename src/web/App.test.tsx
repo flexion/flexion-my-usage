@@ -93,6 +93,19 @@ describe("App", () => {
 				"table",
 			).textContent,
 		).toContain("alpha");
+		// The distribution is fed this window's days: one day with a cost, $1.25.
+		const distribution = screen.getByRole("region", {
+			name: "Cost distribution by day",
+		});
+		expect(
+			within(distribution).getByRole("list", { name: "Day figures" })
+				.textContent,
+		).toContain("Median day $1.25");
+		expect(
+			within(distribution).getByText(
+				"1 day with a cost; days with none are left out.",
+			),
+		).toBeTruthy();
 		// Nothing skipped, so no callout.
 		expect(screen.queryByRole("status")).toBeNull();
 	});
@@ -101,6 +114,8 @@ describe("App", () => {
 	const SECTION_CONTENT: Record<string, (target: HTMLElement) => unknown> = {
 		overview: (t) => within(t).getByRole("region", { name: "Notional Cost" }),
 		"daily-cost": (t) => within(t).getByRole("heading", { name: "Daily Cost" }),
+		distribution: (t) =>
+			within(t).getByRole("heading", { name: "Cost distribution by day" }),
 		"by-model": (t) => within(t).getByRole("heading", { name: "By Model" }),
 		"needs-pricing": (t) =>
 			within(t).getByRole("heading", { name: "Needs pricing" }),
@@ -128,6 +143,7 @@ describe("App", () => {
 		expect(links.map((link) => link.textContent)).toEqual([
 			"Overview",
 			"Daily cost",
+			"Distribution",
 			"By model",
 			"Needs pricing",
 			"Efficiency",

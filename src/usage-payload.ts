@@ -220,6 +220,18 @@ export interface LatencyUsage {
 	byModel: ModelLatency[];
 }
 
+/** The project a response with no known folder is filed under. */
+export const UNKNOWN_PROJECT = "unknown";
+
+/** One project's use in the window (myusage-gow.17): the folder, as the source recorded it. */
+export interface ProjectTotals {
+	/** The folder's full path, or UNKNOWN_PROJECT. */
+	project: string;
+	responses: number;
+	tokens: number;
+	notionalCost: number;
+}
+
 /**
  * How many of the discovered databases failed to read, and how many were discovered in total
  * (myusage-4xu.98). A per-database read failure is non-fatal - the run continues on what's left,
@@ -246,6 +258,8 @@ export interface UsagePayload {
 	skills: SkillsUsage;
 	/** How long responses took, per model, for the Response latency section (myusage-gow.15). */
 	latency: LatencyUsage;
+	/** Where the window's usage came from, largest notional cost first (myusage-gow.17). */
+	projects: ProjectTotals[];
 	skipped: SkippedDatabases;
 }
 

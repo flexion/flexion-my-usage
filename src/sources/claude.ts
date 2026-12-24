@@ -15,9 +15,10 @@ import type { NormalizedUsageRow, SourceHandle, UsageSource } from "./types.js";
 // cache_read_input_tokens, cache_creation_input_tokens }. A response with several content
 // blocks is written as several lines sharing one `message.id`, so rows are de-duplicated by that
 // id. Only those fields are read: `message.content` (the text) and everything else on a line
-// is parsed past, never inspected or kept. The additions are skills and duration (see below).
-// Skills read only the shape of user lines and the name of a Skill tool call; duration reads
-// only the timestamp of user lines.
+// is parsed past, never inspected or kept. The additions are skills, duration and project (see
+// below). Skills read only the shape of user lines and the name of a Skill tool call; duration
+// reads only the timestamp of user lines; the project is the assistant line's `cwd`, a folder
+// path, read as written and never looked inside.
 //
 // The provider is read off the model id (see providerFor): Bedrock and Vertex ids are priced under
 // their own cloud's rule, anything else as Anthropic API usage.
@@ -136,6 +137,8 @@ function parseRow(
 	) {
 		return undefined;
 	}
+	// The folder the line was written in: a path, the only thing read from the line beside usage.
+	const cwd = text(record.cwd);
 	return {
 		source: SOURCE,
 		provider: providerFor(model),
@@ -143,6 +146,7 @@ function parseRow(
 		timestamp,
 		sessionId,
 		messageId,
+		...(cwd ? { project: cwd } : {}),
 		reasoningUnreported: true,
 		tokens,
 	};

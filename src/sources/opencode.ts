@@ -11,7 +11,8 @@ import type { NormalizedUsageRow, SourceHandle, UsageSource } from "./types.js";
 // `data` column. An assistant response has role "assistant", providerID, modelID,
 // time { created, completed } (epoch ms; completed is set when the response finishes) and
 // tokens { input, output, reasoning, cache: { read, write } }. Only those fields are selected: message text,
-// prompts, and tool output (the `part` table) are never read.
+// prompts, and tool output (the `part` table) are never read. The one other column is the
+// session's `directory` (a folder path, joined on `session_id`), which is the row's project.
 //
 // V2 (2.0-preview) schema (myusage-f87, myusage-4xu.12's finding): released opencode can also
 // write assistant usage to a `session_message` table, with no corresponding `message` row, when
@@ -57,6 +58,7 @@ const QUERY = `
 	SELECT
 		m.id AS message_id,
 		m.session_id AS session_id,
+		s.directory AS directory,
 		json_extract(m.data, '$.providerID') AS provider,
 		json_extract(m.data, '$.modelID') AS model,
 		json_extract(m.data, '$.time.created') AS created,
@@ -67,6 +69,7 @@ const QUERY = `
 		json_extract(m.data, '$.tokens.cache.read') AS cache_read,
 		json_extract(m.data, '$.tokens.cache.write') AS cache_write
 	FROM message AS m
+	LEFT JOIN session AS s ON s.id = m.session_id
 	WHERE (CASE WHEN json_valid(m.data) THEN json_extract(m.data, '$.role') END) = 'assistant'
 `;
 
@@ -142,6 +145,7 @@ function toRow(raw: Record<string, unknown>): NormalizedUsageRow | undefined {
 	const provider = text(raw.provider);
 	const model = text(raw.model);
 	const completed = toNumber(raw.completed);
+	const project = text(raw.directory);
 	if (!messageId || !sessionId || !provider || !model) return undefined;
 	// time.completed is only set once the response finishes; without it the row is incomplete.
 	if (completed === undefined || completed <= 0) return undefined;
@@ -167,6 +171,7 @@ function toRow(raw: Record<string, unknown>): NormalizedUsageRow | undefined {
 		sessionId,
 		messageId,
 		...(durationMs === undefined ? {} : { durationMs }),
+		...(project === undefined ? {} : { project }),
 		tokens: {
 			input: bucket(raw.input),
 			output: bucket(raw.output),

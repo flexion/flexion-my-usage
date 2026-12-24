@@ -458,6 +458,44 @@ describe("runCli: the happy path", () => {
 		);
 	});
 
+	it("serves each window's responses and tokens by project, with a response from a source that has none under 'unknown'", async () => {
+		const at = (
+			name: string,
+			day: number,
+			extra: Partial<NormalizedUsageRow>,
+		): NormalizedUsageRow => ({
+			...row(name, 10),
+			timestamp: new Date(2026, 2, day, 12),
+			...extra,
+		});
+		const r = record({
+			now: () => new Date(2026, 2, 15, 13),
+			discover: async () => [HANDLE_A],
+			read: async () => [
+				at("a1", 15, { project: "/work/app" }),
+				at("a2", 14, { project: "/work/app" }),
+				at("none", 15, {}),
+				at("old", 1, { project: "/work/old" }), // mtd and 30d, not 7d
+			],
+		});
+		expect(await runCli([], r.deps)).toBe(EXIT_OK);
+		const summary = (window: UsageWindow) =>
+			servedPayload(r, window).projects.map((entry) => [
+				entry.project,
+				entry.responses,
+				entry.tokens,
+			]);
+		expect(summary("7d")).toEqual([
+			["/work/app", 2, 20],
+			["unknown", 1, 10],
+		]);
+		expect(summary("30d")).toEqual([
+			["/work/app", 2, 20],
+			["/work/old", 1, 10],
+			["unknown", 1, 10],
+		]);
+	});
+
 	it("serves empty latency, not missing latency, when nothing was read", async () => {
 		const r = record({
 			discover: async () => [HANDLE_A],

@@ -62,6 +62,9 @@ describe("usagePayloadJson", () => {
 					},
 				],
 			},
+			projects: [
+				{ project: "/work/a", responses: 2, tokens: 30, notionalCost: 0.5 },
+			],
 			skipped: { skipped: 1, total: 3 },
 		};
 		expect(JSON.parse(usagePayloadJson(payload))).toEqual(payload);

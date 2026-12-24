@@ -787,6 +787,8 @@ describe("opencodeSource.read", () => {
 				messageId: "msg_fixture_001",
 				// time.completed - time.created in the fixture.
 				durationMs: 5_000,
+				// The session's directory in the fixture.
+				project: "/work/fixture",
 				tokens: {
 					input: 100,
 					output: 50,
@@ -796,6 +798,61 @@ describe("opencodeSource.read", () => {
 				},
 			},
 		]);
+	});
+
+	describe("project", () => {
+		// The directory of the session a message belongs to; the message's own JSON is not asked.
+		async function projectsFor(
+			setup: (db: DatabaseSync) => void,
+		): Promise<(string | undefined)[]> {
+			const dir = await sandbox();
+			const path = join(dir, "opencode.db");
+			const db = createDb(path);
+			setup(db);
+			db.close();
+			return (await opencodeSource.read(handleFor(path))).map(
+				(row) => row.project,
+			);
+		}
+		const session = (db: DatabaseSync, id: string, directory: string) =>
+			db
+				.prepare(
+					"INSERT INTO session (id, project_id, slug, directory, title, version, time_created, time_updated) VALUES (?, 'prj_fixture', 'slug', ?, 'title', '1.0.0', ?, ?)",
+				)
+				.run(id, directory, CREATED, CREATED);
+
+		it("is the directory of the message's session, one per session", async () => {
+			expect(
+				await projectsFor((db) => {
+					session(db, "ses_a", "/work/alpha");
+					session(db, "ses_b", "/work/beta");
+					insertMessage(db, "msg_1", assistantData(), "ses_a");
+					insertMessage(db, "msg_2", assistantData(), "ses_b");
+					insertMessage(db, "msg_3", assistantData(), "ses_a");
+				}),
+			).toEqual(["/work/alpha", "/work/beta", "/work/alpha"]);
+		});
+
+		it("is absent when the session has an empty directory", async () => {
+			expect(
+				await projectsFor((db) => {
+					session(db, "ses_a", "");
+					insertMessage(db, "msg_1", assistantData(), "ses_a");
+				}),
+			).toEqual([undefined]);
+		});
+
+		it("is absent, and the message still counts, when its session has no row", async () => {
+			expect(
+				await projectsFor((db) => {
+					// A database where the session was removed without its messages.
+					db.exec("PRAGMA foreign_keys = OFF");
+					db.prepare(
+						"INSERT INTO message (id, session_id, time_created, time_updated, data) VALUES ('msg_1', 'ses_missing', ?, ?, ?)",
+					).run(CREATED, CREATED, JSON.stringify(assistantData()));
+				}),
+			).toEqual([undefined]);
+		});
 	});
 
 	it("uses the response completion time, not the creation time", async () => {
@@ -886,6 +943,7 @@ describe("opencodeSource.read", () => {
 			"durationMs",
 			"messageId",
 			"model",
+			"project",
 			"provider",
 			"sessionId",
 			"source",

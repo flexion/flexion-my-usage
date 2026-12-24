@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
 	aggregateDaily,
 	aggregateLatency,
+	aggregateProjects,
 	aggregateSkills,
 	aggregateTokenMix,
 	type DayBucket,
@@ -953,5 +954,83 @@ describe("aggregateLatency", () => {
 			{ source: "opencode", responses: 2, timed: 2 },
 		]);
 		expect(out.byModel.map((m) => [m.responses, m.p50])).toEqual([[2, 3_000]]);
+	});
+});
+
+describe("aggregateProjects", () => {
+	const projects = (rows: PricedRow[], windowDays = 3) =>
+		aggregateProjects(rows, windowDays, now());
+	const inProject = (
+		project: string,
+		over: Parameters<typeof pricedRow>[0] = {},
+	) => pricedRow({ project, ...over });
+
+	it("has nothing to report for a window with no responses", () => {
+		expect(projects([])).toEqual([]);
+	});
+
+	it("sums each project's responses, tokens and notional cost", () => {
+		expect(
+			projects([
+				inProject("/work/a", { notionalCost: 1, tokens: { input: 10 } }),
+				inProject("/work/a", {
+					notionalCost: 0.5,
+					tokens: { output: 5, cacheRead: 100 },
+				}),
+				inProject("/work/b", { notionalCost: 2, tokens: { reasoning: 7 } }),
+			]),
+		).toEqual([
+			{ project: "/work/b", responses: 1, tokens: 7, notionalCost: 2 },
+			{ project: "/work/a", responses: 2, tokens: 115, notionalCost: 1.5 },
+		]);
+	});
+
+	it("files a response from a source with no project under 'unknown'", () => {
+		expect(
+			projects([
+				inProject("/work/a", { notionalCost: 1 }),
+				pricedRow({ notionalCost: 3 }),
+				pricedRow({ notionalCost: 0.25 }),
+			]),
+		).toEqual([
+			{ project: "unknown", responses: 2, tokens: 0, notionalCost: 3.25 },
+			{ project: "/work/a", responses: 1, tokens: 0, notionalCost: 1 },
+		]);
+	});
+
+	it("merges one project reported by two sources", () => {
+		expect(
+			projects([
+				inProject("/work/a", { source: "claude", notionalCost: 1 }),
+				inProject("/work/a", { source: "codex", notionalCost: 2 }),
+			]),
+		).toEqual([
+			{ project: "/work/a", responses: 2, tokens: 0, notionalCost: 3 },
+		]);
+	});
+
+	it("orders by cost, then tokens, then path", () => {
+		expect(
+			projects([
+				inProject("/c", { notionalCost: 1, tokens: { input: 5 } }),
+				inProject("/b", { notionalCost: 1, tokens: { input: 9 } }),
+				inProject("/a", { notionalCost: 1, tokens: { input: 5 } }),
+				inProject("/z", { notionalCost: 4 }),
+			]).map((entry) => entry.project),
+		).toEqual(["/z", "/b", "/a", "/c"]);
+	});
+
+	it("covers the same window as the daily buckets: rows outside its days are left out", () => {
+		expect(
+			projects(
+				[
+					inProject("/old", { timestamp: at(2026, 9, 16, 23) }),
+					inProject("/first", { timestamp: at(2026, 9, 17, 0) }),
+					inProject("/last", { timestamp: at(2026, 9, 19, 23) }),
+					inProject("/future", { timestamp: at(2026, 9, 20, 0) }),
+				],
+				3,
+			).map((entry) => entry.project),
+		).toEqual(["/first", "/last"]);
 	});
 });

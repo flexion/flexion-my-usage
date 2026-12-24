@@ -22,6 +22,12 @@ export interface NormalizedUsageRow {
 	 */
 	durationMs?: number;
 	/**
+	 * The folder the response was made in, as the source records it (Claude Code's `cwd`, Codex's
+	 * `cwd`, opencode's session `directory`): a path, never anything read from inside it. Absent
+	 * when the source has none, which the Projects section files under "unknown".
+	 */
+	project?: string;
+	/**
 	 * Set by a source whose usage has no separate reasoning count (Claude Code counts thinking
 	 * tokens inside `output`), so `tokens.reasoning` is 0 because the split is unknown, not
 	 * because the model did not reason. Absent for sources that report reasoning separately.

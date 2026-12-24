@@ -351,6 +351,8 @@ describe("codexSource.read", () => {
 				timestamp: new Date(TS),
 				sessionId: THREAD,
 				messageId: "resp_1",
+				// The rollout's working directory.
+				project: "/work",
 				// input_tokens includes the cached tokens; output_tokens includes the reasoning ones.
 				tokens: {
 					input: 600,
@@ -363,17 +365,97 @@ describe("codexSource.read", () => {
 		]);
 	});
 
-	it("never carries message text, instructions or paths into a row", async () => {
+	it("never carries message text, instructions or any path but the cwd into a row", async () => {
 		const rows = await readLines([
-			sessionMeta(),
+			sessionMeta({
+				git: {
+					repository_url: "/SENTINEL-REPO",
+					branch: "SENTINEL-BRANCH",
+				},
+				writable_roots: ["/SENTINEL-META-ROOT"],
+			}),
+			// Before any turn_context, so the session_meta's own fields are what a row reads.
+			record({ id: "resp_0" }),
 			messageLine(),
-			turnContext(),
+			line("turn_context", {
+				turn_id: "turn-1",
+				cwd: "/work",
+				approval_policy: "never",
+				model: "gpt-5",
+				sandbox_policy: {
+					type: "workspace-write",
+					writable_roots: ["/SENTINEL-ROOT"],
+				},
+			}),
 			record(),
 		]);
 
 		const text = JSON.stringify(rows);
 		expect(text).not.toContain("SECRET");
-		expect(text).not.toContain("/work");
+		expect(text).not.toContain("SENTINEL");
+		// The working directory is the one path a row keeps.
+		expect(rows.map((row) => row.project)).toEqual(["/work", "/work"]);
+	});
+
+	describe("project", () => {
+		const context = (cwd: unknown, timestamp = TS) =>
+			line("turn_context", { turn_id: "t", cwd, model: "gpt-5" }, timestamp);
+		const projectsOf = async (lines: string[]) =>
+			(await readLines(lines)).map((row) => [row.messageId, row.project]);
+
+		it("is the cwd of the session_meta, when no turn names another", async () => {
+			expect(
+				await projectsOf([
+					sessionMeta({ cwd: "/work/app" }),
+					line("turn_context", { model: "gpt-5" }),
+					record(),
+				]),
+			).toEqual([["resp_1", "/work/app"]]);
+		});
+
+		it("follows the cwd of the latest turn_context, so a move between turns is seen", async () => {
+			expect(
+				await projectsOf([
+					sessionMeta({ cwd: "/work/app" }),
+					context("/work/first"),
+					record({ id: "resp_1" }),
+					context("/work/second"),
+					record({ id: "resp_2", thread: usage({ input_tokens: 5000 }) }),
+					// A turn that names no cwd stays where the last one was.
+					line("turn_context", { model: "gpt-5" }),
+					record({ id: "resp_3", thread: usage({ input_tokens: 6000 }) }),
+				]),
+			).toEqual([
+				["resp_1", "/work/first"],
+				["resp_2", "/work/second"],
+				["resp_3", "/work/second"],
+			]);
+		});
+
+		it("is also on a response read from a token_count alone", async () => {
+			const rows = await readLines([
+				sessionMeta({ cwd: "/work/legacy" }),
+				line("turn_context", { model: "gpt-5" }),
+				tokenCount(usage()),
+			]);
+			expect(rows.map((row) => row.project)).toEqual(["/work/legacy"]);
+		});
+
+		it.each([
+			["is missing", undefined],
+			["is empty", ""],
+			["is not text", 7],
+		])(
+			"is absent when no cwd is given and the session_meta's %s",
+			async (_name, cwd) => {
+				const [row] = await readLines([
+					sessionMeta({ cwd }),
+					line("turn_context", { model: "gpt-5" }),
+					record(),
+				]);
+				expect(row).not.toHaveProperty("project");
+			},
+		);
 	});
 
 	it("takes the response's own usage, not the running totals", async () => {

@@ -343,6 +343,7 @@ describe("App", () => {
 	it("shows how often responses called a tool, and which tools", async () => {
 		render(
 			<App
+				save={noSave}
 				load={async () => ({
 					...PAYLOAD,
 					efficiency: {

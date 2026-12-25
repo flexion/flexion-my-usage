@@ -9,13 +9,10 @@
 // in, and it does nothing else; that split is what keeps index.ts a logic-free composition root
 // (see vitest.config.ts's coverage.exclude and scripts/branch-guard.ts).
 import {
-	aggregateBreakdown,
 	aggregateDaily,
-	aggregateLatency,
-	aggregateProjects,
-	aggregateSessions,
-	aggregateSkills,
-	aggregateTokenMix,
+	aggregateWindow,
+	type RowTable,
+	tabulate,
 } from "./aggregate.js";
 import { parseCliArgs, USAGE } from "./cli-args.js";
 import { NODE_FLOOR, nodeUpgradeMessage } from "./node-version.js";
@@ -23,12 +20,16 @@ import { parsePackageVersion } from "./package-version.js";
 import type { PricedRow } from "./pricing.js";
 import type { RunningServer, Site, StaticFile } from "./server.js";
 import { dedupeRows } from "./sources/dedupe.js";
-import type { NormalizedUsageRow, SourceHandle } from "./sources/types.js";
-import { periodTotals, usagePayloadJson } from "./usage-payload.js";
-import { onlySource, sourcesIn } from "./usage-source.js";
+import type {
+	NormalizedUsageRow,
+	SourceHandle,
+	SourceReadOptions,
+} from "./sources/types.js";
+import { usagePayloadJson } from "./usage-payload.js";
+import { sourcesIn } from "./usage-source.js";
+import { newestBySource, type UsageVersion } from "./usage-version.js";
 import {
 	DEFAULT_WINDOW,
-	previousWindowEnd,
 	type WindowSelection,
 	windowDayCount,
 	windowSpan,
@@ -40,11 +41,20 @@ export interface CliDeps {
 	/** The text of the package.json that ships with this program (see src/index.ts). */
 	readPackageJson(): Promise<string>;
 	discover(): Promise<SourceHandle[]>;
-	read(handle: SourceHandle): Promise<NormalizedUsageRow[]>;
+	read(
+		handle: SourceHandle,
+		options?: SourceReadOptions,
+	): Promise<NormalizedUsageRow[]>;
 	price(
 		rows: NormalizedUsageRow[],
 		options: { refresh: boolean; noPriceRefresh: boolean },
 	): Promise<PricedRow[]>;
+	/**
+	 * Prices what a later look at the sources found (the page's change check, myusage-gow.28):
+	 * with the table the first `price` used, never touching the network, and saying nothing on
+	 * stderr.
+	 */
+	priceAgain(rows: NormalizedUsageRow[]): Promise<PricedRow[]>;
 	/** The frontend build, keyed by URL path (see web-assets.ts); rejects when it's missing. */
 	loadAssets(): Promise<ReadonlyMap<string, StaticFile>>;
 	/** Starts serving `site` on `port` (0 = any free port) and resolves once it's listening. */
@@ -121,6 +131,108 @@ type ReadResult =
 	| { ok: true; rows: NormalizedUsageRow[] }
 	| { ok: false; handle: SourceHandle; error: unknown };
 
+/** One look at the sources: what was discovered, how each read went, and the rows that came back. */
+interface Scan {
+	handles: SourceHandle[];
+	reads: ReadResult[];
+	/** Every database's rows, a response copied into a second transcript counted once. */
+	rows: NormalizedUsageRow[];
+}
+
+/**
+ * Discovers the sources and reads each handle, one result per handle (a rejection never leaves
+ * its own entry, see ReadResult). The one scan, used for the first look at startup and for every
+ * look after it (myusage-gow.28), so there is a single path from sources to rows.
+ */
+async function scanSources(
+	deps: CliDeps,
+	readOptions?: SourceReadOptions,
+): Promise<Scan> {
+	const handles = await deps.discover();
+	// Each handle's read is caught right here, not left to reject out of this pool: a promise that
+	// always resolves (to an ok/error result) can never abort the run its sibling reads are part
+	// of.
+	const reads = await mapBounded(
+		handles,
+		READ_CONCURRENCY,
+		async (handle): Promise<ReadResult> => {
+			try {
+				return { ok: true, rows: await deps.read(handle, readOptions) };
+			} catch (error) {
+				return { ok: false, handle, error };
+			}
+		},
+	);
+	// A response copied into a second transcript (resume, fork) is counted once (myusage-gow.9).
+	const rows = dedupeRows(
+		reads.flatMap((result) => (result.ok ? result.rows : [])),
+	);
+	return { handles, reads, rows };
+}
+
+type ReadFailure = Extract<ReadResult, { ok: false }>;
+
+/** The stderr line for one database that couldn't be read; the wording follows whether anything is left. */
+function readFailureLine(failure: ReadFailure, allFailed: boolean): string {
+	return (
+		`my-usage: couldn't read ${failure.handle.path} (${errorMessage(failure.error)}) - ` +
+		(allFailed
+			? "skipping it.\n"
+			: "skipping it, continuing with what's left.\n")
+	);
+}
+
+/** The reads that rejected, one per database that couldn't be read. */
+function failedReads(scan: Scan): ReadFailure[] {
+	return scan.reads.filter((result): result is ReadFailure => !result.ok);
+}
+
+/**
+ * A genuine failure, not "nothing to show": at least one database was discovered and every
+ * single one of them failed to read. Distinct from no database discovered at all (no database
+ * configured), which stays EXIT_OK with NO_DATA_HINT. A partial failure - some handles ok, some
+ * not - still renders what did come back (myusage-4xu.95).
+ */
+function everyReadFailed(scan: Scan): boolean {
+	return (
+		scan.handles.length > 0 && failedReads(scan).length === scan.handles.length
+	);
+}
+
+/** What the data and version routes answer from: the priced rows and what is said about them. */
+interface Snapshot {
+	priced: PricedRow[];
+	/**
+	 * The same rows as columns, read once here rather than once per section per request
+	 * (myusage-gow.29): a year of heavy usage is some 730,000 rows. Built by the look that found the
+	 * rows, so a data request never builds it and every look reflects exactly the rows it scanned.
+	 */
+	table: RowTable;
+	/** Which sources were read, whichever one a request asks for: the page offers them all. */
+	sources: string[];
+	/**
+	 * Names the skip count on the rendered page itself (myusage-4xu.98): the per-database warnings
+	 * went to stderr, but once the browser opens, stderr is out of sight. `total` is every
+	 * database this scan discovered, the population its failures were counted from.
+	 */
+	skipped: { skipped: number; total: number };
+}
+
+function snapshotOf(scan: Scan, priced: PricedRow[]): Snapshot {
+	return {
+		priced,
+		table: tabulate(priced),
+		sources: sourcesIn(priced),
+		skipped: {
+			skipped: failedReads(scan).length,
+			total: scan.handles.length,
+		},
+	};
+}
+
+/** A later look's one-line notes (a skipped row, say) go nowhere: the first look already said them. */
+const SAY_NOTHING: SourceReadOptions = { warn: () => {} };
+
 /**
  * Runs the CLI end to end and resolves with the process exit code. Never rejects: every failure
  * is written to `deps.stderr` and reported as EXIT_FAILURE (or EXIT_USAGE for a bad command
@@ -179,108 +291,122 @@ export async function runCli(
 		// missing build (a source checkout that skipped `yarn build`) should fail in milliseconds,
 		// not after a full scan and price-table fetch.
 		const files = await deps.loadAssets();
-		const handles = await deps.discover();
-		if (handles.length === 0) deps.stderr(NO_DATA_HINT);
-		// Each handle's read is caught right here, not left to reject out of this pool: a
-		// promise that always resolves (to an ok/error result) can never abort the run its sibling
-		// reads are part of. If every handle fails, that's the EXIT_FAILURE case checked for below
-		// (myusage-4xu.97) - distinct from handles.length === 0 above, which means no database was
-		// ever found. The per-handle warnings already say why each one failed, so nothing further
-		// is needed here.
-		const reads = await mapBounded(
-			handles,
-			READ_CONCURRENCY,
-			async (handle): Promise<ReadResult> => {
-				try {
-					return { ok: true, rows: await deps.read(handle) };
-				} catch (error) {
-					return { ok: false, handle, error };
-				}
-			},
-		);
-		// A genuine failure, not "nothing to show": at least one database was discovered and every
-		// single one of them failed to read. Distinct from handles.length === 0 (no database
-		// configured at all), which stays EXIT_OK with NO_DATA_HINT above. A partial failure - some
-		// handles ok, some not - still falls through to render what did come back (myusage-4xu.95).
+		const scan = await scanSources(deps);
+		if (scan.handles.length === 0) deps.stderr(NO_DATA_HINT);
 		// Computed before the per-database warnings below so their wording can say the true thing:
 		// "continuing with what's left" is only accurate when something actually is left
 		// (myusage-4xu.102) - when every database failed, the run is about to exit 1, not continue.
-		const allFailed = handles.length > 0 && reads.every((result) => !result.ok);
-		// A response
-		// copied into a second transcript (resume, fork) is counted once (myusage-gow.9).
-		const rows = dedupeRows(
-			reads.flatMap((result) => {
-				if (result.ok) return result.rows;
-				deps.stderr(
-					`my-usage: couldn't read ${result.handle.path} (${errorMessage(result.error)}) - ` +
-						(allFailed
-							? "skipping it.\n"
-							: "skipping it, continuing with what's left.\n"),
-				);
-				return [];
-			}),
-		);
+		const allFailed = everyReadFailed(scan);
+		for (const result of failedReads(scan)) {
+			deps.stderr(readFailureLine(result, allFailed));
+		}
 		if (allFailed) {
 			deps.stderr(
 				"my-usage: every discovered database failed to read - nothing to show.\n",
 			);
 			return EXIT_FAILURE;
 		}
+		const { rows } = scan;
 		const priced = await deps.price(rows, {
 			refresh: options.refreshPrices,
 			noPriceRefresh: options.noPriceRefresh,
 		});
-		// Which sources were read, whichever one a request asks for: the page offers them all.
-		const sources = sourcesIn(priced);
+		let snapshot = snapshotOf(scan, priced);
 		const startedAt = deps.now();
 		const days = aggregateDaily(
-			priced,
+			snapshot.table,
 			windowDayCount(DEFAULT_WINDOW, startedAt),
 			startedAt,
 		);
-		// Names the skip count on the rendered page itself (myusage-4xu.98): the per-database
-		// warnings above already went to stderr, but once the browser opens, stderr is out of
-		// sight - without this, a partial dashboard renders with zero on-page sign anything was
-		// skipped. `handles.length` (not `rows.length` or `reads.length`) is the right
-		// denominator: it's every database this run discovered, the same population `reads` -
-		// and its failures - was built from.
-		const skippedCount = reads.filter((result) => !result.ok).length;
-		const skipped = { skipped: skippedCount, total: handles.length };
 		// One scan and one pricing pass serve every window: the data route asks for a window per
 		// request (myusage-gow.2), and each answer is the already-priced rows rolled into that
 		// window's days. The window is measured from the moment of the request (`deps.now()` is
 		// asked every time), so a server left running past midnight doesn't keep showing
 		// yesterday's "today". A request reads the clock once and hands that moment to both its
 		// window and the previous one, so a request at midnight can't straddle two days.
-		// One source's usage, or all of it (myusage-gow.24): the choice filters the priced rows once,
-		// before any section aggregates, so every section follows it - including the previous
-		// window the tiles compare against. A source that wasn't read is all of them.
+		// One source's usage, or all of it (myusage-gow.24): the choice is made in the one pass over
+		// the rows, so every section follows it - including the previous window the tiles compare
+		// against. A source that wasn't read is all of them.
 		const data = (window: WindowSelection, source: string | null) => {
 			// A custom range (myusage-gow.27) ends on its last day, whatever today is; the server has
 			// already checked it, and the one before it is the same number of days back from there.
 			const { dayCount, end: now } = windowSpan(window, deps.now());
-			const chosen = onlySource(priced, sources, source);
+			// One look's snapshot, taken once: a look finishing while this answers is the next request's.
+			const { table, sources, skipped } = snapshot;
 			return usagePayloadJson({
-				days: aggregateDaily(chosen, dayCount, now),
-				// The window just before it, of the same length, for the tiles' change badges
-				// (myusage-gow.3).
-				previous: periodTotals(
-					aggregateDaily(chosen, dayCount, previousWindowEnd(now, dayCount)),
-				),
-				efficiency: aggregateTokenMix(chosen, dayCount, now),
-				skills: aggregateSkills(chosen, dayCount, now),
-				latency: aggregateLatency(chosen, dayCount, now),
-				projects: aggregateProjects(chosen, dayCount, now),
-				sessions: aggregateSessions(chosen, dayCount, now),
-				breakdown: aggregateBreakdown(chosen, dayCount, now),
+				// Every section, and the window just before it for the tiles' change badges
+				// (myusage-gow.3), from one pass over the rows (myusage-gow.29).
+				...aggregateWindow(table, dayCount, now, source),
 				sources,
 				planMonthlyPrice: options.plan,
 				skipped,
 			});
 		};
 
+		// Live refresh (myusage-gow.28): nothing is watched and nothing runs on a timer here. The
+		// page polls the version route; each poll looks at the sources again (every poll in flight
+		// at once shares the one scan) and answers with what that found, and by then `data` already
+		// holds the same rows, so a page that sees the version move and refetches gets them. A look
+		// that fails - every source unreadable, or discovery itself failing - leaves the last good
+		// snapshot in place. A look where only some databases fail keeps what the others returned.
+		// Either way each distinct reason is told on stderr once, never repeated every minute and
+		// never fatal to the server; a reason that clears and comes back is told again. A look never
+		// goes to the network: it prices with the table the first look used (deps.priceAgain).
+		let rescanning: Promise<void> | undefined;
+		let lastFailure: string | undefined;
+		// The per-database reasons already told, so a database that stays locked is said once.
+		let toldReads = new Set<string>(
+			failedReads(scan).map((f) => readFailureLine(f, false)),
+		);
+		const rescan = async (): Promise<void> => {
+			try {
+				const again = await scanSources(deps, SAY_NOTHING);
+				const lines = failedReads(again).map((f) => readFailureLine(f, false));
+				const allFailedAgain = everyReadFailed(again);
+				// What the failed databases said before is not said again, and one that read in
+				// between is forgotten, so it is told if it fails again. When every database failed
+				// the thrown reason below carries their messages but not their paths, so that look
+				// tells nothing per database and leaves the told set alone: a database still failing
+				// once the others read again is named then, unless it was named before.
+				if (!allFailedAgain) {
+					for (const line of lines) if (!toldReads.has(line)) deps.stderr(line);
+					toldReads = new Set(lines);
+				}
+				if (allFailedAgain) {
+					const reasons = failedReads(again).map((f) => errorMessage(f.error));
+					throw new Error(
+						`every discovered database failed to read: ${reasons.join("; ")}`,
+					);
+				}
+				snapshot = snapshotOf(again, await deps.priceAgain(again.rows));
+				lastFailure = undefined;
+			} catch (error) {
+				const message = errorMessage(error);
+				if (message !== lastFailure) {
+					deps.stderr(
+						`my-usage: couldn't look at your usage again (${message}) - still showing what was read before.\n`,
+					);
+				}
+				lastFailure = message;
+			}
+		};
+		const version = async (): Promise<string> => {
+			rescanning ??= rescan().finally(() => {
+				rescanning = undefined;
+			});
+			await rescanning;
+			// The skipped counts are part of the reading: a database failing or reading again moves
+			// no source's newest time when another database holds it, yet the page's note on
+			// unreadable databases has to follow (myusage-8z8).
+			const reading: UsageVersion = {
+				newest: newestBySource(snapshot.priced),
+				...snapshot.skipped,
+			};
+			return JSON.stringify(reading);
+		};
+
 		const server = await deps.serve(
-			{ files, data, now: deps.now },
+			{ files, data, version, now: deps.now },
 			options.port,
 		);
 		// Report what the page shows (the window's responses), and separately how many rows were

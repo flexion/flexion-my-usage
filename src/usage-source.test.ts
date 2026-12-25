@@ -1,7 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
 	MAX_SOURCE_LENGTH,
-	onlySource,
 	sortSources,
 	sourceFromSearch,
 	sourceLabel,
@@ -110,26 +109,5 @@ describe("sourcesIn", () => {
 				{ source: "claude" },
 			]),
 		).toEqual(["opencode", "claude", "codex"]);
-	});
-});
-
-describe("onlySource", () => {
-	const rows = [
-		{ source: "opencode", n: 1 },
-		{ source: "claude", n: 2 },
-		{ source: "claude", n: 3 },
-	];
-	const known = ["opencode", "claude"];
-
-	it("keeps one source's rows", () => {
-		expect(onlySource(rows, known, "claude")).toEqual([rows[1], rows[2]]);
-	});
-
-	it("all sources (null) keeps every row", () => {
-		expect(onlySource(rows, known, null)).toEqual(rows);
-	});
-
-	it("a source that isn't present is all of them, not an empty page", () => {
-		expect(onlySource(rows, known, "codex")).toEqual(rows);
 	});
 });

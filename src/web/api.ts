@@ -1,6 +1,7 @@
 // The page's one request: the usage payload from the data route (see server.ts).
 import { DATA_PATH, type UsagePayload } from "../usage-payload";
 import { SOURCE_PARAM } from "../usage-source";
+import { type UsageVersion, VERSION_PATH } from "../usage-version";
 import {
 	CUSTOM_WINDOW,
 	WINDOW_PARAM,
@@ -45,4 +46,23 @@ export async function loadUsage(
 		);
 	}
 	return (await res.json()) as UsagePayload;
+}
+
+/**
+ * The change check: the newest usage timestamp per source and the unreadable-database counts,
+ * from the version route. Cheap on the
+ * page's side, and the server answers it from a rescan, not from building a payload. Rejects on a
+ * non-2xx status rather than parsing an error page.
+ */
+export async function loadVersion(
+	fetchImpl: (url: string) => Promise<Response>,
+): Promise<UsageVersion> {
+	const res = await fetchImpl(VERSION_PATH);
+	if (!res.ok) {
+		throw new UsageRequestError(
+			`couldn't check for new usage (HTTP ${res.status})`,
+			res.status,
+		);
+	}
+	return (await res.json()) as UsageVersion;
 }

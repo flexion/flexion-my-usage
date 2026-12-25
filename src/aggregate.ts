@@ -6,14 +6,17 @@ import {
 	type LatencyUsage,
 	type ModelLatency,
 	type ModelTotals,
+	type PeriodTotals,
 	type ProjectTotals,
 	type SessionTotals,
 	type SkillsUsage,
 	type SkillTotals,
+	type SourceTotals,
 	TOP_SESSIONS,
 	type TokenMix,
 	type ToolCount,
 	UNKNOWN_PROJECT,
+	type UsagePayload,
 	type UsageRow,
 } from "./usage-payload.js";
 
@@ -68,154 +71,489 @@ function seriesKey(provider: string, model: string): string {
 	return `${provider}\u0000${model}`;
 }
 
+// How the figures are computed (myusage-gow.29). A year of heavy usage is 730,000 rows, and every
+// section reads every row, so the cost is in how often and how expensively the rows are read:
+// - `tabulate` reads each row ONCE, when the rows are loaded, into columns: typed arrays of the
+//   numbers each section sums, small integers naming each row's source, model, session and
+//   project, and a few flag bits. Rows are objects of many shapes (a field present on one source's
+//   rows is missing on another's), and reading fields from them is slow; a column read is not.
+// - `sweep` then makes ONE pass over the columns per request and hands each row in the window to
+//   every section's collector, instead of one pass per section.
+// `aggregateWindow` runs all the collectors together, which is what the data route does; each
+// `aggregateX` below runs one on its own, over the same code, so a section is computed the same
+// way whichever entry point asked.
+
+const UNPRICED = 1;
+const OVERRIDDEN = 2;
+const REASONING_UNREPORTED = 4;
+const TOOLS_REPORTED = 8;
+/** Called at least one tool (only a row that reports tools can). */
+const CALLED_TOOLS = 16;
+const SKILLS_REPORTED = 32;
+/** Named a skill it ran inside, or invoked one (only a row that reports skills can). */
+const HAS_SKILL_DATA = 64;
+/** Has a response time. */
+const TIMED = 128;
+/** Names the folder it was made in. */
+const HAS_PROJECT = 256;
+
+/** A (provider, model) pair seen in the rows: its group key and where it is in `RowTable.series`. */
+interface SeriesInfo {
+	provider: string;
+	model: string;
+	key: string;
+}
+
 /**
- * Roll priced rows into daily buckets over a rolling window of local calendar days ending today,
- * split by model. One bucket per day in the window, oldest first, zero-filled for quiet days.
- * Tracked: myusage-4xu.5.
+ * Priced rows as columns, built once by `tabulate`. Index `i` is the same row in every column;
+ * ids (`source`, `series`, `session`, `project`) index the lists beside them. `rows` is kept for
+ * the few fields that are lists of names (tools, skills), read only for the rows that have them.
  */
-export function aggregateDaily(
-	rows: PricedRow[],
-	windowDays = 30,
-	now: Date = new Date(),
-): DayBucket[] {
-	const lastDay = dayNumber(now);
-	const firstDay = lastDay - (windowDays - 1);
+export interface RowTable {
+	rows: readonly PricedRow[];
+	length: number;
+	/** `dayNumber` of the row's local calendar day; NaN for a timestamp that is not a time. */
+	day: Float64Array;
+	/** Milliseconds since the epoch. */
+	madeAt: Float64Array;
+	source: Int32Array;
+	series: Int32Array;
+	session: Int32Array;
+	/** Which project the row is filed under, UNKNOWN_PROJECT for one with no folder. */
+	project: Int32Array;
+	/** The five token buckets summed, as `tokenTotal` sums them. */
+	tokens: Float64Array;
+	input: Float64Array;
+	output: Float64Array;
+	reasoning: Float64Array;
+	cacheRead: Float64Array;
+	cacheWrite: Float64Array;
+	notionalCost: Float64Array;
+	durationMs: Float64Array;
+	flags: Uint16Array;
+	/** Where the row's tool calls start in `toolRefs`, and how many it made. */
+	toolStart: Int32Array;
+	toolCount: Int32Array;
+	/** Every row's tool calls end to end, each an index into `toolNames`. */
+	toolRefs: number[];
+	toolNames: string[];
+	sourceNames: string[];
+	seriesInfo: SeriesInfo[];
+	/** Each session's id and its source, by session id. */
+	sessions: { sessionId: string; source: number }[];
+	projectNames: string[];
+}
 
-	const days = new Map<number, DayBucket>();
-	for (let day = firstDay; day <= lastDay; day++) {
-		days.set(day, {
-			day: dayLabel(day),
-			byModel: {},
-			// No prototype, so any name is safe as a key: "__proto__" or "constructor" is just a key here.
-			bySource: Object.create(null),
-			notionalCost: 0,
-			tokens: 0,
-			responses: 0,
-			tokenBuckets: {
-				input: 0,
-				output: 0,
-				reasoning: 0,
-				cacheRead: 0,
-				cacheWrite: 0,
-			},
-		});
-	}
-
-	for (const row of rows) {
-		const bucket = days.get(dayNumber(row.timestamp));
-		if (!bucket) continue;
-
-		const tokens = tokenTotal(row.tokens);
-		bucket.responses += 1;
-		bucket.tokens += tokens;
-		bucket.notionalCost += row.notionalCost;
-		bucket.tokenBuckets.input += row.tokens.input;
-		bucket.tokenBuckets.output += row.tokens.output;
-		bucket.tokenBuckets.reasoning += row.tokens.reasoning;
-		bucket.tokenBuckets.cacheRead += row.tokens.cacheRead;
-		bucket.tokenBuckets.cacheWrite += row.tokens.cacheWrite;
-
-		let source = bucket.bySource[row.source];
-		if (!source) {
-			source = { notionalCost: 0, tokens: 0, responses: 0 };
-			bucket.bySource[row.source] = source;
+/** Reads every row once into columns. See the note above. */
+export function tabulate(rows: readonly PricedRow[]): RowTable {
+	const n = rows.length;
+	const table: RowTable = {
+		rows,
+		length: n,
+		day: new Float64Array(n),
+		madeAt: new Float64Array(n),
+		source: new Int32Array(n),
+		series: new Int32Array(n),
+		session: new Int32Array(n),
+		project: new Int32Array(n),
+		tokens: new Float64Array(n),
+		input: new Float64Array(n),
+		output: new Float64Array(n),
+		reasoning: new Float64Array(n),
+		cacheRead: new Float64Array(n),
+		cacheWrite: new Float64Array(n),
+		notionalCost: new Float64Array(n),
+		durationMs: new Float64Array(n),
+		flags: new Uint16Array(n),
+		toolStart: new Int32Array(n),
+		toolCount: new Int32Array(n),
+		toolRefs: [],
+		toolNames: [],
+		sourceNames: [],
+		seriesInfo: [],
+		sessions: [],
+		projectNames: [],
+	};
+	const sourceIds = new Map<string, number>();
+	const seriesIds = new Map<string, Map<string, number>>();
+	// Per source, its sessions by the source's own id for them: two sources may reuse one.
+	const sessionIds: Map<string, number>[] = [];
+	// A row with no folder is filed under UNKNOWN_PROJECT, which is project 0 so a session that
+	// never saw a folder is already filed there.
+	const toolIds = new Map<string, number>();
+	const projectIds = new Map<string, number>([[UNKNOWN_PROJECT, 0]]);
+	table.projectNames.push(UNKNOWN_PROJECT);
+	for (let i = 0; i < n; i++) {
+		const row = rows[i] as PricedRow;
+		let source = sourceIds.get(row.source);
+		if (source === undefined) {
+			source = table.sourceNames.length;
+			table.sourceNames.push(row.source);
+			sourceIds.set(row.source, source);
+			sessionIds.push(new Map());
 		}
-		source.responses += 1;
-		source.notionalCost += row.notionalCost;
-		source.tokens += tokens;
-
-		const key = seriesKey(row.provider, row.model);
-		let series = bucket.byModel[key];
-		if (!series) {
-			series = {
+		let models = seriesIds.get(row.provider);
+		if (models === undefined) {
+			models = new Map();
+			seriesIds.set(row.provider, models);
+		}
+		let series = models.get(row.model);
+		if (series === undefined) {
+			series = table.seriesInfo.length;
+			table.seriesInfo.push({
 				provider: row.provider,
 				model: row.model,
-				notionalCost: 0,
-				tokens: 0,
-				unpricedTokens: 0,
-				responses: 0,
-			};
-			bucket.byModel[key] = series;
+				key: seriesKey(row.provider, row.model),
+			});
+			models.set(row.model, series);
 		}
-		series.responses += 1;
-		series.notionalCost += row.notionalCost;
-		series.tokens += tokens;
-		if (row.unpriced) series.unpricedTokens += tokens;
-		if (row.overridden) series.overridden = true;
+		const ofSource = sessionIds[source] as Map<string, number>;
+		let session = ofSource.get(row.sessionId);
+		if (session === undefined) {
+			session = table.sessions.length;
+			table.sessions.push({ sessionId: row.sessionId, source });
+			ofSource.set(row.sessionId, session);
+		}
+		const projectName = row.project ?? UNKNOWN_PROJECT;
+		let project = projectIds.get(projectName);
+		if (project === undefined) {
+			project = table.projectNames.length;
+			table.projectNames.push(projectName);
+			projectIds.set(projectName, project);
+		}
+		table.day[i] = dayNumber(row.timestamp);
+		table.madeAt[i] = row.timestamp.getTime();
+		table.source[i] = source;
+		table.series[i] = series;
+		table.session[i] = session;
+		table.project[i] = project;
+		table.tokens[i] = tokenTotal(row.tokens);
+		table.input[i] = row.tokens.input;
+		table.output[i] = row.tokens.output;
+		table.reasoning[i] = row.tokens.reasoning;
+		table.cacheRead[i] = row.tokens.cacheRead;
+		table.cacheWrite[i] = row.tokens.cacheWrite;
+		table.notionalCost[i] = row.notionalCost;
+		table.durationMs[i] = row.durationMs ?? 0;
+		let flags = 0;
+		if (row.unpriced) flags |= UNPRICED;
+		if (row.overridden) flags |= OVERRIDDEN;
+		if (row.reasoningUnreported) flags |= REASONING_UNREPORTED;
+		if (row.toolsReported) {
+			flags |= TOOLS_REPORTED;
+			const called = row.toolCalls ?? [];
+			if (called.length > 0) {
+				flags |= CALLED_TOOLS;
+				table.toolStart[i] = table.toolRefs.length;
+				table.toolCount[i] = called.length;
+				for (const tool of called) {
+					let id = toolIds.get(tool);
+					if (id === undefined) {
+						id = table.toolNames.length;
+						table.toolNames.push(tool);
+						toolIds.set(tool, id);
+					}
+					table.toolRefs.push(id);
+				}
+			}
+		}
+		if (row.skillsReported) {
+			flags |= SKILLS_REPORTED;
+			if (row.skill !== undefined || (row.skillInvocations ?? []).length > 0)
+				flags |= HAS_SKILL_DATA;
+		}
+		if (row.durationMs !== undefined) flags |= TIMED;
+		if (row.project !== undefined) flags |= HAS_PROJECT;
+		table.flags[i] = flags;
 	}
+	return table;
+}
 
-	return [...days.values()];
+/** `rows` as a table: a table already made is used as it is. */
+function tableOf(rows: readonly PricedRow[] | RowTable): RowTable {
+	return Array.isArray(rows) ? tabulate(rows) : (rows as RowTable);
+}
+
+/** The window's days: how many, and the day number of the first. */
+interface Span {
+	dayCount: number;
+	firstDay: number;
+}
+
+function spanOf(dayCount: number, now: Date): Span {
+	return { dayCount, firstDay: dayNumber(now) - (dayCount - 1) };
+}
+
+/** One section's accumulation: fed every row in the window, then asked for its answer. */
+interface Collector<T> {
+	/** Row `i`, whose day is `index` days after the window's first. */
+	add(i: number, index: number): void;
+	finish(): T;
 }
 
 /**
- * The response count and each token bucket summed over the same rolling window of local calendar
- * days `aggregateDaily` covers (same bounds, same day arithmetic), for the Efficiency section.
- * Tracked: myusage-gow.4. Tool use (myusage-gow.19) is counted over only the responses of sources
- * that record tool calls (`toolsReported`), by tool name; opencode's rows are not in that basis.
+ * One pass over the table: each row inside the window goes to every collector. A row in the
+ * window just before it (the same number of days, ending the day before it starts) goes to
+ * `earlier`, if there is one, with its day counted from that window's first. Any other row is
+ * passed over, and so is one from a source other than `source` (a source id, or -1 for all).
  */
-export function aggregateTokenMix(
-	rows: PricedRow[],
-	windowDays = 30,
-	now: Date = new Date(),
-): TokenMix {
-	const lastDay = dayNumber(now);
-	const firstDay = lastDay - (windowDays - 1);
-	const mix: TokenMix = {
-		responses: 0,
-		input: 0,
-		output: 0,
-		reasoning: 0,
-		reasoningReportedOutput: 0,
-		reasoningReportedResponses: 0,
-		cacheRead: 0,
-		cacheWrite: 0,
-		toolReportingResponses: 0,
-		toolUsingResponses: 0,
-		toolCalls: [],
+function sweep(
+	table: RowTable,
+	span: Span,
+	source: number,
+	collectors: readonly Pick<Collector<unknown>, "add">[],
+	earlier?: (i: number, index: number) => void,
+): void {
+	const { dayCount, firstDay } = span;
+	const { day, length } = table;
+	const sourceOf = table.source;
+	for (let i = 0; i < length; i++) {
+		if (source >= 0 && sourceOf[i] !== source) continue;
+		const index = (day[i] as number) - firstDay;
+		if (index >= 0 && index < dayCount) {
+			for (let c = 0; c < collectors.length; c++) {
+				(collectors[c] as Pick<Collector<unknown>, "add">).add(i, index);
+			}
+		} else if (earlier !== undefined && index < 0 && index >= -dayCount) {
+			earlier(i, dayCount + index);
+		}
+	}
+}
+
+/** One collector run alone over `rows`. */
+function collectOne<T>(
+	rows: readonly PricedRow[] | RowTable,
+	span: Span,
+	collector: (table: RowTable, span: Span, source: number) => Collector<T>,
+): T {
+	const table = tableOf(rows);
+	const collected = collector(table, span, -1);
+	sweep(table, span, -1, [collected]);
+	return collected.finish();
+}
+
+function dailyCollector(
+	t: RowTable,
+	{ dayCount, firstDay }: Span,
+): Collector<DayBucket[]> {
+	const seriesCount = t.seriesInfo.length;
+	const sourceCount = t.sourceNames.length;
+	const zeros = () => new Float64Array(dayCount);
+	const responses = new Float64Array(dayCount);
+	const tokens = zeros();
+	const cost = zeros();
+	const buckets = {
+		input: zeros(),
+		output: zeros(),
+		reasoning: zeros(),
+		cacheRead: zeros(),
+		cacheWrite: zeros(),
 	};
-	const calls = new Map<string, number>();
-	for (const row of rows) {
-		const day = dayNumber(row.timestamp);
-		if (day < firstDay || day > lastDay) continue;
-		mix.responses += 1;
-		mix.input += row.tokens.input;
-		mix.output += row.tokens.output;
-		mix.reasoning += row.tokens.reasoning;
-		if (!row.reasoningUnreported) {
-			mix.reasoningReportedResponses += 1;
-			mix.reasoningReportedOutput += row.tokens.output;
-		}
-		mix.cacheRead += row.tokens.cacheRead;
-		mix.cacheWrite += row.tokens.cacheWrite;
-		if (!row.toolsReported) continue;
-		mix.toolReportingResponses += 1;
-		const called = row.toolCalls ?? [];
-		if (called.length === 0) continue;
-		mix.toolUsingResponses += 1;
-		for (const tool of called) calls.set(tool, (calls.get(tool) ?? 0) + 1);
-	}
-	mix.toolCalls = [...calls].map(
-		([tool, count]): ToolCount => ({ tool, calls: count }),
-	);
-	mix.toolCalls.sort(
-		(a, b) => b.calls - a.calls || a.tool.localeCompare(b.tool),
-	);
-	return mix;
+	// Each day's figures per model and per source, by `day * count + id`, and which were seen on
+	// each day in the order they first were (the order the day's record lists them in).
+	const modelResponses = new Float64Array(dayCount * seriesCount);
+	const modelCost = new Float64Array(dayCount * seriesCount);
+	const modelTokens = new Float64Array(dayCount * seriesCount);
+	const modelUnpriced = new Float64Array(dayCount * seriesCount);
+	const modelOverridden = new Uint8Array(dayCount * seriesCount);
+	const modelsSeen: number[][] = Array.from({ length: dayCount }, () => []);
+	const sourceResponses = new Float64Array(dayCount * sourceCount);
+	const sourceCost = new Float64Array(dayCount * sourceCount);
+	const sourceTokens = new Float64Array(dayCount * sourceCount);
+	const sourcesSeen: number[][] = Array.from({ length: dayCount }, () => []);
+	return {
+		add(i, index) {
+			const total = t.tokens[i] as number;
+			const price = t.notionalCost[i] as number;
+			responses[index] = (responses[index] as number) + 1;
+			tokens[index] = (tokens[index] as number) + total;
+			cost[index] = (cost[index] as number) + price;
+			buckets.input[index] =
+				(buckets.input[index] as number) + (t.input[i] as number);
+			buckets.output[index] =
+				(buckets.output[index] as number) + (t.output[i] as number);
+			buckets.reasoning[index] =
+				(buckets.reasoning[index] as number) + (t.reasoning[i] as number);
+			buckets.cacheRead[index] =
+				(buckets.cacheRead[index] as number) + (t.cacheRead[i] as number);
+			buckets.cacheWrite[index] =
+				(buckets.cacheWrite[index] as number) + (t.cacheWrite[i] as number);
+
+			const source = index * sourceCount + (t.source[i] as number);
+			if (sourceResponses[source] === 0) {
+				(sourcesSeen[index] as number[]).push(t.source[i] as number);
+			}
+			sourceResponses[source] = (sourceResponses[source] as number) + 1;
+			sourceCost[source] = (sourceCost[source] as number) + price;
+			sourceTokens[source] = (sourceTokens[source] as number) + total;
+
+			const model = index * seriesCount + (t.series[i] as number);
+			if (modelResponses[model] === 0) {
+				(modelsSeen[index] as number[]).push(t.series[i] as number);
+			}
+			modelResponses[model] = (modelResponses[model] as number) + 1;
+			modelCost[model] = (modelCost[model] as number) + price;
+			modelTokens[model] = (modelTokens[model] as number) + total;
+			const flags = t.flags[i] as number;
+			if (flags & UNPRICED) {
+				modelUnpriced[model] = (modelUnpriced[model] as number) + total;
+			}
+			if (flags & OVERRIDDEN) modelOverridden[model] = 1;
+		},
+		finish() {
+			const days: DayBucket[] = [];
+			for (let index = 0; index < dayCount; index++) {
+				const byModel: Record<string, ModelTotals> = {};
+				for (const id of modelsSeen[index] as number[]) {
+					const { provider, model, key } = t.seriesInfo[id] as SeriesInfo;
+					const cell = index * seriesCount + id;
+					const totals: ModelTotals = {
+						provider,
+						model,
+						notionalCost: modelCost[cell] as number,
+						tokens: modelTokens[cell] as number,
+						unpricedTokens: modelUnpriced[cell] as number,
+						responses: modelResponses[cell] as number,
+					};
+					if (modelOverridden[cell]) totals.overridden = true;
+					byModel[key] = totals;
+				}
+				// No prototype, so any name is safe as a key: "__proto__" or "constructor" is just a key here.
+				const bySource: Record<string, SourceTotals> = Object.create(null);
+				for (const id of sourcesSeen[index] as number[]) {
+					const cell = index * sourceCount + id;
+					bySource[t.sourceNames[id] as string] = {
+						notionalCost: sourceCost[cell] as number,
+						tokens: sourceTokens[cell] as number,
+						responses: sourceResponses[cell] as number,
+					};
+				}
+				days.push({
+					day: dayLabel(firstDay + index),
+					byModel,
+					bySource,
+					notionalCost: cost[index] as number,
+					tokens: tokens[index] as number,
+					responses: responses[index] as number,
+					tokenBuckets: {
+						input: buckets.input[index] as number,
+						output: buckets.output[index] as number,
+						reasoning: buckets.reasoning[index] as number,
+						cacheRead: buckets.cacheRead[index] as number,
+						cacheWrite: buckets.cacheWrite[index] as number,
+					},
+				});
+			}
+			return days;
+		},
+	};
 }
 
 /**
- * Per-skill invocations, following responses and notional cost over the same rolling window
- * `aggregateDaily` covers, for the Skills section (myusage-gow.14). Only rows from sources that
- * record skills (`skillsReported`) can show one or form the coverage basis. Ordered by cost, then
- * invocations, then name, so equal skills keep a stable order.
+ * The totals of the window just before the one being aggregated, summed the way `periodTotals`
+ * sums daily buckets (each day's figures first, then the days oldest first) so the answer is the
+ * same figure, not merely a close one.
  */
-export function aggregateSkills(
-	rows: PricedRow[],
-	windowDays: number,
-	now: Date,
-): SkillsUsage {
-	const lastDay = dayNumber(now);
-	const firstDay = lastDay - (windowDays - 1);
+function previousCollector(t: RowTable, dayCount: number) {
+	const cost = new Float64Array(dayCount);
+	const tokens = new Float64Array(dayCount);
+	const responses = new Float64Array(dayCount);
+	return {
+		add(i: number, index: number): void {
+			cost[index] = (cost[index] as number) + (t.notionalCost[i] as number);
+			tokens[index] = (tokens[index] as number) + (t.tokens[i] as number);
+			responses[index] = (responses[index] as number) + 1;
+		},
+		finish(): PeriodTotals {
+			const total: PeriodTotals = { notionalCost: 0, tokens: 0, responses: 0 };
+			for (let index = 0; index < dayCount; index++) {
+				total.notionalCost += cost[index] as number;
+				total.tokens += tokens[index] as number;
+				total.responses += responses[index] as number;
+			}
+			return total;
+		},
+	};
+}
+
+// Where each figure of the token mix sits in the collector's running sums. Plain numbers in a
+// typed array, not fields of an object: a field holding a number is a box the engine allocates
+// again at every `+=`, and this adds to each of them for every row.
+const MIX_RESPONSES = 0;
+const MIX_INPUT = 1;
+const MIX_OUTPUT = 2;
+const MIX_REASONING = 3;
+const MIX_REASONING_REPORTED_OUTPUT = 4;
+const MIX_REASONING_REPORTED_RESPONSES = 5;
+const MIX_CACHE_READ = 6;
+const MIX_CACHE_WRITE = 7;
+const MIX_TOOL_REPORTING = 8;
+const MIX_TOOL_USING = 9;
+const MIX_FIGURES = 10;
+
+function tokenMixCollector(t: RowTable): Collector<TokenMix> {
+	const sums = new Float64Array(MIX_FIGURES);
+	const calls = new Float64Array(t.toolNames.length);
+	return {
+		add(i) {
+			const flags = t.flags[i] as number;
+			sums[MIX_RESPONSES] = (sums[MIX_RESPONSES] as number) + 1;
+			sums[MIX_INPUT] = (sums[MIX_INPUT] as number) + (t.input[i] as number);
+			sums[MIX_OUTPUT] = (sums[MIX_OUTPUT] as number) + (t.output[i] as number);
+			sums[MIX_REASONING] =
+				(sums[MIX_REASONING] as number) + (t.reasoning[i] as number);
+			if (!(flags & REASONING_UNREPORTED)) {
+				sums[MIX_REASONING_REPORTED_RESPONSES] =
+					(sums[MIX_REASONING_REPORTED_RESPONSES] as number) + 1;
+				sums[MIX_REASONING_REPORTED_OUTPUT] =
+					(sums[MIX_REASONING_REPORTED_OUTPUT] as number) +
+					(t.output[i] as number);
+			}
+			sums[MIX_CACHE_READ] =
+				(sums[MIX_CACHE_READ] as number) + (t.cacheRead[i] as number);
+			sums[MIX_CACHE_WRITE] =
+				(sums[MIX_CACHE_WRITE] as number) + (t.cacheWrite[i] as number);
+			if (!(flags & TOOLS_REPORTED)) return;
+			sums[MIX_TOOL_REPORTING] = (sums[MIX_TOOL_REPORTING] as number) + 1;
+			if (!(flags & CALLED_TOOLS)) return;
+			sums[MIX_TOOL_USING] = (sums[MIX_TOOL_USING] as number) + 1;
+			const first = t.toolStart[i] as number;
+			const end = first + (t.toolCount[i] as number);
+			for (let at = first; at < end; at++) {
+				const tool = t.toolRefs[at] as number;
+				calls[tool] = (calls[tool] as number) + 1;
+			}
+		},
+		finish() {
+			const toolCalls: ToolCount[] = [];
+			t.toolNames.forEach((tool, id) => {
+				if ((calls[id] as number) > 0) {
+					toolCalls.push({ tool, calls: calls[id] as number });
+				}
+			});
+			toolCalls.sort(
+				(a, b) => b.calls - a.calls || a.tool.localeCompare(b.tool),
+			);
+			return {
+				responses: sums[MIX_RESPONSES] as number,
+				input: sums[MIX_INPUT] as number,
+				output: sums[MIX_OUTPUT] as number,
+				reasoning: sums[MIX_REASONING] as number,
+				reasoningReportedOutput: sums[MIX_REASONING_REPORTED_OUTPUT] as number,
+				reasoningReportedResponses: sums[
+					MIX_REASONING_REPORTED_RESPONSES
+				] as number,
+				cacheRead: sums[MIX_CACHE_READ] as number,
+				cacheWrite: sums[MIX_CACHE_WRITE] as number,
+				toolReportingResponses: sums[MIX_TOOL_REPORTING] as number,
+				toolUsingResponses: sums[MIX_TOOL_USING] as number,
+				toolCalls,
+			};
+		},
+	};
+}
+
+function skillsCollector(t: RowTable): Collector<SkillsUsage> {
 	const bySkill = new Map<string, SkillTotals>();
 	const entry = (skill: string): SkillTotals => {
 		let totals = bySkill.get(skill);
@@ -226,27 +564,397 @@ export function aggregateSkills(
 		return totals;
 	};
 	let reportingResponses = 0;
-	for (const row of rows) {
-		const day = dayNumber(row.timestamp);
-		if (day < firstDay || day > lastDay || !row.skillsReported) continue;
-		reportingResponses += 1;
-		for (const skill of row.skillInvocations ?? [])
-			entry(skill).invocations += 1;
-		if (row.skill !== undefined) {
-			const totals = entry(row.skill);
-			totals.responses += 1;
-			totals.notionalCost += row.notionalCost;
-		}
-	}
 	return {
-		reportingResponses,
-		bySkill: [...bySkill.values()].sort(
-			(a, b) =>
-				b.notionalCost - a.notionalCost ||
-				b.invocations - a.invocations ||
-				a.skill.localeCompare(b.skill),
-		),
+		add(i) {
+			const flags = t.flags[i] as number;
+			if (!(flags & SKILLS_REPORTED)) return;
+			reportingResponses += 1;
+			if (!(flags & HAS_SKILL_DATA)) return;
+			const row = t.rows[i] as PricedRow;
+			for (const skill of row.skillInvocations ?? [])
+				entry(skill).invocations += 1;
+			if (row.skill !== undefined) {
+				const totals = entry(row.skill);
+				totals.responses += 1;
+				totals.notionalCost += t.notionalCost[i] as number;
+			}
+		},
+		finish: () => ({
+			reportingResponses,
+			bySkill: [...bySkill.values()].sort(
+				(a, b) =>
+					b.notionalCost - a.notionalCost ||
+					b.invocations - a.invocations ||
+					a.skill.localeCompare(b.skill),
+			),
+		}),
 	};
+}
+
+function latencyCollector(t: RowTable): Collector<LatencyUsage> {
+	const responses = new Float64Array(t.sourceNames.length);
+	const timed = new Float64Array(t.sourceNames.length);
+	const seen = new Uint8Array(t.sourceNames.length);
+	// The durations of each model with at least one, by series id: a model with none leaves a
+	// hole, which `forEach` skips.
+	const durations: number[][] = [];
+	return {
+		add(i) {
+			const source = t.source[i] as number;
+			seen[source] = 1;
+			responses[source] = (responses[source] as number) + 1;
+			if (!((t.flags[i] as number) & TIMED)) return;
+			timed[source] = (timed[source] as number) + 1;
+			const series = t.series[i] as number;
+			let values = durations[series];
+			if (values === undefined) {
+				values = [];
+				durations[series] = values;
+			}
+			values.push(t.durationMs[i] as number);
+		},
+		finish() {
+			const sources: LatencySource[] = [];
+			t.sourceNames.forEach((source, id) => {
+				if (seen[id]) {
+					sources.push({
+						source,
+						responses: responses[id] as number,
+						timed: timed[id] as number,
+					});
+				}
+			});
+			const byModel: ModelLatency[] = [];
+			durations.forEach((values, id) => {
+				const { provider, model } = t.seriesInfo[id] as SeriesInfo;
+				// A typed array sorts numbers as numbers, without a comparator call per pair.
+				const sorted = new Float64Array(values).sort();
+				byModel.push({
+					provider,
+					model,
+					responses: sorted.length,
+					p50: percentile(sorted, 0.5),
+					p95: percentile(sorted, 0.95),
+					p99: percentile(sorted, 0.99),
+				});
+			});
+			return {
+				sources: sources.sort((a, b) => a.source.localeCompare(b.source)),
+				byModel: byModel.sort(
+					(a, b) =>
+						b.responses - a.responses ||
+						a.provider.localeCompare(b.provider) ||
+						a.model.localeCompare(b.model),
+				),
+			};
+		},
+	};
+}
+
+function projectsCollector(t: RowTable): Collector<ProjectTotals[]> {
+	const count = t.projectNames.length;
+	const responses = new Float64Array(count);
+	const tokens = new Float64Array(count);
+	const cost = new Float64Array(count);
+	return {
+		add(i) {
+			const project = t.project[i] as number;
+			responses[project] = (responses[project] as number) + 1;
+			tokens[project] = (tokens[project] as number) + (t.tokens[i] as number);
+			cost[project] = (cost[project] as number) + (t.notionalCost[i] as number);
+		},
+		finish() {
+			const totals: ProjectTotals[] = [];
+			t.projectNames.forEach((project, id) => {
+				if (responses[id] === 0) return;
+				totals.push({
+					project,
+					responses: responses[id] as number,
+					tokens: tokens[id] as number,
+					notionalCost: cost[id] as number,
+				});
+			});
+			return totals.sort(
+				(a, b) =>
+					b.notionalCost - a.notionalCost ||
+					b.tokens - a.tokens ||
+					a.project.localeCompare(b.project),
+			);
+		},
+	};
+}
+
+function sessionsCollector(
+	t: RowTable,
+	span: Span,
+	source: number,
+): Collector<SessionTotals[]> {
+	const count = t.sessions.length;
+	const responses = new Float64Array(count);
+	const tokens = new Float64Array(count);
+	const cost = new Float64Array(count);
+	// When each session's earliest row, and its earliest row that names a folder, was made.
+	const startAt = new Float64Array(count).fill(Number.POSITIVE_INFINITY);
+	const projectAt = new Float64Array(count).fill(Number.POSITIVE_INFINITY);
+	const project = new Int32Array(count);
+	// The latest time seen in each session so far, and which sessions had a row arrive before one
+	// already seen. A session whose rows come in time order (the usual case) is summed as they
+	// arrive; one that does not is summed again in time order, so a session's cost is the same
+	// whatever order its rows were read in - the sum of floats is not.
+	const latest = new Float64Array(count).fill(Number.NEGATIVE_INFINITY);
+	const outOfOrder = new Uint8Array(count);
+	let anyOutOfOrder = false;
+	return {
+		add(i) {
+			const session = t.session[i] as number;
+			// Rows arrive in no particular order, so the earliest is tracked, not assumed. Of two at
+			// the same moment the first to arrive stays.
+			const madeAt = t.madeAt[i] as number;
+			if (madeAt < (startAt[session] as number)) startAt[session] = madeAt;
+			if (madeAt >= (latest[session] as number)) latest[session] = madeAt;
+			else {
+				outOfOrder[session] = 1;
+				anyOutOfOrder = true;
+			}
+			if (
+				(t.flags[i] as number) & HAS_PROJECT &&
+				madeAt < (projectAt[session] as number)
+			) {
+				project[session] = t.project[i] as number;
+				projectAt[session] = madeAt;
+			}
+			responses[session] = (responses[session] as number) + 1;
+			tokens[session] = (tokens[session] as number) + (t.tokens[i] as number);
+			cost[session] = (cost[session] as number) + (t.notionalCost[i] as number);
+		},
+		finish() {
+			// The rows of the sessions that came in out of order, oldest first (of two at the same
+			// moment, the first to arrive), summed afresh in that order.
+			const sorted: number[] = [];
+			if (anyOutOfOrder) {
+				sweep(t, span, source, [
+					{
+						add(i) {
+							if (outOfOrder[t.session[i] as number]) sorted.push(i);
+						},
+					},
+				]);
+				// A stable sort: of two rows at the same moment the first to arrive stays first.
+				sorted.sort(
+					(a, b) => (t.madeAt[a] as number) - (t.madeAt[b] as number),
+				);
+				for (const i of sorted) cost[t.session[i] as number] = 0;
+				for (const i of sorted) {
+					const session = t.session[i] as number;
+					cost[session] =
+						(cost[session] as number) + (t.notionalCost[i] as number);
+				}
+			}
+			const seen: number[] = [];
+			for (let session = 0; session < count; session++) {
+				if ((responses[session] as number) > 0) seen.push(session);
+			}
+			const top = seen
+				.sort(
+					(a, b) =>
+						(cost[b] as number) - (cost[a] as number) ||
+						(tokens[b] as number) - (tokens[a] as number) ||
+						(startAt[a] as number) - (startAt[b] as number) ||
+						(t.sessions[a] as { sessionId: string }).sessionId.localeCompare(
+							(t.sessions[b] as { sessionId: string }).sessionId,
+						) ||
+						(
+							t.sourceNames[
+								(t.sessions[a] as { source: number }).source
+							] as string
+						).localeCompare(
+							t.sourceNames[
+								(t.sessions[b] as { source: number }).source
+							] as string,
+						),
+				)
+				.slice(0, TOP_SESSIONS);
+			// Which models each of the costliest used is found in a second pass over the table that
+			// looks at only their rows: tracking every session's models would cost a lookup per row for
+			// the thousands of sessions that are cut here. A row of a session that came in out of order
+			// is left to the sorted rows, so its models are summed in time order too.
+			const models = new Map<number, Map<number, ModelTotals>>(
+				top.map((session) => [session, new Map()]),
+			);
+			const addModel = (i: number) => {
+				const used = models.get(t.session[i] as number);
+				if (used === undefined) return;
+				const series = t.series[i] as number;
+				let model = used.get(series);
+				if (model === undefined) {
+					const { provider, model: name } = t.seriesInfo[series] as SeriesInfo;
+					model = {
+						provider,
+						model: name,
+						notionalCost: 0,
+						tokens: 0,
+						unpricedTokens: 0,
+						responses: 0,
+					};
+					used.set(series, model);
+				}
+				const total = t.tokens[i] as number;
+				model.responses += 1;
+				model.notionalCost += t.notionalCost[i] as number;
+				model.tokens += total;
+				if ((t.flags[i] as number) & UNPRICED) model.unpricedTokens += total;
+			};
+			sweep(t, span, source, [
+				{
+					add(i) {
+						if (!outOfOrder[t.session[i] as number]) addModel(i);
+					},
+				},
+			]);
+			for (const i of sorted) addModel(i);
+			return top.map((session): SessionTotals => {
+				const { sessionId, source: from } = t.sessions[session] as {
+					sessionId: string;
+					source: number;
+				};
+				return {
+					sessionId,
+					source: t.sourceNames[from] as string,
+					project: t.projectNames[project[session] as number] as string,
+					start: new Date(startAt[session] as number).toISOString(),
+					responses: responses[session] as number,
+					tokens: tokens[session] as number,
+					notionalCost: cost[session] as number,
+					models: [
+						...(models.get(session) as Map<number, ModelTotals>).values(),
+					].sort(
+						(a, b) =>
+							b.notionalCost - a.notionalCost ||
+							b.tokens - a.tokens ||
+							b.responses - a.responses ||
+							`${a.provider}/${a.model}`.localeCompare(
+								`${b.provider}/${b.model}`,
+							),
+					),
+				};
+			});
+		},
+	};
+}
+
+function breakdownCollector(
+	t: RowTable,
+	{ dayCount, firstDay }: Span,
+): Collector<UsageRow[]> {
+	const seriesCount = t.seriesInfo.length;
+	const labels: string[] = [];
+	for (let index = 0; index < dayCount; index++)
+		labels.push(dayLabel(firstDay + index));
+	// One total per (source, model, day), found by `(source * seriesCount + series) * dayCount + day`.
+	const byKey = new Map<number, UsageRow>();
+	return {
+		add(i, index) {
+			const source = t.source[i] as number;
+			const series = t.series[i] as number;
+			const key = (source * seriesCount + series) * dayCount + index;
+			let totals = byKey.get(key);
+			if (totals === undefined) {
+				const { provider, model } = t.seriesInfo[series] as SeriesInfo;
+				totals = {
+					day: labels[index] as string,
+					source: t.sourceNames[source] as string,
+					provider,
+					model,
+					responses: 0,
+					input: 0,
+					output: 0,
+					cacheRead: 0,
+					cacheWrite: 0,
+					reasoning: 0,
+					notionalCost: 0,
+				};
+				byKey.set(key, totals);
+			}
+			totals.responses += 1;
+			totals.input += t.input[i] as number;
+			totals.output += t.output[i] as number;
+			totals.cacheRead += t.cacheRead[i] as number;
+			totals.cacheWrite += t.cacheWrite[i] as number;
+			totals.reasoning += t.reasoning[i] as number;
+			totals.notionalCost += t.notionalCost[i] as number;
+		},
+		finish() {
+			// Day first (a label's order is its day's), then source, provider and model. The few
+			// combinations are ranked once, so the thousands of rows sort on two numbers.
+			const ofPair = new Map<number, UsageRow>();
+			for (const [key, totals] of byKey) {
+				const pair = Math.floor(key / dayCount);
+				if (!ofPair.has(pair)) ofPair.set(pair, totals);
+			}
+			const rank = new Map<number, number>();
+			[...ofPair]
+				.sort(
+					([, a], [, b]) =>
+						a.source.localeCompare(b.source) ||
+						a.provider.localeCompare(b.provider) ||
+						a.model.localeCompare(b.model),
+				)
+				.forEach(([pair], place) => {
+					rank.set(pair, place);
+				});
+			return [...byKey]
+				.map(([key, totals]) => ({
+					totals,
+					order:
+						(key % dayCount) * rank.size +
+						(rank.get(Math.floor(key / dayCount)) as number),
+				}))
+				.sort((a, b) => a.order - b.order)
+				.map(({ totals }) => totals);
+		},
+	};
+}
+
+/**
+ * Roll priced rows into daily buckets over a rolling window of local calendar days ending today,
+ * split by model. One bucket per day in the window, oldest first, zero-filled for quiet days.
+ * Tracked: myusage-4xu.5.
+ */
+export function aggregateDaily(
+	rows: readonly PricedRow[] | RowTable,
+	windowDays = 30,
+	now: Date = new Date(),
+): DayBucket[] {
+	const span = spanOf(windowDays, now);
+	return collectOne(rows, span, (t) => dailyCollector(t, span));
+}
+
+/**
+ * The response count and each token bucket summed over the same rolling window of local calendar
+ * days `aggregateDaily` covers (same bounds, same day arithmetic), for the Efficiency section.
+ * Tracked: myusage-gow.4. Tool use (myusage-gow.19) is counted over only the responses of sources
+ * that record tool calls (`toolsReported`), by tool name; opencode's rows are not in that basis.
+ */
+export function aggregateTokenMix(
+	rows: readonly PricedRow[] | RowTable,
+	windowDays = 30,
+	now: Date = new Date(),
+): TokenMix {
+	return collectOne(rows, spanOf(windowDays, now), tokenMixCollector);
+}
+
+/**
+ * Per-skill invocations, following responses and notional cost over the same rolling window
+ * `aggregateDaily` covers, for the Skills section (myusage-gow.14). Only rows from sources that
+ * record skills (`skillsReported`) can show one or form the coverage basis. Ordered by cost, then
+ * invocations, then name, so equal skills keep a stable order.
+ */
+export function aggregateSkills(
+	rows: readonly PricedRow[] | RowTable,
+	windowDays: number,
+	now: Date,
+): SkillsUsage {
+	return collectOne(rows, spanOf(windowDays, now), skillsCollector);
 }
 
 /**
@@ -256,58 +964,11 @@ export function aggregateSkills(
  * counted as 0; a model is pooled across sources, since the figures are about the model.
  */
 export function aggregateLatency(
-	rows: PricedRow[],
+	rows: readonly PricedRow[] | RowTable,
 	windowDays: number,
 	now: Date,
 ): LatencyUsage {
-	const lastDay = dayNumber(now);
-	const firstDay = lastDay - (windowDays - 1);
-	const sources = new Map<string, LatencySource>();
-	const durations = new Map<
-		string,
-		{ provider: string; model: string; sorted: number[] }
-	>();
-	for (const row of rows) {
-		const day = dayNumber(row.timestamp);
-		if (day < firstDay || day > lastDay) continue;
-		let source = sources.get(row.source);
-		if (!source) {
-			source = { source: row.source, responses: 0, timed: 0 };
-			sources.set(row.source, source);
-		}
-		source.responses += 1;
-		if (row.durationMs === undefined) continue;
-		source.timed += 1;
-		const key = seriesKey(row.provider, row.model);
-		let model = durations.get(key);
-		if (!model) {
-			model = { provider: row.provider, model: row.model, sorted: [] };
-			durations.set(key, model);
-		}
-		model.sorted.push(row.durationMs);
-	}
-	const byModel: ModelLatency[] = [...durations.values()].map((entry) => {
-		const sorted = entry.sorted.sort((a, b) => a - b);
-		return {
-			provider: entry.provider,
-			model: entry.model,
-			responses: sorted.length,
-			p50: percentile(sorted, 0.5),
-			p95: percentile(sorted, 0.95),
-			p99: percentile(sorted, 0.99),
-		};
-	});
-	return {
-		sources: [...sources.values()].sort((a, b) =>
-			a.source.localeCompare(b.source),
-		),
-		byModel: byModel.sort(
-			(a, b) =>
-				b.responses - a.responses ||
-				a.provider.localeCompare(b.provider) ||
-				a.model.localeCompare(b.model),
-		),
-	};
+	return collectOne(rows, spanOf(windowDays, now), latencyCollector);
 }
 
 /**
@@ -317,32 +978,11 @@ export function aggregateLatency(
  * cost, then tokens, then path, so equal projects keep a stable order.
  */
 export function aggregateProjects(
-	rows: PricedRow[],
+	rows: readonly PricedRow[] | RowTable,
 	windowDays: number,
 	now: Date,
 ): ProjectTotals[] {
-	const lastDay = dayNumber(now);
-	const firstDay = lastDay - (windowDays - 1);
-	const byProject = new Map<string, ProjectTotals>();
-	for (const row of rows) {
-		const day = dayNumber(row.timestamp);
-		if (day < firstDay || day > lastDay) continue;
-		const project = row.project ?? UNKNOWN_PROJECT;
-		let totals = byProject.get(project);
-		if (!totals) {
-			totals = { project, responses: 0, tokens: 0, notionalCost: 0 };
-			byProject.set(project, totals);
-		}
-		totals.responses += 1;
-		totals.tokens += tokenTotal(row.tokens);
-		totals.notionalCost += row.notionalCost;
-	}
-	return [...byProject.values()].sort(
-		(a, b) =>
-			b.notionalCost - a.notionalCost ||
-			b.tokens - a.tokens ||
-			a.project.localeCompare(b.project),
-	);
+	return collectOne(rows, spanOf(windowDays, now), projectsCollector);
 }
 
 /**
@@ -354,83 +994,11 @@ export function aggregateProjects(
  * (cost, tokens, responses, then provider/model). Only ids, times, folders and counts are read.
  */
 export function aggregateSessions(
-	rows: PricedRow[],
+	rows: readonly PricedRow[] | RowTable,
 	windowDays: number,
 	now: Date,
 ): SessionTotals[] {
-	const lastDay = dayNumber(now);
-	const firstDay = lastDay - (windowDays - 1);
-	const inWindow = rows
-		.filter((row) => {
-			const day = dayNumber(row.timestamp);
-			return day >= firstDay && day <= lastDay;
-		})
-		.sort((a, b) => a.timestamp.getTime() - b.timestamp.getTime());
-	const bySession = new Map<
-		string,
-		SessionTotals & { byModel: Map<string, ModelTotals> }
-	>();
-	for (const row of inWindow) {
-		const key = `${row.source}\u0000${row.sessionId}`;
-		let session = bySession.get(key);
-		if (!session) {
-			session = {
-				sessionId: row.sessionId,
-				source: row.source,
-				project: UNKNOWN_PROJECT,
-				start: row.timestamp.toISOString(),
-				responses: 0,
-				tokens: 0,
-				notionalCost: 0,
-				models: [],
-				byModel: new Map(),
-			};
-			bySession.set(key, session);
-		}
-		if (session.project === UNKNOWN_PROJECT && row.project !== undefined)
-			session.project = row.project;
-		const tokens = tokenTotal(row.tokens);
-		session.responses += 1;
-		session.tokens += tokens;
-		session.notionalCost += row.notionalCost;
-		const modelKey = seriesKey(row.provider, row.model);
-		let model = session.byModel.get(modelKey);
-		if (!model) {
-			model = {
-				provider: row.provider,
-				model: row.model,
-				notionalCost: 0,
-				tokens: 0,
-				unpricedTokens: 0,
-				responses: 0,
-			};
-			session.byModel.set(modelKey, model);
-		}
-		model.responses += 1;
-		model.notionalCost += row.notionalCost;
-		model.tokens += tokens;
-		if (row.unpriced) model.unpricedTokens += tokens;
-	}
-	return [...bySession.values()]
-		.sort(
-			(a, b) =>
-				b.notionalCost - a.notionalCost ||
-				b.tokens - a.tokens ||
-				a.start.localeCompare(b.start) ||
-				a.sessionId.localeCompare(b.sessionId) ||
-				a.source.localeCompare(b.source),
-		)
-		.slice(0, TOP_SESSIONS)
-		.map(({ byModel, ...session }) => ({
-			...session,
-			models: [...byModel.values()].sort(
-				(a, b) =>
-					b.notionalCost - a.notionalCost ||
-					b.tokens - a.tokens ||
-					b.responses - a.responses ||
-					`${a.provider}/${a.model}`.localeCompare(`${b.provider}/${b.model}`),
-			),
-		}));
+	return collectOne(rows, spanOf(windowDays, now), sessionsCollector);
 }
 
 /**
@@ -440,48 +1008,65 @@ export function aggregateSessions(
  * provider and model, so an export of the same data is the same file.
  */
 export function aggregateBreakdown(
-	rows: PricedRow[],
+	rows: readonly PricedRow[] | RowTable,
 	windowDays: number,
 	now: Date,
 ): UsageRow[] {
-	const lastDay = dayNumber(now);
-	const firstDay = lastDay - (windowDays - 1);
-	const byKey = new Map<string, UsageRow>();
-	for (const row of rows) {
-		const day = dayNumber(row.timestamp);
-		if (day < firstDay || day > lastDay) continue;
-		const label = dayLabel(day);
-		const key = `${label}\u0000${row.source}\u0000${seriesKey(row.provider, row.model)}`;
-		let totals = byKey.get(key);
-		if (!totals) {
-			totals = {
-				day: label,
-				source: row.source,
-				provider: row.provider,
-				model: row.model,
-				responses: 0,
-				input: 0,
-				output: 0,
-				cacheRead: 0,
-				cacheWrite: 0,
-				reasoning: 0,
-				notionalCost: 0,
-			};
-			byKey.set(key, totals);
-		}
-		totals.responses += 1;
-		totals.input += row.tokens.input;
-		totals.output += row.tokens.output;
-		totals.cacheRead += row.tokens.cacheRead;
-		totals.cacheWrite += row.tokens.cacheWrite;
-		totals.reasoning += row.tokens.reasoning;
-		totals.notionalCost += row.notionalCost;
-	}
-	return [...byKey.values()].sort(
-		(a, b) =>
-			a.day.localeCompare(b.day) ||
-			a.source.localeCompare(b.source) ||
-			a.provider.localeCompare(b.provider) ||
-			a.model.localeCompare(b.model),
+	const span = spanOf(windowDays, now);
+	return collectOne(rows, span, (t) => breakdownCollector(t, span));
+}
+
+/** What the data route sends that is computed from the rows (the rest is about the scan). */
+export type WindowAggregates = Pick<
+	UsagePayload,
+	| "days"
+	| "previous"
+	| "efficiency"
+	| "skills"
+	| "latency"
+	| "projects"
+	| "sessions"
+	| "breakdown"
+>;
+
+/**
+ * Every section's figures for the window of `windowDays` days ending `now`, and the totals of
+ * the window of the same length just before it (for the tiles' change badges, myusage-gow.3), in
+ * one pass over the table. With a `source`, only that source's rows count; a name no row carries
+ * counts them all, as the data route answers a stale or edited link. Each figure is the one its
+ * own `aggregateX` gives.
+ */
+export function aggregateWindow(
+	table: RowTable,
+	windowDays: number,
+	now: Date,
+	source: string | null = null,
+): WindowAggregates {
+	const span = spanOf(windowDays, now);
+	const sourceId = source === null ? -1 : table.sourceNames.indexOf(source);
+	const days = dailyCollector(table, span);
+	const previous = previousCollector(table, windowDays);
+	const efficiency = tokenMixCollector(table);
+	const skills = skillsCollector(table);
+	const latency = latencyCollector(table);
+	const projects = projectsCollector(table);
+	const sessions = sessionsCollector(table, span, sourceId);
+	const breakdown = breakdownCollector(table, span);
+	sweep(
+		table,
+		span,
+		sourceId,
+		[days, efficiency, skills, latency, projects, sessions, breakdown],
+		previous.add,
 	);
+	return {
+		days: days.finish(),
+		previous: previous.finish(),
+		efficiency: efficiency.finish(),
+		skills: skills.finish(),
+		latency: latency.finish(),
+		projects: projects.finish(),
+		sessions: sessions.finish(),
+		breakdown: breakdown.finish(),
+	};
 }

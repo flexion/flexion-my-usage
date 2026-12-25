@@ -69,16 +69,3 @@ export function sourceSearch(search: string, source: string | null): string {
 export function sourcesIn(rows: readonly { source: string }[]): string[] {
 	return sortSources([...new Set(rows.map((row) => row.source))]);
 }
-
-/**
- * The rows of one source. All of them for null, and also for a source that isn't one of `known`:
- * a stale or edited link shows everything rather than an empty page.
- */
-export function onlySource<T extends { source: string }>(
-	rows: T[],
-	known: readonly string[],
-	source: string | null,
-): T[] {
-	if (source === null || !known.includes(source)) return rows;
-	return rows.filter((row) => row.source === source);
-}

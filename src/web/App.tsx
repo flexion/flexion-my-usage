@@ -1,7 +1,7 @@
 // The page: fetch the usage payload for the chosen time window and usage source (both kept in the
 // URL, see useWindowParam and useSourceParam), then lay out the ported sections - KPI row, daily chart, per-model table - in
 // the forked dashboard's per-person page order.
-import { type CSSProperties, useEffect, useState } from "react";
+import { type CSSProperties, useEffect, useRef, useState } from "react";
 import {
 	periodTotals,
 	type SkippedDatabases,
@@ -9,6 +9,7 @@ import {
 	unpricedModels,
 } from "../usage-payload";
 import { sourceLabel } from "../usage-source";
+import { type UsageVersion, versionChanged } from "../usage-version";
 import {
 	CUSTOM_WINDOW,
 	type DateRange,
@@ -23,7 +24,9 @@ import { RangeForm } from "./components/RangeForm";
 import { SectionNav } from "./components/SectionNav";
 import { SkeletonChart, SkeletonKpiRow } from "./components/Skeleton";
 import { csvFilename } from "./lib/csv";
+import { type PollEnv, startPolling } from "./lib/livePolling";
 import { modelLabeler, rankModels } from "./lib/modelStacks";
+import { updatedText } from "./lib/updatedAge";
 import { useScrollToHash } from "./lib/useScrollToHash";
 import { useSourceParam } from "./lib/useSourceParam";
 import { useWindowParam } from "./lib/useWindowParam";
@@ -57,6 +60,23 @@ type State =
 			window: WindowSelection;
 			source: string | null;
 	  };
+
+/** The page's state once `payload` has answered for `window` and the requested source. */
+function readyState(
+	payload: UsagePayload,
+	window: WindowSelection,
+	requestedSource: string | null,
+): State {
+	return {
+		status: "ready",
+		payload,
+		window,
+		source:
+			requestedSource !== null && payload.sources.includes(requestedSource)
+				? requestedSource
+				: null,
+	};
+}
 
 /** An Error's own message, or anything else as text. */
 export function errorText(error: unknown): string {
@@ -278,6 +298,7 @@ export function App({
 	load,
 	save,
 	now = realNow,
+	live,
 }: {
 	/** The payload for one window or date range and one source (null: all of them). */
 	load: (
@@ -288,6 +309,15 @@ export function App({
 	save: (filename: string, text: string) => void;
 	/** Today, for checking a custom range's end; the real clock unless a test passes one. */
 	now?: () => Date;
+	/**
+	 * Live refresh (myusage-gow.28): the change check and the tab and timer it is scheduled on.
+	 * Without it the page loads once and says nothing about freshness.
+	 */
+	live?: {
+		/** The newest usage timestamp per source; the page refetches only when it moves. */
+		loadVersion: () => Promise<UsageVersion>;
+		env: PollEnv;
+	};
 }) {
 	const [{ selection, problem }, choose] = useWindowParam(now);
 	const [requestedSource, chooseSource] = useSourceParam();
@@ -312,6 +342,13 @@ export function App({
 			? requestedSource
 			: null;
 	useScrollToHash(state.status === "ready");
+	const loadVersion = live?.loadVersion;
+	// The reading the payload on show is at least as new as, and when the page last took in usage
+	// (and what the clock said at the last check, so the line keeps ageing when a check finds
+	// nothing or fails).
+	const known = useRef<UsageVersion | null>(null);
+	const [loadedAt, setLoadedAt] = useState(0);
+	const [checkedAt, setCheckedAt] = useState(0);
 	useEffect(() => {
 		// A range that can't be shown is explained beside its fields; there is nothing to ask for.
 		if (problem !== null) {
@@ -321,20 +358,29 @@ export function App({
 		// An answer for a window the reader has since left must not replace the current one.
 		let current = true;
 		setState({ status: "loading" });
-		load(selection, requestedSource).then(
-			(payload) => {
+		// With live refresh, the baseline reading is taken BEFORE the payload, so usage that lands
+		// in between shows up as a change at the next check instead of being missed: the payload is
+		// never older than the reading it is compared against. It is taken once, for the page's
+		// first load (a check asks the server to look at the sources again, which is not worth
+		// doing at every window or source the reader picks): readings are compared by difference,
+		// so a later payload that is newer than the reading is at worst refetched once. A baseline
+		// that can't be had is no reading, and the first check refetches.
+		const answer = async () => ({
+			version:
+				loadVersion === undefined || known.current !== null
+					? known.current
+					: await loadVersion().catch(() => null),
+			payload: await load(selection, requestedSource),
+		});
+		answer().then(
+			({ version, payload }) => {
 				if (!current) return;
+				known.current = version;
+				const stamp = now().getTime();
+				setLoadedAt(stamp);
+				setCheckedAt(stamp);
 				setSources(payload.sources);
-				setState({
-					status: "ready",
-					payload,
-					window: selection,
-					source:
-						requestedSource !== null &&
-						payload.sources.includes(requestedSource)
-							? requestedSource
-							: null,
-				});
+				setState(readyState(payload, selection, requestedSource));
 			},
 			(error: unknown) => {
 				if (current) {
@@ -352,7 +398,53 @@ export function App({
 		return () => {
 			current = false;
 		};
-	}, [load, selection, problem, requestedSource]);
+	}, [load, loadVersion, selection, problem, requestedSource, now]);
+	const ready = state.status === "ready";
+	// Live refresh: while the answer is on show and the tab is visible, look every minute for
+	// new usage. Starts over with the selection (the effect's own cleanup retires the old one), so
+	// a check always asks for the window and source being shown now, and an answer to one the
+	// reader has since left is dropped.
+	useEffect(() => {
+		if (live === undefined || !ready) return;
+		const { env, loadVersion } = live;
+		let active = true;
+		let checking = false;
+		const refresh = async (): Promise<void> => {
+			try {
+				const version = await loadVersion();
+				// The tab was hidden, or the page went, while this was in flight: nobody is looking.
+				if (!active || env.hidden()) return;
+				if (known.current !== null && !versionChanged(known.current, version)) {
+					return;
+				}
+				const payload = await load(selection, requestedSource);
+				if (!active) return;
+				known.current = version;
+				const stamp = now().getTime();
+				setLoadedAt(stamp);
+				setCheckedAt(stamp);
+				setSources(payload.sources);
+				setState(readyState(payload, selection, requestedSource));
+			} catch {
+				// A check or refetch that fails is quiet: the page keeps what it shows and the next
+				// minute asks again. A server that is gone shows up when the reader reloads.
+			}
+		};
+		// One check at a time: a resume right after a tick must not refetch twice.
+		const check = () => {
+			if (checking) return;
+			checking = true;
+			void refresh().finally(() => {
+				checking = false;
+				if (active) setCheckedAt(now().getTime());
+			});
+		};
+		const stop = startPolling(env, check);
+		return () => {
+			active = false;
+			stop();
+		};
+	}, [live, load, ready, selection, requestedSource, now]);
 	return (
 		<main
 			style={{
@@ -387,6 +479,17 @@ export function App({
 						Your coding-agent usage, read from this machine and priced at
 						published rates. Nothing leaves it.
 					</p>
+					{live !== undefined && ready && (
+						<p
+							style={{
+								margin: "0.25rem 0 0",
+								fontSize: "0.8125rem",
+								color: "var(--color-text-subtle)",
+							}}
+						>
+							{updatedText(checkedAt - loadedAt)}
+						</p>
+					)}
 				</div>
 				<div
 					style={{

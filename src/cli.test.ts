@@ -4,7 +4,7 @@
 // by their own tests - so the data handed to `serve` is the real payload the page fetches. No
 // process.argv, no process.exit, no real server, no real browser, no real opencode database, no
 // real frontend build.
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
 	type CliDeps,
 	EXIT_FAILURE,
@@ -26,6 +26,7 @@ import {
 } from "./server.js";
 import type { NormalizedUsageRow, SourceHandle } from "./sources/types.js";
 import type { UsagePayload } from "./usage-payload.js";
+import { type UsageVersion, versionChanged } from "./usage-version.js";
 import type { DateRange, UsageWindow } from "./usage-window.js";
 
 type TokenBuckets = NormalizedUsageRow["tokens"];
@@ -134,6 +135,12 @@ function record(overrides: Partial<CliDeps> = {}): Recorded {
 			price: async (rows, options) => {
 				r.calls.push(`price ${rows.length}`);
 				r.priceOptions = options;
+				return rows.map(
+					(x): PricedRow => ({ ...x, notionalCost: 0.5, unpriced: false }),
+				);
+			},
+			priceAgain: async (rows) => {
+				r.calls.push(`priceAgain ${rows.length}`);
 				return rows.map(
 					(x): PricedRow => ({ ...x, notionalCost: 0.5, unpriced: false }),
 				);
@@ -930,10 +937,10 @@ describe("runCli: the happy path", () => {
 			const ask = (query: string) =>
 				reply("GET", `${DATA_PATH}?${query}`, "127.0.0.1:1", site);
 			// The clock says 15 March: the 15th is today, the 20th is the future.
-			expect(ask("window=custom&from=2026-03-10&to=2026-03-15").status).toBe(
-				200,
-			);
-			const future = ask("window=custom&from=2026-03-10&to=2026-03-20");
+			expect(
+				(await ask("window=custom&from=2026-03-10&to=2026-03-15")).status,
+			).toBe(200);
+			const future = await ask("window=custom&from=2026-03-10&to=2026-03-20");
 			expect(future.status).toBe(400);
 			expect(future.body.toString()).toMatch(/future/i);
 		});
@@ -1641,5 +1648,584 @@ describe("runCli: a response copied across transcripts (myusage-gow.9)", () => {
 		await runCli([], r.deps);
 
 		expect(priced.map((x) => x.source)).toEqual(["claude", "opencode"]);
+	});
+});
+
+// Live refresh (myusage-gow.28): the page polls the version route; the server answers it with the
+// newest usage timestamp per source after looking at the sources again, so by the time the version
+// shows new usage the data route already holds it. Nothing is watched: sources are looked at
+// again only when the page asks.
+describe("runCli: the change check", () => {
+	const NOW = new Date(2026, 2, 15, 13);
+	const T1 = new Date(2026, 2, 15, 9);
+	const T2 = new Date(2026, 2, 15, 11);
+	const T3 = new Date(2026, 2, 15, 12);
+	const atTime = (
+		name: string,
+		source: string,
+		timestamp: Date,
+	): NormalizedUsageRow => ({ ...row(name, 10), source, timestamp });
+	const askVersion = async (r: Recorded): Promise<string> =>
+		(await r.served?.site.version()) ?? "null";
+	const readingOf = async (r: Recorded): Promise<UsageVersion> =>
+		JSON.parse(await askVersion(r)) as UsageVersion;
+	/** The newest response time per source, the part of the reading usage landing moves. */
+	const versionOf = async (r: Recorded): Promise<Record<string, string>> =>
+		(await readingOf(r)).newest;
+	const responses = (r: Recorded) =>
+		servedPayload(r).days.reduce((n, day) => n + day.responses, 0);
+	const priceAll: CliDeps["priceAgain"] = async (rows) =>
+		rows.map((x): PricedRow => ({ ...x, notionalCost: 0.5, unpriced: false }));
+	/** A promise a test settles by hand. */
+	function deferred() {
+		let release: () => void = () => {};
+		const promise = new Promise<void>((resolve) => {
+			release = resolve;
+		});
+		return { promise, release };
+	}
+
+	it("reports the newest response time of each source, from the scan", async () => {
+		const r = record({
+			now: () => NOW,
+			discover: async () => [HANDLE_A],
+			read: async () => [
+				atTime("c1", "claude", T1),
+				atTime("c2", "claude", T2),
+				atTime("o1", "opencode", T1),
+			],
+		});
+		expect(await runCli([], r.deps)).toBe(EXIT_OK);
+		expect(await versionOf(r)).toEqual({
+			claude: T2.toISOString(),
+			opencode: T1.toISOString(),
+		});
+	});
+
+	it("takes a look that reads nothing: no sources, no responses, and nothing said", async () => {
+		let empty = false;
+		const r = record({
+			now: () => NOW,
+			discover: async () => [HANDLE_A],
+			read: async () => (empty ? [] : [atTime("c1", "claude", T1)]),
+		});
+		expect(await runCli([], r.deps)).toBe(EXIT_OK);
+		expect(await versionOf(r)).toEqual({ claude: T1.toISOString() });
+		expect(responses(r)).toBe(1);
+		const quiet = r.stderr;
+		empty = true;
+		expect(await versionOf(r)).toEqual({});
+		expect(responses(r)).toBe(0);
+		expect(r.stderr).toBe(quiet);
+	});
+
+	it("looks at the sources again when asked, and the data route already holds what the version reports", async () => {
+		const landed: NormalizedUsageRow[] = [atTime("c1", "claude", T1)];
+		const gate: { current: ReturnType<typeof deferred> | undefined } = {
+			current: undefined,
+		};
+		let pricingStarted = false;
+		const r = record({
+			now: () => NOW,
+			discover: async () => [HANDLE_A],
+			read: async () => [...landed],
+			priceAgain: async (rows) => {
+				pricingStarted = true;
+				await gate.current?.promise;
+				return priceAll(rows);
+			},
+		});
+		expect(await runCli([], r.deps)).toBe(EXIT_OK);
+		// The first look after startup finishes before anything new lands.
+		expect(await versionOf(r)).toEqual({ claude: T1.toISOString() });
+		expect(responses(r)).toBe(1);
+
+		landed.push(atTime("c2", "claude", T3), atTime("x1", "codex", T2));
+		gate.current = deferred();
+		pricingStarted = false;
+		let answered = false;
+		const asking = versionOf(r).then((v) => {
+			answered = true;
+			return v;
+		});
+		// The second look has read the new usage and is waiting on pricing: nothing has moved yet,
+		// neither the version nor the data.
+		await vi.waitFor(() => expect(pricingStarted).toBe(true));
+		expect(answered).toBe(false);
+		expect(responses(r)).toBe(1);
+		gate.current.release();
+		expect(await asking).toEqual({
+			claude: T3.toISOString(),
+			codex: T2.toISOString(),
+		});
+		// The page refetches on seeing that: what it gets already holds the new usage.
+		expect(responses(r)).toBe(3);
+		expect(servedPayload(r).sources).toEqual(["claude", "codex"]);
+	});
+
+	// The columns the sections read are built from the rows by each look (myusage-gow.29), so a
+	// request never builds them and every look shows exactly the rows it scanned. The guard against
+	// reusing a table across looks: a response that changed in any way a request can show, with the
+	// same count, times, tokens and cost, is on the page after the next look.
+	describe("a look that finds a response changed without its count, time, tokens or cost moving", () => {
+		const landed = (): NormalizedUsageRow[] => [
+			atTime("c1", "claude", T1),
+			atTime("c2", "claude", T2),
+		];
+		const unpricedTokens = (r: Recorded) =>
+			servedPayload(r).days.reduce(
+				(sum, day) =>
+					sum +
+					Object.values(day.byModel).reduce(
+						(n, series) => n + series.unpricedTokens,
+						0,
+					),
+				0,
+			);
+		const timed = (r: Recorded) =>
+			servedPayload(r).latency.sources.map((s) => s.timed);
+		const toolsCalled = (r: Recorded) =>
+			servedPayload(r).efficiency.toolCalls.map((t) => [t.tool, t.calls]);
+
+		it.each([
+			[
+				"a tool call added",
+				(x: NormalizedUsageRow) => ({
+					...x,
+					toolsReported: true as const,
+					toolCalls: ["Skill"],
+				}),
+				toolsCalled,
+				[],
+				[["Skill", 2]],
+			],
+			[
+				"a duration added",
+				(x: NormalizedUsageRow) => ({ ...x, durationMs: 1_500 }),
+				timed,
+				[0],
+				[2],
+			],
+			[
+				"the model changed",
+				(x: NormalizedUsageRow) => ({ ...x, model: "claude-opus-4-5" }),
+				servedModels,
+				["claude-sonnet-4-5"],
+				["claude-opus-4-5"],
+			],
+		] as const)(
+			"shows %s on the next request",
+			async (_, change, observe, before, after) => {
+				let rows = landed();
+				const r = record({
+					now: () => NOW,
+					discover: async () => [HANDLE_A],
+					read: async () => rows,
+					price: priceAll,
+					priceAgain: priceAll,
+				});
+				expect(await runCli([], r.deps)).toBe(EXIT_OK);
+				expect(observe(r)).toEqual(before);
+				rows = landed().map(change);
+				expect(await versionOf(r)).toEqual({ claude: T2.toISOString() });
+				expect(responses(r)).toBe(2);
+				expect(observe(r)).toEqual(after);
+			},
+		);
+
+		it("shows a response that went from unpriced to priced by an override, at the same cost", async () => {
+			let unpriced = true;
+			const price: CliDeps["priceAgain"] = async (rows) =>
+				rows.map((x): PricedRow => ({ ...x, notionalCost: 0, unpriced }));
+			const r = record({
+				now: () => NOW,
+				discover: async () => [HANDLE_A],
+				read: async () => landed(),
+				price,
+				priceAgain: price,
+			});
+			expect(await runCli([], r.deps)).toBe(EXIT_OK);
+			expect(unpricedTokens(r)).toBe(20);
+			unpriced = false;
+			await versionOf(r);
+			expect(responses(r)).toBe(2);
+			expect(unpricedTokens(r)).toBe(0);
+		});
+
+		it("is served whole to a request made while the look is under way, and in full to the next", async () => {
+			let rows = landed();
+			const gate = deferred();
+			let pricing = false;
+			const r = record({
+				now: () => NOW,
+				discover: async () => [HANDLE_A],
+				read: async () => [...rows],
+				price: priceAll,
+				priceAgain: async (read) => {
+					pricing = true;
+					await gate.promise;
+					return priceAll(read);
+				},
+			});
+			expect(await runCli([], r.deps)).toBe(EXIT_OK);
+			rows = [
+				...landed().map((x) => ({ ...x, model: "claude-opus-4-5" })),
+				atTime("x1", "codex", T3),
+			];
+			const asking = versionOf(r);
+			await vi.waitFor(() => expect(pricing).toBe(true));
+			// The look has read the new usage; the page still has the look before, whole.
+			expect(servedPayload(r).sources).toEqual(["claude"]);
+			expect(servedModels(r)).toEqual(["claude-sonnet-4-5"]);
+			expect(responses(r)).toBe(2);
+			gate.release();
+			await asking;
+			expect(servedPayload(r).sources).toEqual(["claude", "codex"]);
+			expect(servedModels(r).sort()).toEqual([
+				"claude-opus-4-5",
+				"claude-sonnet-4-5",
+			]);
+			expect(responses(r)).toBe(3);
+		});
+	});
+
+	it("does not look at the sources until the page asks: nothing is watched or polled by the server", async () => {
+		// Fake timers before the run, so any timer the server side sets up is one the test controls.
+		vi.useFakeTimers();
+		try {
+			let reads = 0;
+			const r = record({
+				now: () => NOW,
+				discover: async () => [HANDLE_A],
+				read: async () => {
+					reads++;
+					return [atTime("c1", "claude", T1)];
+				},
+			});
+			expect(await runCli([], r.deps)).toBe(EXIT_OK);
+			const scanned = reads;
+			expect(scanned).toBeGreaterThan(0);
+			await vi.advanceTimersByTimeAsync(6 * 60 * 60 * 1000);
+			servedPayload(r);
+			servedPayload(r, "7d");
+			servedPayload(r, "30d", "claude");
+			await vi.advanceTimersByTimeAsync(60 * 60 * 1000);
+			expect(reads).toBe(scanned);
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
+	it("runs one rescan for a burst of checks, not one each, and another for the next burst", async () => {
+		let reads = 0;
+		let gate: ReturnType<typeof deferred> | undefined;
+		const r = record({
+			now: () => NOW,
+			discover: async () => [HANDLE_A],
+			read: async () => {
+				reads++;
+				await gate?.promise;
+				return [atTime("c1", "claude", T1)];
+			},
+		});
+		expect(await runCli([], r.deps)).toBe(EXIT_OK);
+		const scanned = reads;
+		gate = deferred();
+		const burst = [askVersion(r), askVersion(r), askVersion(r)];
+		await vi.waitFor(() => expect(reads).toBe(scanned + 1));
+		gate.release();
+		await Promise.all(burst);
+		expect(reads).toBe(scanned + 1);
+		await askVersion(r);
+		expect(reads).toBe(scanned + 2);
+	});
+
+	it("prices a later look with priceAgain, never price again, and says nothing about what it reads", async () => {
+		const r = record({
+			now: () => NOW,
+			discover: async () => [HANDLE_A],
+			read: async (_handle, options) => {
+				// Where a source's note goes: stderr on the first look, nowhere on a later one.
+				(options?.warn ?? ((m: string) => r.deps.stderr(m)))("a skipped row");
+				return [atTime("c1", "claude", T1)];
+			},
+		});
+		expect(await runCli(["--refresh-prices"], r.deps)).toBe(EXIT_OK);
+		expect(r.stderr).toBe("a skipped row");
+		await versionOf(r);
+		await versionOf(r);
+		expect(r.calls.filter((c) => c.startsWith("price "))).toEqual(["price 1"]);
+		expect(r.calls.filter((c) => c.startsWith("priceAgain"))).toEqual([
+			"priceAgain 1",
+			"priceAgain 1",
+		]);
+		expect(r.stderr).toBe("a skipped row");
+	});
+
+	it("keeps the last good answer when every database fails to read later, and says so once", async () => {
+		let fail = false;
+		let failedReads = 0;
+		const r = record({
+			now: () => NOW,
+			discover: async () => [HANDLE_A],
+			read: async () => {
+				if (fail) {
+					failedReads++;
+					throw new Error("database is locked");
+				}
+				return [atTime("c1", "claude", T1)];
+			},
+		});
+		expect(await runCli([], r.deps)).toBe(EXIT_OK);
+		const quiet = r.stderr;
+		fail = true;
+		expect(await versionOf(r)).toEqual({ claude: T1.toISOString() });
+		expect(failedReads).toBe(1);
+		expect(responses(r)).toBe(1);
+		const told = r.stderr.slice(quiet.length);
+		expect(told).toContain("database is locked");
+		// One line for the one reason: nothing is said again per database.
+		expect(told).not.toMatch(/continuing with what's left/);
+		expect(told.trimEnd().split("\n")).toHaveLength(1);
+		// The same reason on the next minute is not said again.
+		expect(await versionOf(r)).toEqual({ claude: T1.toISOString() });
+		expect(failedReads).toBe(2);
+		expect(r.stderr.slice(quiet.length)).toBe(told);
+		// Once a look works the reason is forgotten, so it is said again if it comes back.
+		fail = false;
+		expect(await versionOf(r)).toEqual({ claude: T1.toISOString() });
+		fail = true;
+		await versionOf(r);
+		expect(r.stderr.slice(quiet.length)).toBe(told + told);
+	});
+
+	it("says each different reason as it comes", async () => {
+		let reason = "database is locked";
+		let looks = 0;
+		const r = record({
+			now: () => NOW,
+			discover: async () => [HANDLE_A],
+			read: async () => {
+				looks++;
+				// The scan at startup works; every look after it fails.
+				if (looks > 1) throw new Error(reason);
+				return [atTime("c1", "claude", T1)];
+			},
+		});
+		expect(await runCli([], r.deps)).toBe(EXIT_OK);
+		await versionOf(r);
+		reason = "disk I/O error";
+		await versionOf(r);
+		expect(r.stderr).toContain("database is locked");
+		expect(r.stderr).toContain("disk I/O error");
+	});
+
+	it("keeps the last good answer when discovery fails later", async () => {
+		let fail = false;
+		const r = record({
+			now: () => NOW,
+			discover: async () => {
+				if (fail) throw new Error("no permission to list sources");
+				return [HANDLE_A];
+			},
+			read: async () => [atTime("c1", "claude", T1)],
+		});
+		expect(await runCli([], r.deps)).toBe(EXIT_OK);
+		fail = true;
+		expect(await versionOf(r)).toEqual({ claude: T1.toISOString() });
+		expect(responses(r)).toBe(1);
+		expect(r.stderr).toContain("no permission to list sources");
+	});
+
+	it("takes a rescan where only some databases failed, counts the skipped ones on the page, and says why once", async () => {
+		let broken = false;
+		const r = record({
+			now: () => NOW,
+			discover: async () => [HANDLE_A, HANDLE_B],
+			read: async (handle) => {
+				if (handle === HANDLE_B && broken)
+					throw new Error("database is locked");
+				return [atTime(handle === HANDLE_A ? "a1" : "b1", "claude", T1)];
+			},
+		});
+		expect(await runCli([], r.deps)).toBe(EXIT_OK);
+		expect(servedPayload(r).skipped).toEqual({ skipped: 0, total: 2 });
+		expect(responses(r)).toBe(2);
+		const quiet = r.stderr;
+		broken = true;
+		expect(await versionOf(r)).toEqual({ claude: T1.toISOString() });
+		expect(servedPayload(r).skipped).toEqual({ skipped: 1, total: 2 });
+		expect(responses(r)).toBe(1);
+		const told = r.stderr.slice(quiet.length);
+		expect(told).toContain("database is locked");
+		expect(told).toContain(HANDLE_B.path);
+		// The same database failing the same way on the next minute is not said again.
+		await versionOf(r);
+		expect(r.stderr.slice(quiet.length)).toBe(told);
+		// It reads again, and if it fails again that is news.
+		broken = false;
+		await versionOf(r);
+		expect(servedPayload(r).skipped).toEqual({ skipped: 0, total: 2 });
+		broken = true;
+		await versionOf(r);
+		expect(r.stderr.slice(quiet.length)).toBe(told + told);
+	});
+
+	it("does not repeat a database the startup scan already named", async () => {
+		const r = record({
+			now: () => NOW,
+			discover: async () => [HANDLE_A, HANDLE_B],
+			read: async (handle) => {
+				if (handle === HANDLE_B) throw new Error("database is locked");
+				return [atTime("a1", "claude", T1)];
+			},
+		});
+		expect(await runCli([], r.deps)).toBe(EXIT_OK);
+		const told = r.stderr;
+		expect(told).toContain(HANDLE_B.path);
+		await versionOf(r);
+		await versionOf(r);
+		expect(r.stderr).toBe(told);
+	});
+
+	it("names a database that failed along with all the others once the others read again", async () => {
+		let mode: "ok" | "all" | "partial" = "ok";
+		const r = record({
+			now: () => NOW,
+			discover: async () => [HANDLE_A, HANDLE_B],
+			read: async (handle) => {
+				if (mode === "all" || (mode === "partial" && handle === HANDLE_B))
+					throw new Error("database is locked");
+				return [atTime(handle === HANDLE_A ? "a1" : "b1", "claude", T1)];
+			},
+		});
+		expect(await runCli([], r.deps)).toBe(EXIT_OK);
+		mode = "all";
+		await versionOf(r);
+		expect(r.stderr).not.toContain(HANDLE_B.path);
+		mode = "partial";
+		await versionOf(r);
+		expect(servedPayload(r).skipped).toEqual({ skipped: 1, total: 2 });
+		expect(r.stderr).toContain(HANDLE_B.path);
+		const told = r.stderr;
+		await versionOf(r);
+		expect(r.stderr).toBe(told);
+	});
+
+	// The page refetches only when two readings differ (versionChanged), so what a database's
+	// failing or recovering has to do is move the reading, whatever it does to the newest times
+	// (myusage-8z8): with a newer database A and an older one B, B going and coming back moves none.
+	describe("a database that fails or recovers", () => {
+		const twoDatabases = () => {
+			let locked: boolean;
+			const r = record({
+				now: () => NOW,
+				discover: async () => [HANDLE_A, HANDLE_B],
+				read: async (handle) => {
+					if (handle === HANDLE_B && locked)
+						throw new Error("database is locked");
+					return handle === HANDLE_A
+						? [atTime("a1", "claude", T2)]
+						: [atTime("b1", "claude", T1)];
+				},
+			});
+			return {
+				r,
+				lock: (value: boolean) => {
+					locked = value;
+				},
+			};
+		};
+
+		it("moves the reading the page holds when the older database reads again after failing at startup", async () => {
+			const { r, lock } = twoDatabases();
+			lock(true);
+			expect(await runCli([], r.deps)).toBe(EXIT_OK);
+			expect(servedPayload(r).skipped).toEqual({ skipped: 1, total: 2 });
+			// What a page opened now holds: the note, one of two databases skipped.
+			const held = JSON.parse(
+				(await r.served?.site.version()) ?? "null",
+			) as UsageVersion;
+			expect(held.newest).toEqual({ claude: T2.toISOString() });
+			lock(false);
+			const after = await readingOf(r);
+			expect(servedPayload(r).skipped).toEqual({ skipped: 0, total: 2 });
+			expect(after.newest).toEqual(held.newest);
+			expect(versionChanged(held, after)).toBe(true);
+		});
+
+		it("moves the reading the page holds when the older database starts failing after a clean start", async () => {
+			const { r, lock } = twoDatabases();
+			lock(false);
+			expect(await runCli([], r.deps)).toBe(EXIT_OK);
+			const held = await readingOf(r);
+			expect(servedPayload(r).skipped).toEqual({ skipped: 0, total: 2 });
+			lock(true);
+			const after = await readingOf(r);
+			expect(servedPayload(r).skipped).toEqual({ skipped: 1, total: 2 });
+			expect(after.newest).toEqual(held.newest);
+			expect(versionChanged(held, after)).toBe(true);
+		});
+
+		it("leaves the reading alone while nothing about the databases changed, so a quiet minute refetches nothing", async () => {
+			const { r, lock } = twoDatabases();
+			lock(true);
+			expect(await runCli([], r.deps)).toBe(EXIT_OK);
+			const held = await readingOf(r);
+			expect(versionChanged(held, await readingOf(r))).toBe(false);
+		});
+
+		it("leaves the reading alone while every database fails: the last good answer, counts included, stays", async () => {
+			let mode: "ok" | "all" = "ok";
+			const r = record({
+				now: () => NOW,
+				discover: async () => [HANDLE_A, HANDLE_B],
+				read: async () => {
+					if (mode === "all") throw new Error("database is locked");
+					return [atTime("a1", "claude", T2)];
+				},
+			});
+			expect(await runCli([], r.deps)).toBe(EXIT_OK);
+			const held = await readingOf(r);
+			mode = "all";
+			const after = await readingOf(r);
+			expect(versionChanged(held, after)).toBe(false);
+			expect(servedPayload(r).skipped).toEqual({ skipped: 0, total: 2 });
+		});
+	});
+
+	// A rescan that finds no database at all is not a failure and is not said on stderr (the hint
+	// is the first look's): it takes the empty answer, like a database that reads nothing. The page
+	// is emptied - no sources, no responses, no skipped note - and the reading moves so it refetches;
+	// when a database is found again, usage comes back.
+	it("takes a rescan that finds no database at all as an empty page, quietly, and recovers when one is found again", async () => {
+		let found = true;
+		const r = record({
+			now: () => NOW,
+			discover: async () => (found ? [HANDLE_A, HANDLE_B] : []),
+			read: async (handle) => [
+				atTime(handle === HANDLE_A ? "a1" : "b1", "claude", T1),
+			],
+		});
+		expect(await runCli([], r.deps)).toBe(EXIT_OK);
+		const held = await readingOf(r);
+		expect(held).toEqual({
+			newest: { claude: T1.toISOString() },
+			skipped: 0,
+			total: 2,
+		});
+		const quiet = r.stderr;
+		found = false;
+		const empty = await readingOf(r);
+		expect(empty).toEqual({ newest: {}, skipped: 0, total: 0 });
+		expect(versionChanged(held, empty)).toBe(true);
+		expect(responses(r)).toBe(0);
+		expect(servedPayload(r).sources).toEqual([]);
+		expect(servedPayload(r).skipped).toEqual({ skipped: 0, total: 0 });
+		expect(r.stderr).toBe(quiet);
+		found = true;
+		expect(await readingOf(r)).toEqual(held);
+		expect(responses(r)).toBe(2);
+		expect(r.stderr).toBe(quiet);
 	});
 });

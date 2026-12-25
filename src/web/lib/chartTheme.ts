@@ -27,6 +27,9 @@ export const GRID_STYLE = {
 /** The hover band behind the day under the cursor. */
 export const TOOLTIP_CURSOR = { fill: "rgba(255,255,255,0.04)" };
 
+/** The line at the day under the cursor on an area chart, which has no bar to shade. */
+export const AREA_CURSOR = { stroke: "rgba(255,255,255,0.25)" };
+
 // A colorblind-friendly palette for stacked bars - 8 distinct hues + Other.
 export const STACK_COLORS = [
 	"#8b5cf6",

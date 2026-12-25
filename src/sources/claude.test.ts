@@ -1085,6 +1085,7 @@ describe("claudeSource through runCli: one response in two transcripts", () => {
 					unpriced: false,
 				}));
 			},
+			priceAgain: async () => [],
 			serve: async (site) => {
 				data = site.data("30d", null);
 				return {

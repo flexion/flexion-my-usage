@@ -22,10 +22,13 @@ import {
 	type ReactElement,
 	type RefObject,
 	useCallback,
+	useMemo,
 	useRef,
 	useState,
 } from "react";
 import {
+	Area,
+	AreaChart,
 	Bar,
 	BarChart,
 	CartesianGrid,
@@ -48,6 +51,7 @@ import { SectionHeader } from "../components/SectionHeader";
 import { type Metric, metricFormatters } from "../lib/chartMeasure";
 import { dailySummary, dayPoints, seriesTable } from "../lib/chartSummary";
 import {
+	AREA_CURSOR,
 	AXIS_STYLE,
 	CHART_COLORS,
 	GRID_STYLE,
@@ -98,6 +102,14 @@ const SHAPE_OPTIONS: ToggleOption<ChartShape>[] = [
 const TOTAL_KEY = "Total";
 
 const CHART_HEIGHT = 240;
+
+/**
+ * The most days a stacked chart draws as bars (myusage-gow.29). Past it the stacks are drawn as
+ * areas: at a year a bar is under two pixels wide, no target to click, and each of a year's
+ * day-by-model segments is its own run of React components - a heavy year spent several seconds
+ * drawing them. An area is one path per stack however many days it spans.
+ */
+export const MAX_BAR_DAYS = 120;
 
 /** Rendered size before the browser reports the real one - and the size under test. */
 const INITIAL_DIMENSION = { width: 720, height: CHART_HEIGHT };
@@ -182,7 +194,14 @@ function DayJumpInput({
 	);
 }
 
-function DrillDownHint({ selectedDay }: { selectedDay: string | null }) {
+function DrillDownHint({
+	selectedDay,
+	areas,
+}: {
+	selectedDay: string | null;
+	/** The stacks are drawn as areas (see MAX_BAR_DAYS), which have no bar to click. */
+	areas: boolean;
+}) {
 	return (
 		<p
 			style={{
@@ -191,7 +210,9 @@ function DrillDownHint({ selectedDay }: { selectedDay: string | null }) {
 				color: "var(--color-text-subtle)",
 			}}
 		>
-			Click a bar, or pick a day with Jump to day, to see that day's models.
+			{areas
+				? "Pick a day with Jump to day to see that day's models."
+				: "Click a bar, or pick a day with Jump to day, to see that day's models."}
 			{selectedDay && (
 				<>
 					{" "}
@@ -241,12 +262,19 @@ export function DailyCostSection({
 		setSelectedDay((current) => (current === day ? null : day));
 	};
 
-	const stacks = buildModelStacks(seriesRows(days, metric));
+	// Rebuilt only when the days or the measure change, not on a hover or a picked day.
+	const stacks = useMemo(
+		() => buildModelStacks(seriesRows(days, metric)),
+		[days, metric],
+	);
 	const hasAny = stacks.totals.length > 0;
 	// By source stacks the same days by the source that produced them, with no Other fold.
 	// One description of the stack, so the bars, their tooltip, the legend and the pie all name and
 	// color a source the same way.
-	const sourceStackRows = sourceRows(days, metric);
+	const sourceStackRows = useMemo(
+		() => sourceRows(days, metric),
+		[days, metric],
+	);
 	const sourceStack = {
 		rows: sourceStackRows,
 		keys: activeSources(sourceStackRows),
@@ -267,11 +295,12 @@ export function DailyCostSection({
 				)
 			: sumByKey(stacks.rows),
 	);
-	const axis = dateAxis(days.map((d) => d.day));
+	const axis = useMemo(() => dateAxis(days.map((d) => d.day)), [days]);
 	// Total in Tokens mode splits each day into its token buckets; Total in Cost mode has no split.
-	const bucketRows = tokenBucketRows(days);
+	const bucketRows = useMemo(() => tokenBucketRows(days), [days]);
 	const bucketKeys = activeTokenBuckets(bucketRows);
 	const byBucket = stackBy === "none" && metric === "tokens";
+	const areas = (stackBy !== "none" || byBucket) && days.length > MAX_BAR_DAYS;
 	const legendKeys = stacks.hasOther
 		? [...stacks.keys, OTHER_KEY]
 		: stacks.keys;
@@ -298,28 +327,39 @@ export function DailyCostSection({
 		dayPoints(days, metric),
 		fmt.value,
 	);
-	const table = bySource
-		? seriesTable(
-				sourceStack.rows,
-				sourceStack.keys,
-				sourceStack.displayKey,
-				fmt.value,
-				true,
-			)
-		: stackBy === "model"
-			? seriesTable(stacks.rows, legendKeys, labelFor, fmt.value, true)
-			: byBucket
-				? seriesTable(bucketRows, bucketKeys, tokenBucketLabel, fmt.value, true)
-				: seriesTable(
-						totalRows(days, metric, TOTAL_KEY),
-						[TOTAL_KEY],
-						labelFor,
-						fmt.value,
-						false,
-					);
+	// Built only when the reader opens the disclosure (see ChartTable).
+	const table = () =>
+		bySource
+			? seriesTable(
+					sourceStack.rows,
+					sourceStack.keys,
+					sourceStack.displayKey,
+					fmt.value,
+					true,
+				)
+			: stackBy === "model"
+				? seriesTable(stacks.rows, legendKeys, labelFor, fmt.value, true)
+				: byBucket
+					? seriesTable(
+							bucketRows,
+							bucketKeys,
+							tokenBucketLabel,
+							fmt.value,
+							true,
+						)
+					: seriesTable(
+							totalRows(days, metric, TOTAL_KEY),
+							[TOTAL_KEY],
+							labelFor,
+							fmt.value,
+							false,
+						);
 
 	/** The grid, both axes and the tooltip every daily chart shares. */
-	const chartFrame = (tooltip: ReactElement) => (
+	const chartFrame = (
+		tooltip: ReactElement,
+		cursor: object = TOOLTIP_CURSOR,
+	) => (
 		<>
 			<CartesianGrid {...GRID_STYLE} vertical={false} />
 			<XAxis
@@ -330,7 +370,7 @@ export function DailyCostSection({
 				interval={0}
 			/>
 			<YAxis tickFormatter={fmt.axis} {...AXIS_STYLE} width={62} />
-			<Tooltip cursor={TOOLTIP_CURSOR} content={tooltip} />
+			<Tooltip cursor={cursor} content={tooltip} />
 		</>
 	);
 
@@ -340,35 +380,63 @@ export function DailyCostSection({
 		keys: string[],
 		namedKeys: string[],
 		displayKey: (key: string) => string,
-	) => (
-		<BarChart
-			accessibilityLayer={false}
-			data={rows}
-			margin={CHART_MARGIN}
-			onMouseLeave={() => setHoveredKey(null)}
-			style={{ cursor: "pointer" }}
-		>
-			{chartFrame(
-				<StackedTooltip
-					displayKey={displayKey}
-					hoveredKey={hoveredKey}
-					formatValue={fmt.value}
-				/>,
-			)}
-			{keys.map((key) => (
-				<Bar
-					key={key}
-					dataKey={key}
-					stackId="a"
-					fill={stackColorFor(key, namedKeys)}
-					name={displayKey(key)}
-					onMouseEnter={() => setHoveredKey(key)}
-					onClick={onBarClick}
-					isAnimationActive={false}
-				/>
-			))}
-		</BarChart>
-	);
+	) => {
+		const tooltip = (
+			<StackedTooltip
+				displayKey={displayKey}
+				hoveredKey={hoveredKey}
+				formatValue={fmt.value}
+			/>
+		);
+		return areas ? (
+			<AreaChart
+				accessibilityLayer={false}
+				data={rows}
+				margin={CHART_MARGIN}
+				onMouseLeave={() => setHoveredKey(null)}
+			>
+				{chartFrame(tooltip, AREA_CURSOR)}
+				{keys.map((key) => (
+					<Area
+						key={key}
+						type="linear"
+						dataKey={key}
+						stackId="a"
+						stroke="none"
+						fill={stackColorFor(key, namedKeys)}
+						fillOpacity={1}
+						name={displayKey(key)}
+						onMouseEnter={() => setHoveredKey(key)}
+						dot={false}
+						activeDot={false}
+						isAnimationActive={false}
+					/>
+				))}
+			</AreaChart>
+		) : (
+			<BarChart
+				accessibilityLayer={false}
+				data={rows}
+				margin={CHART_MARGIN}
+				onMouseLeave={() => setHoveredKey(null)}
+				style={{ cursor: "pointer" }}
+			>
+				{chartFrame(tooltip)}
+				{keys.map((key) => (
+					<Bar
+						key={key}
+						dataKey={key}
+						stackId="a"
+						fill={stackColorFor(key, namedKeys)}
+						name={displayKey(key)}
+						onMouseEnter={() => setHoveredKey(key)}
+						onClick={onBarClick}
+						isAnimationActive={false}
+					/>
+				))}
+			</BarChart>
+		);
+	};
 
 	return (
 		<Card label={title} id={SECTION_IDS.dailyCost}>
@@ -451,7 +519,7 @@ export function DailyCostSection({
 				/>
 			) : (
 				<>
-					<DrillDownHint selectedDay={selectedDay} />
+					<DrillDownHint selectedDay={selectedDay} areas={areas} />
 					<div role="img" aria-label={summary}>
 						<ResponsiveContainer
 							width="100%"

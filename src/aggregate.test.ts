@@ -7,11 +7,14 @@ import {
 	aggregateSessions,
 	aggregateSkills,
 	aggregateTokenMix,
+	aggregateWindow,
 	type DayBucket,
 	type ModelTotals,
+	tabulate,
 } from "./aggregate.js";
 import type { PricedRow } from "./pricing.js";
 import { periodTotals, TOP_SESSIONS, unpricedModels } from "./usage-payload.js";
+import { previousWindowEnd } from "./usage-window.js";
 
 // Every test runs in one fixed zone that observes daylight saving, never the machine's own. On a
 // UTC runner local days and UTC days coincide, so a bucketing that wrongly used UTC days would
@@ -1635,5 +1638,197 @@ describe("aggregateBreakdown", () => {
 			sum((r) => r.input + r.output + r.cacheRead + r.cacheWrite + r.reasoning),
 		).toBe(totals.tokens);
 		expect(sum((r) => r.notionalCost)).toBeCloseTo(totals.notionalCost, 10);
+	});
+});
+
+// aggregateWindow is what the data route calls: every section from one pass over the rows
+// (myusage-gow.29). Each of its figures must be the one the section's own function gives, and the
+// previous window's totals what summing that window's own daily buckets gives.
+describe("aggregateWindow", () => {
+	/** A few hundred rows of every kind the sections tell apart, over 12 days around "now". */
+	function variedRows(): PricedRow[] {
+		const models = [
+			["anthropic", "claude-sonnet-4-5"],
+			["anthropic", "claude-opus-4-5"],
+			["openai", "gpt-5"],
+			["openai", "gpt-5-mini"],
+		] as const;
+		const sources = ["opencode", "claude", "codex"] as const;
+		const tools = ["Read", "Edit", "Bash"];
+		return Array.from({ length: 360 }, (_, i): PricedRow => {
+			const [provider, model] = models[
+				Math.floor(i / 3) % models.length
+			] as readonly [string, string];
+			const source = sources[i % sources.length] as string;
+			const row = pricedRow({
+				source,
+				provider,
+				model,
+				// 12 days from the 8th to the 19th of September, noon to evening.
+				timestamp: at(
+					2026,
+					9,
+					8 + (Math.floor(i / 5) % 12),
+					12 + (i % 7),
+					i % 60,
+				),
+				sessionId: `${source}-s${i % 17}`,
+				messageId: `m${i}`,
+				notionalCost: ((i * 37) % 100) / 100,
+				unpriced: i % 11 === 0,
+				tokens: {
+					input: (i * 13) % 500,
+					output: (i * 7) % 300,
+					reasoning: source === "claude" ? 0 : (i * 3) % 50,
+					cacheRead: (i * 101) % 4000,
+					cacheWrite: (i * 5) % 80,
+				},
+			});
+			if (i % 5 !== 0) row.project = `/work/p${i % 4}`;
+			if (i % 3 !== 0) row.durationMs = 500 + ((i * 97) % 9000);
+			if (source === "claude") row.reasoningUnreported = true;
+			if (i % 13 === 0) row.overridden = true;
+			if (source !== "opencode") {
+				row.toolsReported = true;
+				if (i % 4 !== 0) {
+					row.toolCalls = tools.slice(0, 1 + (i % 3));
+				}
+			}
+			if (source === "claude") {
+				row.skillsReported = true;
+				if (i % 6 === 1) row.skill = i % 12 === 1 ? "deslop" : "dataviz";
+				if (i % 9 === 1) row.skillInvocations = ["loop", "deslop"];
+			}
+			return row;
+		});
+	}
+
+	const WINDOW = 5;
+	const NOW = () => at(2026, 9, 19, 15, 30);
+
+	it("gives each section the figure its own function gives", () => {
+		const rows = variedRows();
+		const got = aggregateWindow(tabulate(rows), WINDOW, NOW(), null);
+		expect(got.days).toEqual(aggregateDaily(rows, WINDOW, NOW()));
+		expect(got.efficiency).toEqual(aggregateTokenMix(rows, WINDOW, NOW()));
+		expect(got.skills).toEqual(aggregateSkills(rows, WINDOW, NOW()));
+		expect(got.latency).toEqual(aggregateLatency(rows, WINDOW, NOW()));
+		expect(got.projects).toEqual(aggregateProjects(rows, WINDOW, NOW()));
+		expect(got.sessions).toEqual(aggregateSessions(rows, WINDOW, NOW()));
+		expect(got.breakdown).toEqual(aggregateBreakdown(rows, WINDOW, NOW()));
+		// Something to compare: the rows really did reach every section.
+		expect(got.days.at(-1)?.responses).toBeGreaterThan(0);
+		expect(got.efficiency.toolCalls.length).toBeGreaterThan(0);
+		expect(got.skills.bySkill.length).toBeGreaterThan(0);
+		expect(got.latency.byModel.length).toBeGreaterThan(0);
+		expect(got.projects.length).toBeGreaterThan(1);
+		expect(got.sessions).toHaveLength(TOP_SESSIONS);
+		expect(got.breakdown.length).toBeGreaterThan(WINDOW);
+	});
+
+	it("totals the window just before it, exactly as summing that window's own days does", () => {
+		const rows = variedRows();
+		const { previous } = aggregateWindow(tabulate(rows), WINDOW, NOW(), null);
+		expect(previous).toEqual(
+			periodTotals(
+				aggregateDaily(rows, WINDOW, previousWindowEnd(NOW(), WINDOW)),
+			),
+		);
+		expect(previous.responses).toBeGreaterThan(0);
+	});
+
+	it("takes the previous window from the day before the window to as many days back, and nothing else", () => {
+		const row = (day: number) => pricedRow({ timestamp: at(2026, 9, day) });
+		// Window: the 15th to the 19th. Previous: the 10th to the 14th. The 9th is before both.
+		const { days, previous } = aggregateWindow(
+			tabulate([row(9), row(10), row(14), row(15), row(19), row(20)]),
+			WINDOW,
+			NOW(),
+			null,
+		);
+		expect(days.map((d) => d.responses)).toEqual([1, 0, 0, 0, 1]);
+		expect(previous.responses).toBe(2);
+	});
+
+	it("with a source, counts only that source's rows, in every section and in the previous window", () => {
+		const rows = variedRows();
+		const claude = rows.filter((r) => r.source === "claude");
+		const got = aggregateWindow(tabulate(rows), WINDOW, NOW(), "claude");
+		const only = aggregateWindow(tabulate(claude), WINDOW, NOW(), null);
+		expect(got).toEqual(only);
+		expect(got.previous.responses).toBeGreaterThan(0);
+		expect(
+			got.days.every((d) => Object.keys(d.bySource).join() !== "opencode"),
+		).toBe(true);
+	});
+
+	it("a source no row carries is all of them, as the data route answers an edited link", () => {
+		const rows = variedRows();
+		const table = tabulate(rows);
+		expect(aggregateWindow(table, WINDOW, NOW(), "gemini")).toEqual(
+			aggregateWindow(table, WINDOW, NOW(), null),
+		);
+	});
+
+	it("ignores a row whose time is not a time, as every section does", () => {
+		const rows = [
+			pricedRow({ timestamp: new Date(Number.NaN), notionalCost: 9 }),
+			pricedRow({ timestamp: at(2026, 9, 19), notionalCost: 1 }),
+		];
+		const got = aggregateWindow(tabulate(rows), WINDOW, NOW(), null);
+		expect(got.days.at(-1)?.responses).toBe(1);
+		expect(got.previous.responses).toBe(0);
+		expect(got.efficiency.responses).toBe(1);
+	});
+});
+
+describe("tabulate", () => {
+	it("a table already made is read as it is by every aggregate, giving what the rows give", () => {
+		const rows = [
+			pricedRow({ timestamp: at(2026, 9, 18), notionalCost: 1 }),
+			pricedRow({
+				timestamp: at(2026, 9, 19),
+				source: "claude",
+				notionalCost: 2,
+			}),
+		];
+		const table = tabulate(rows);
+		expect(aggregateDaily(table, 3, now())).toEqual(
+			aggregateDaily(rows, 3, now()),
+		);
+		expect(aggregateTokenMix(table, 3, now())).toEqual(
+			aggregateTokenMix(rows, 3, now()),
+		);
+		expect(aggregateSkills(table, 3, now())).toEqual(
+			aggregateSkills(rows, 3, now()),
+		);
+		expect(aggregateLatency(table, 3, now())).toEqual(
+			aggregateLatency(rows, 3, now()),
+		);
+		expect(aggregateProjects(table, 3, now())).toEqual(
+			aggregateProjects(rows, 3, now()),
+		);
+		expect(aggregateSessions(table, 3, now())).toEqual(
+			aggregateSessions(rows, 3, now()),
+		);
+		expect(aggregateBreakdown(table, 3, now())).toEqual(
+			aggregateBreakdown(rows, 3, now()),
+		);
+	});
+
+	it("keeps two sources' sessions apart when they reuse an id", () => {
+		const sessions = aggregateSessions(
+			tabulate([
+				pricedRow({ source: "claude", sessionId: "same", notionalCost: 2 }),
+				pricedRow({ source: "codex", sessionId: "same", notionalCost: 1 }),
+				pricedRow({ source: "claude", sessionId: "same", notionalCost: 2 }),
+			]),
+			3,
+			now(),
+		);
+		expect(sessions.map((s) => [s.source, s.responses])).toEqual([
+			["claude", 2],
+			["codex", 1],
+		]);
 	});
 });

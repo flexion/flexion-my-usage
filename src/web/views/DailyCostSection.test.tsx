@@ -19,7 +19,7 @@ import type {
 } from "../../usage-payload";
 import { OTHER_COLOR, STACK_COLORS } from "../lib/chartTheme";
 import { modelKey, modelLabeler } from "../lib/modelStacks";
-import { DailyCostSection, RoundedBar } from "./DailyCostSection";
+import { DailyCostSection, MAX_BAR_DAYS, RoundedBar } from "./DailyCostSection";
 
 afterEach(cleanup);
 
@@ -793,5 +793,119 @@ describe("DailyCostSection: By source", () => {
 		renderSection([day("2026-09-01", [])], "Last 1 days", ALL_SOURCES);
 		fireEvent.click(screen.getByRole("button", { name: "By source" }));
 		expect(screen.getByText("No usage recorded in this window.")).toBeTruthy();
+	});
+});
+
+// A long window (myusage-gow.29): past MAX_BAR_DAYS the stacks are drawn as areas, one path per
+// stack, instead of a bar per day per stack - a year of 1.8 px bars is no target to click, and
+// thousands of them are what made a heavy year slow to draw.
+describe("DailyCostSection: a window too long for bars", () => {
+	/** `count` days from 2026-01-01, each with two models and two sources. */
+	function longWindow(count: number): DayBucket[] {
+		return Array.from({ length: count }, (_, i) => {
+			const date = new Date(2026, 0, 1 + i);
+			const label = `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
+			return day(
+				label,
+				[totals("alpha", 1 + (i % 5), 100), totals("beta", 2, 300)],
+				{ input: 100, output: 300 },
+				{
+					claude: { notionalCost: 1 + (i % 5), tokens: 100, responses: 1 },
+					codex: { notionalCost: 2, tokens: 300, responses: 1 },
+				},
+			);
+		});
+	}
+	const LONG = longWindow(MAX_BAR_DAYS + 1);
+	const draw = (days: DayBucket[]) =>
+		renderSection(days, `Last ${days.length} days`, ["claude", "codex"]);
+	const areas = (container: HTMLElement) =>
+		container.querySelectorAll(".recharts-area").length;
+	const bars = (container: HTMLElement) => barShapes(container).length;
+
+	it("draws a stacked area per model, and no bar", () => {
+		const { container } = draw(LONG);
+		expect(areas(container)).toBe(2);
+		expect(bars(container)).toBe(0);
+		const legend = screen.getByRole("list", { name: "Legend" });
+		expect(
+			within(legend)
+				.getAllByRole("listitem")
+				.map((li) => li.textContent),
+		).toEqual(["alpha", "beta"]);
+		// What the chart says, and the table behind it, are of every day, as for bars.
+		expect(
+			screen.getByRole("img", {
+				name: new RegExp(
+					`^Daily Cost by model, ${LONG.length} days from 2026-01-01`,
+				),
+			}),
+		).toBeTruthy();
+	});
+
+	it("fills each area with its model's color, in the legend's order", () => {
+		const { container } = draw(LONG);
+		const fills = [...container.querySelectorAll(".recharts-area-area")].map(
+			(p) => p.getAttribute("fill"),
+		);
+		// Drawn bottom to top, each in the color its legend swatch shows.
+		expect(new Set(fills).size).toBe(2);
+		const swatches = swatchesOf(screen.getByRole("list", { name: "Legend" }));
+		expect([...fills].sort()).toEqual([...swatches].sort());
+	});
+
+	it("draws one bar per day, not areas, up to MAX_BAR_DAYS days", () => {
+		const { container } = draw(longWindow(MAX_BAR_DAYS));
+		expect(areas(container)).toBe(0);
+		expect(bars(container)).toBeGreaterThan(0);
+	});
+
+	it("draws areas by source and by token type too, and the Total chart stays bars", () => {
+		const { container } = draw(LONG);
+		fireEvent.click(screen.getByRole("button", { name: "By source" }));
+		expect(areas(container)).toBe(2);
+		expect(bars(container)).toBe(0);
+		fireEvent.click(screen.getByRole("button", { name: "Total" }));
+		fireEvent.click(screen.getByRole("button", { name: "Tokens" }));
+		expect(areas(container)).toBe(2);
+		expect(bars(container)).toBe(0);
+		// Cost, Total: one series of rounded bars, drawn as before.
+		fireEvent.click(screen.getByRole("button", { name: "Cost" }));
+		expect(areas(container)).toBe(0);
+		expect(bars(container)).toBe(LONG.length);
+	});
+
+	it("says there is no bar to click, and leaves the date input to open a day", () => {
+		renderSection(LONG, "Last 121 days", ["claude", "codex"]);
+		expect(
+			screen.getByText("Pick a day with Jump to day to see that day's models."),
+		).toBeTruthy();
+		expect(screen.queryByText(/Click a bar/)).toBeNull();
+		fireEvent.change(screen.getByLabelText("Jump to day"), {
+			target: { value: "2026-02-10" },
+		});
+		expect(
+			screen.getByRole("dialog", { name: "Usage on 2026-02-10" }),
+		).toBeTruthy();
+	});
+
+	it("keeps saying to click a bar where there are bars", () => {
+		renderSection(longWindow(MAX_BAR_DAYS));
+		expect(
+			screen.getByText(
+				"Click a bar, or pick a day with Jump to day, to see that day's models.",
+			),
+		).toBeTruthy();
+	});
+
+	it("hovering an area and leaving the chart both update without error", () => {
+		const { container } = draw(LONG);
+		fireEvent.mouseEnter(
+			container.querySelector(".recharts-area-area") as Element,
+		);
+		fireEvent.mouseLeave(
+			container.querySelector(".recharts-wrapper") as Element,
+		);
+		expect(areas(container)).toBe(2);
 	});
 });

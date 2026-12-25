@@ -5,7 +5,7 @@
  * nearest ranks. Interpolating means p90 of ten days sits between the ninth and tenth heaviest
  * rather than snapping to one of them.
  */
-export function percentile(sorted: number[], p: number): number {
+export function percentile(sorted: ArrayLike<number>, p: number): number {
 	const rank = p * (sorted.length - 1);
 	const low = Math.floor(rank);
 	const high = Math.ceil(rank);

@@ -224,11 +224,16 @@ describe("text alternatives for the charts", () => {
 	const chartImage = (scope: HTMLElement) =>
 		within(scope).getByRole("img", { name: /^(Daily|Cost distribution)/ });
 
-	/** The table a chart's "data table" disclosure holds, as rows of cell text. */
-	const tableOf = (scope: HTMLElement, name: string) => {
+	/**
+	 * The table a chart's "data table" disclosure holds, as rows of cell text. The table is built
+	 * when the disclosure opens (myusage-gow.29), so this opens it the way a reader does.
+	 */
+	const tableOf = async (scope: HTMLElement, name: string) => {
 		const summary = within(scope).getByText(name);
-		const details = summary.closest("details") as HTMLElement;
+		const details = summary.closest("details") as HTMLDetailsElement;
 		expect(summary.tagName).toBe("SUMMARY");
+		if (!details.open) fireEvent.click(summary);
+		await waitFor(() => expect(details.querySelector("table")).not.toBeNull());
 		return [...details.querySelectorAll("tr")].map((row) =>
 			[...row.querySelectorAll("th, td")].map((cell) => cell.textContent),
 		);
@@ -240,7 +245,7 @@ describe("text alternatives for the charts", () => {
 		expect(chartImage(daily).getAttribute("aria-label")).toBe(
 			"Daily Cost by model, 3 days from 2026-09-01 to 2026-09-03. Total $7.75, highest day 2026-09-03 at $4.00. The data table below has every figure.",
 		);
-		const rows = tableOf(daily, "Daily Cost data table");
+		const rows = await tableOf(daily, "Daily Cost data table");
 		expect(rows[0]).toEqual([
 			"Day",
 			"claude-opus-4-5",
@@ -261,7 +266,7 @@ describe("text alternatives for the charts", () => {
 		expect(chartImage(daily).getAttribute("aria-label")).toMatch(
 			/^Daily Cost, 3 days/,
 		);
-		expect(tableOf(daily, "Daily Cost data table")[0]).toEqual([
+		expect((await tableOf(daily, "Daily Cost data table"))[0]).toEqual([
 			"Day",
 			"Total",
 		]);
@@ -269,7 +274,7 @@ describe("text alternatives for the charts", () => {
 		expect(chartImage(daily).getAttribute("aria-label")).toMatch(
 			/^Daily Cost by source, 3 days/,
 		);
-		expect(tableOf(daily, "Daily Cost data table")[0]).toEqual([
+		expect((await tableOf(daily, "Daily Cost data table"))[0]).toEqual([
 			"Day",
 			"opencode",
 			"Claude Code",
@@ -286,7 +291,7 @@ describe("text alternatives for the charts", () => {
 		const daily = section("Daily Cost");
 		press("Total", daily);
 		press("Tokens", daily);
-		expect(tableOf(daily, "Daily Tokens data table")[0]).toEqual([
+		expect((await tableOf(daily, "Daily Tokens data table"))[0]).toEqual([
 			"Day",
 			"Input",
 			"Total",
@@ -302,7 +307,10 @@ describe("text alternatives for the charts", () => {
 		expect(chartImage(distribution).getAttribute("aria-label")).toBe(
 			"Cost distribution by day: a histogram of 2 days with a cost, median $3.88, p90 $3.98, heaviest day 2026-09-03 at $4.00. The data table below has every bin.",
 		);
-		const rows = tableOf(distribution, "Cost distribution by day data table");
+		const rows = await tableOf(
+			distribution,
+			"Cost distribution by day data table",
+		);
 		expect(rows[0]).toEqual(["Cost range", "Days"]);
 		expect(rows.slice(1).map((row) => row[1])).toEqual(["0", "2"]);
 	});
@@ -318,7 +326,10 @@ describe("text alternatives for the charts", () => {
 		).toMatch(
 			/^Tokens distribution by day: a histogram of 2 days with usage, median /,
 		);
-		const rows = tableOf(distribution, "Tokens distribution by day data table");
+		const rows = await tableOf(
+			distribution,
+			"Tokens distribution by day data table",
+		);
 		expect(rows[0]).toEqual(["Token range", "Days"]);
 		const details = within(distribution)
 			.getByText("Tokens distribution by day data table")

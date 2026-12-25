@@ -253,11 +253,13 @@ export function DistributionSection({
 					</div>
 					<ChartTable
 						title={`${title} data table`}
-						table={binTable(
-							ranges,
-							dist.bins.map((bin) => bin.count),
-							metric === "tokens" ? "Token range" : "Cost range",
-						)}
+						table={() =>
+							binTable(
+								ranges,
+								dist.bins.map((bin) => bin.count),
+								metric === "tokens" ? "Token range" : "Cost range",
+							)
+						}
 					/>
 				</>
 			)}

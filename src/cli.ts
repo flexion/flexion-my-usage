@@ -9,13 +9,10 @@
 // in, and it does nothing else; that split is what keeps index.ts a logic-free composition root
 // (see vitest.config.ts's coverage.exclude and scripts/branch-guard.ts).
 import {
-	aggregateBreakdown,
 	aggregateDaily,
-	aggregateLatency,
-	aggregateProjects,
-	aggregateSessions,
-	aggregateSkills,
-	aggregateTokenMix,
+	aggregateWindow,
+	type RowTable,
+	tabulate,
 } from "./aggregate.js";
 import { parseCliArgs, USAGE } from "./cli-args.js";
 import { NODE_FLOOR, nodeUpgradeMessage } from "./node-version.js";
@@ -28,12 +25,11 @@ import type {
 	SourceHandle,
 	SourceReadOptions,
 } from "./sources/types.js";
-import { periodTotals, usagePayloadJson } from "./usage-payload.js";
-import { onlySource, sourcesIn } from "./usage-source.js";
+import { usagePayloadJson } from "./usage-payload.js";
+import { sourcesIn } from "./usage-source.js";
 import { newestBySource, type UsageVersion } from "./usage-version.js";
 import {
 	DEFAULT_WINDOW,
-	previousWindowEnd,
 	type WindowSelection,
 	windowDayCount,
 	windowSpan,
@@ -206,6 +202,12 @@ function everyReadFailed(scan: Scan): boolean {
 /** What the data and version routes answer from: the priced rows and what is said about them. */
 interface Snapshot {
 	priced: PricedRow[];
+	/**
+	 * The same rows as columns, read once here rather than once per section per request
+	 * (myusage-gow.29): a year of heavy usage is some 730,000 rows. Built by the look that found the
+	 * rows, so a data request never builds it and every look reflects exactly the rows it scanned.
+	 */
+	table: RowTable;
 	/** Which sources were read, whichever one a request asks for: the page offers them all. */
 	sources: string[];
 	/**
@@ -219,6 +221,7 @@ interface Snapshot {
 function snapshotOf(scan: Scan, priced: PricedRow[]): Snapshot {
 	return {
 		priced,
+		table: tabulate(priced),
 		sources: sourcesIn(priced),
 		skipped: {
 			skipped: failedReads(scan).length,
@@ -311,7 +314,7 @@ export async function runCli(
 		let snapshot = snapshotOf(scan, priced);
 		const startedAt = deps.now();
 		const days = aggregateDaily(
-			priced,
+			snapshot.table,
 			windowDayCount(DEFAULT_WINDOW, startedAt),
 			startedAt,
 		);
@@ -321,28 +324,19 @@ export async function runCli(
 		// asked every time), so a server left running past midnight doesn't keep showing
 		// yesterday's "today". A request reads the clock once and hands that moment to both its
 		// window and the previous one, so a request at midnight can't straddle two days.
-		// One source's usage, or all of it (myusage-gow.24): the choice filters the priced rows once,
-		// before any section aggregates, so every section follows it - including the previous
-		// window the tiles compare against. A source that wasn't read is all of them.
+		// One source's usage, or all of it (myusage-gow.24): the choice is made in the one pass over
+		// the rows, so every section follows it - including the previous window the tiles compare
+		// against. A source that wasn't read is all of them.
 		const data = (window: WindowSelection, source: string | null) => {
 			// A custom range (myusage-gow.27) ends on its last day, whatever today is; the server has
 			// already checked it, and the one before it is the same number of days back from there.
 			const { dayCount, end: now } = windowSpan(window, deps.now());
-			const { sources, skipped } = snapshot;
-			const chosen = onlySource(snapshot.priced, sources, source);
+			// One look's snapshot, taken once: a look finishing while this answers is the next request's.
+			const { table, sources, skipped } = snapshot;
 			return usagePayloadJson({
-				days: aggregateDaily(chosen, dayCount, now),
-				// The window just before it, of the same length, for the tiles' change badges
-				// (myusage-gow.3).
-				previous: periodTotals(
-					aggregateDaily(chosen, dayCount, previousWindowEnd(now, dayCount)),
-				),
-				efficiency: aggregateTokenMix(chosen, dayCount, now),
-				skills: aggregateSkills(chosen, dayCount, now),
-				latency: aggregateLatency(chosen, dayCount, now),
-				projects: aggregateProjects(chosen, dayCount, now),
-				sessions: aggregateSessions(chosen, dayCount, now),
-				breakdown: aggregateBreakdown(chosen, dayCount, now),
+				// Every section, and the window just before it for the tiles' change badges
+				// (myusage-gow.3), from one pass over the rows (myusage-gow.29).
+				...aggregateWindow(table, dayCount, now, source),
 				sources,
 				planMonthlyPrice: options.plan,
 				skipped,

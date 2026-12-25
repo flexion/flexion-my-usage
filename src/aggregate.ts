@@ -269,24 +269,6 @@ export function tabulate(rows: readonly PricedRow[]): RowTable {
 	return table;
 }
 
-/**
- * A short text that is the same for rows that are the same and, for any change a usage log can
- * undergo - a response added or removed, or one whose time, tokens or cost differ - differs: their
- * count and the sums of their times, tokens and costs. One cheap pass, so a caller holding a table
- * of the rows it last saw can tell whether the rows it has now need a new one.
- */
-export function rowsFingerprint(rows: readonly PricedRow[]): string {
-	let madeAt = 0;
-	let tokens = 0;
-	let cost = 0;
-	for (const row of rows) {
-		madeAt += row.timestamp.getTime();
-		tokens += tokenTotal(row.tokens);
-		cost += row.notionalCost;
-	}
-	return `${rows.length}/${madeAt}/${tokens}/${cost}`;
-}
-
 /** `rows` as a table: a table already made is used as it is. */
 function tableOf(rows: readonly PricedRow[] | RowTable): RowTable {
 	return Array.isArray(rows) ? tabulate(rows) : (rows as RowTable);

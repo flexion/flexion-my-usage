@@ -1763,37 +1763,80 @@ describe("runCli: the change check", () => {
 		expect(servedPayload(r).sources).toEqual(["claude", "codex"]);
 	});
 
-	// The columns the sections read are built from the rows once (myusage-gow.29), and building them
-	// for a year of heavy usage takes most of a second. Only that building reads a priced row's
-	// `unpriced`, once per row, so counting those reads counts the rows it has read.
-	describe("the columns the data route reads", () => {
-		const counted = () => {
-			const state = { rowsRead: 0 };
-			const price: CliDeps["priceAgain"] = async (rows) =>
-				rows.map((x) => {
-					const priced: PricedRow = {
-						...x,
-						notionalCost: 0.5,
-						unpriced: false,
-					};
-					Object.defineProperty(priced, "unpriced", {
-						enumerable: true,
-						get: () => {
-							state.rowsRead++;
-							return false;
-						},
-					});
-					return priced;
-				});
-			return { state, price };
-		};
+	// The columns the sections read are built from the rows by each look (myusage-gow.29), so a
+	// request never builds them and every look shows exactly the rows it scanned. The guard against
+	// reusing a table across looks: a response that changed in any way a request can show, with the
+	// same count, times, tokens and cost, is on the page after the next look.
+	describe("a look that finds a response changed without its count, time, tokens or cost moving", () => {
 		const landed = (): NormalizedUsageRow[] => [
 			atTime("c1", "claude", T1),
 			atTime("c2", "claude", T2),
 		];
+		const unpricedTokens = (r: Recorded) =>
+			servedPayload(r).days.reduce(
+				(sum, day) =>
+					sum +
+					Object.values(day.byModel).reduce(
+						(n, series) => n + series.unpricedTokens,
+						0,
+					),
+				0,
+			);
+		const timed = (r: Recorded) =>
+			servedPayload(r).latency.sources.map((s) => s.timed);
+		const toolsCalled = (r: Recorded) =>
+			servedPayload(r).efficiency.toolCalls.map((t) => [t.tool, t.calls]);
 
-		it("are not built again by a look that finds the same usage, however often the page asks", async () => {
-			const { state, price } = counted();
+		it.each([
+			[
+				"a tool call added",
+				(x: NormalizedUsageRow) => ({
+					...x,
+					toolsReported: true as const,
+					toolCalls: ["Skill"],
+				}),
+				toolsCalled,
+				[],
+				[["Skill", 2]],
+			],
+			[
+				"a duration added",
+				(x: NormalizedUsageRow) => ({ ...x, durationMs: 1_500 }),
+				timed,
+				[0],
+				[2],
+			],
+			[
+				"the model changed",
+				(x: NormalizedUsageRow) => ({ ...x, model: "claude-opus-4-5" }),
+				servedModels,
+				["claude-sonnet-4-5"],
+				["claude-opus-4-5"],
+			],
+		] as const)(
+			"shows %s on the next request",
+			async (_, change, observe, before, after) => {
+				let rows = landed();
+				const r = record({
+					now: () => NOW,
+					discover: async () => [HANDLE_A],
+					read: async () => rows,
+					price: priceAll,
+					priceAgain: priceAll,
+				});
+				expect(await runCli([], r.deps)).toBe(EXIT_OK);
+				expect(observe(r)).toEqual(before);
+				rows = landed().map(change);
+				expect(await versionOf(r)).toEqual({ claude: T2.toISOString() });
+				expect(responses(r)).toBe(2);
+				expect(observe(r)).toEqual(after);
+			},
+		);
+
+		it("shows a response that went from unpriced to priced by an override, at the same cost", async () => {
+			let unpriced = true;
+			const price: CliDeps["priceAgain"] = async (rows) =>
+				rows.map((x): PricedRow => ({ ...x, notionalCost: 0, unpriced }));
 			const r = record({
 				now: () => NOW,
 				discover: async () => [HANDLE_A],
@@ -1802,97 +1845,46 @@ describe("runCli: the change check", () => {
 				priceAgain: price,
 			});
 			expect(await runCli([], r.deps)).toBe(EXIT_OK);
-			const built = state.rowsRead;
-			expect(built).toBe(2);
-			for (let poll = 0; poll < 3; poll++) {
-				expect(await versionOf(r)).toEqual({ claude: T2.toISOString() });
-				expect(responses(r)).toBe(2);
-				servedPayload(r, "7d");
-				servedPayload(r, "30d", "claude");
-			}
-			expect(state.rowsRead).toBe(built);
-		});
-
-		it("are built by the first request after a look that found new usage, not by the look, and once", async () => {
-			const rows = landed();
-			const { state, price } = counted();
-			const r = record({
-				now: () => NOW,
-				discover: async () => [HANDLE_A],
-				read: async () => [...rows],
-				price,
-				priceAgain: price,
-			});
-			expect(await runCli([], r.deps)).toBe(EXIT_OK);
-			rows.push(atTime("c3", "claude", T3));
-			const before = state.rowsRead;
-			expect(await versionOf(r)).toEqual({ claude: T3.toISOString() });
-			// The look has found the new response and nothing has asked the data route yet.
-			expect(state.rowsRead).toBe(before);
-			expect(responses(r)).toBe(3);
-			expect(state.rowsRead).toBe(before + 3);
-			servedPayload(r, "7d");
-			servedPayload(r, "30d", "claude");
-			expect(state.rowsRead).toBe(before + 3);
-			// Looking again, with nothing more landed, builds nothing either.
+			expect(unpricedTokens(r)).toBe(20);
+			unpriced = false;
 			await versionOf(r);
-			expect(responses(r)).toBe(3);
-			expect(state.rowsRead).toBe(before + 3);
-		});
-
-		it("still follow the databases the look could not read, when the usage found is the same", async () => {
-			let broken = false;
-			const { state, price } = counted();
-			const r = record({
-				now: () => NOW,
-				discover: async () => [HANDLE_A, HANDLE_B],
-				read: async (handle) => {
-					if (handle === HANDLE_B) {
-						if (broken) throw new Error("database is locked");
-						return [];
-					}
-					return landed();
-				},
-				price,
-				priceAgain: price,
-			});
-			expect(await runCli([], r.deps)).toBe(EXIT_OK);
-			expect(servedPayload(r).skipped).toEqual({ skipped: 0, total: 2 });
-			const built = state.rowsRead;
-			broken = true;
-			await versionOf(r);
-			expect(servedPayload(r).skipped).toEqual({ skipped: 1, total: 2 });
 			expect(responses(r)).toBe(2);
-			expect(state.rowsRead).toBe(built);
+			expect(unpricedTokens(r)).toBe(0);
 		});
 
-		it("serve a request made while a look is under way from one look's usage, whole", async () => {
-			const rows = landed();
+		it("is served whole to a request made while the look is under way, and in full to the next", async () => {
+			let rows = landed();
 			const gate = deferred();
 			let pricing = false;
-			const { price } = counted();
 			const r = record({
 				now: () => NOW,
 				discover: async () => [HANDLE_A],
 				read: async () => [...rows],
-				price,
+				price: priceAll,
 				priceAgain: async (read) => {
 					pricing = true;
 					await gate.promise;
-					return price(read);
+					return priceAll(read);
 				},
 			});
 			expect(await runCli([], r.deps)).toBe(EXIT_OK);
-			rows.push(atTime("x1", "codex", T3));
+			rows = [
+				...landed().map((x) => ({ ...x, model: "claude-opus-4-5" })),
+				atTime("x1", "codex", T3),
+			];
 			const asking = versionOf(r);
 			await vi.waitFor(() => expect(pricing).toBe(true));
-			// The look has read the codex response; the page still has the look before.
-			const during = servedPayload(r);
-			expect(during.sources).toEqual(["claude"]);
+			// The look has read the new usage; the page still has the look before, whole.
+			expect(servedPayload(r).sources).toEqual(["claude"]);
+			expect(servedModels(r)).toEqual(["claude-sonnet-4-5"]);
 			expect(responses(r)).toBe(2);
 			gate.release();
 			await asking;
 			expect(servedPayload(r).sources).toEqual(["claude", "codex"]);
+			expect(servedModels(r).sort()).toEqual([
+				"claude-opus-4-5",
+				"claude-sonnet-4-5",
+			]);
 			expect(responses(r)).toBe(3);
 		});
 	});

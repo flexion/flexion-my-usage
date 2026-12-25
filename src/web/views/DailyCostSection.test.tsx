@@ -902,6 +902,11 @@ describe("DailyCostSection: a window too long for bars", () => {
 			clientY: 100,
 		});
 		expect(screen.queryByRole("dialog")).toBeNull();
+		// Nor is a day picked behind it: no "Showing" line, and the picker is as empty as it was.
+		expect(screen.queryByText(/Showing/)).toBeNull();
+		expect(
+			(screen.getByLabelText("Jump to day") as HTMLInputElement).value,
+		).toBe("");
 	});
 
 	it("opens the day under the cursor when the chart is clicked, and clicking it again closes it", async () => {

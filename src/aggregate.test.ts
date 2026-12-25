@@ -10,7 +10,6 @@ import {
 	aggregateWindow,
 	type DayBucket,
 	type ModelTotals,
-	rowsFingerprint,
 	tabulate,
 } from "./aggregate.js";
 import type { PricedRow } from "./pricing.js";
@@ -1457,9 +1456,12 @@ describe("aggregateSessions", () => {
 				[a, b, c],
 				[b, a, c],
 				[c, b, a],
+				// Arrival order sums 0.7 + 0.2 + 0.1, which is not 1: this one is what tells a
+				// session summed in time order from one summed as the rows came.
+				[a, c, b],
 			]) {
 				const [session] = sessions(rows);
-				expect(session?.notionalCost).toBe(0.7 + 0.1 + 0.2);
+				expect(session?.notionalCost).toBe(1);
 				expect(session?.models.map((m) => m.notionalCost)).toEqual([1]);
 			}
 		});
@@ -1883,48 +1885,5 @@ describe("tabulate", () => {
 		expect(aggregateBreakdown(table, 3, now())).toEqual(
 			aggregateBreakdown(rows, 3, now()),
 		);
-	});
-});
-
-describe("rowsFingerprint", () => {
-	const base = () => [
-		pricedRow({ timestamp: at(2026, 9, 18), notionalCost: 1 }),
-		pricedRow({ timestamp: at(2026, 9, 19), tokens: { input: 5 } }),
-	];
-
-	it("is the same for rows that are the same, whatever objects hold them", () => {
-		expect(rowsFingerprint(base())).toBe(rowsFingerprint(base()));
-		expect(rowsFingerprint([])).toBe(rowsFingerprint([]));
-	});
-
-	it.each([
-		["a response added", (rows: PricedRow[]) => [...rows, pricedRow()]],
-		["a response removed", (rows: PricedRow[]) => rows.slice(1)],
-		[
-			"a response's time changed",
-			(rows: PricedRow[]) => [
-				{ ...(rows[0] as PricedRow), timestamp: at(2026, 9, 17) },
-				rows[1] as PricedRow,
-			],
-		],
-		[
-			"a response's tokens changed",
-			(rows: PricedRow[]) => [
-				rows[0] as PricedRow,
-				{
-					...(rows[1] as PricedRow),
-					tokens: pricedRow({ tokens: { input: 6 } }).tokens,
-				},
-			],
-		],
-		[
-			"a response's cost changed",
-			(rows: PricedRow[]) => [
-				{ ...(rows[0] as PricedRow), notionalCost: 2 },
-				rows[1] as PricedRow,
-			],
-		],
-	])("differs with %s", (_, change) => {
-		expect(rowsFingerprint(change(base()))).not.toBe(rowsFingerprint(base()));
 	});
 });

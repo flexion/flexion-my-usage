@@ -9,11 +9,11 @@
 // route: every section's aggregation, the previous-window comparison, the JSON and the body. Only
 // the scan and the price table are stood in for (the fixture's rows arrive already priced). The
 // rows are read into columns before the first request, as runCli does for its start-up summary,
-// outside the timing. A live-refresh look (the version route) that finds the same rows again
-// keeps that table: the look is timed and reported (its time is mostly this stand-in's own
-// de-duplication of 730,000 rows, which a real scan's I/O dwarfs) and the request after it is held
-// to the budget. A look that finds new usage builds its table on the next request instead; that
-// is not what this measures.
+// outside the timing. A live-refresh look (the version route) reads the rows into columns afresh,
+// as the start-up scan does, so the look is where that building is paid, not a data request: the
+// look is timed and reported but not held to the budget (its time is the stand-in's own
+// de-duplication and the table's build for 730,000 rows, where a real scan adds I/O), and the
+// request after it, for the whole year, is held to the budget.
 import { pathToFileURL } from "node:url";
 import { runCli } from "../cli.ts";
 import { DATA_PATH, reply } from "../server.ts";
@@ -81,18 +81,13 @@ for (const [name, search] of [
 	};
 }
 
-// The page's change check: a look at the sources again, which finds nothing new, and then the
-// request a reader makes next. Neither may take longer than the first request did.
+// The page's change check: a look at the sources again, and then the request a reader makes next,
+// for the whole year. The request is held to the budget; the look is reported only.
 const check = performance.now();
 const reading = await site.version();
 const versionMs = performance.now() - check;
 const next = performance.now();
-const after = await reply(
-	"GET",
-	`${DATA_PATH}?${YEAR}&source=codex`,
-	"127.0.0.1",
-	site,
-);
+const after = await reply("GET", `${DATA_PATH}?${YEAR}`, "127.0.0.1", site);
 const afterMs = performance.now() - next;
 requests.afterLook = {
 	ms: afterMs,

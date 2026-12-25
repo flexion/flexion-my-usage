@@ -12,6 +12,7 @@ import {
 	aggregateDaily,
 	aggregateWindow,
 	type RowTable,
+	rowsFingerprint,
 	tabulate,
 } from "./aggregate.js";
 import { parseCliArgs, USAGE } from "./cli-args.js";
@@ -203,10 +204,14 @@ function everyReadFailed(scan: Scan): boolean {
 interface Snapshot {
 	priced: PricedRow[];
 	/**
-	 * The same rows as columns, read once here rather than once per section per request
-	 * (myusage-gow.29): a year of heavy usage is some 730,000 rows.
+	 * The same rows as columns, read once rather than once per section per request
+	 * (myusage-gow.29): a year of heavy usage is some 730,000 rows. Made by the first request that
+	 * wants it, not by the look that found the rows: a look nobody asked the data of builds nothing,
+	 * and a look that found the rows unchanged keeps the table it had (see `snapshotOf`).
 	 */
-	table: RowTable;
+	table: () => RowTable;
+	/** What `rowsFingerprint` made of `priced`, to tell a later look's rows from these. */
+	print: string;
 	/** Which sources were read, whichever one a request asks for: the page offers them all. */
 	sources: string[];
 	/**
@@ -217,15 +222,37 @@ interface Snapshot {
 	skipped: { skipped: number; total: number };
 }
 
-function snapshotOf(scan: Scan, priced: PricedRow[]): Snapshot {
+/**
+ * What a look found. When its rows are the ones `earlier` already holds, the earlier snapshot
+ * stands, rows and table and all, and only the count of unreadable databases is the new look's:
+ * the page polls every few seconds and nearly every look finds nothing new, and reading 730,000
+ * rows into columns again each time would stall the server for most of a second (myusage-gow.29).
+ * A snapshot is never changed once made, so a request that took one sees one look's rows whole,
+ * however many looks happen while it is answered.
+ */
+function snapshotOf(
+	scan: Scan,
+	priced: PricedRow[],
+	earlier?: Snapshot,
+): Snapshot {
+	const skipped = {
+		skipped: failedReads(scan).length,
+		total: scan.handles.length,
+	};
+	const print = rowsFingerprint(priced);
+	if (earlier !== undefined && earlier.print === print) {
+		return { ...earlier, skipped };
+	}
+	let table: RowTable | undefined;
 	return {
 		priced,
-		table: tabulate(priced),
-		sources: sourcesIn(priced),
-		skipped: {
-			skipped: failedReads(scan).length,
-			total: scan.handles.length,
+		table: () => {
+			table ??= tabulate(priced);
+			return table;
 		},
+		print,
+		sources: sourcesIn(priced),
+		skipped,
 	};
 }
 
@@ -313,7 +340,7 @@ export async function runCli(
 		let snapshot = snapshotOf(scan, priced);
 		const startedAt = deps.now();
 		const days = aggregateDaily(
-			snapshot.table,
+			snapshot.table(),
 			windowDayCount(DEFAULT_WINDOW, startedAt),
 			startedAt,
 		);
@@ -330,11 +357,12 @@ export async function runCli(
 			// A custom range (myusage-gow.27) ends on its last day, whatever today is; the server has
 			// already checked it, and the one before it is the same number of days back from there.
 			const { dayCount, end: now } = windowSpan(window, deps.now());
-			const { sources, skipped } = snapshot;
+			// One look's snapshot, taken once: a look finishing while this answers is the next request's.
+			const { table, sources, skipped } = snapshot;
 			return usagePayloadJson({
 				// Every section, and the window just before it for the tiles' change badges
 				// (myusage-gow.3), from one pass over the rows (myusage-gow.29).
-				...aggregateWindow(snapshot.table, dayCount, now, source),
+				...aggregateWindow(table(), dayCount, now, source),
 				sources,
 				planMonthlyPrice: options.plan,
 				skipped,
@@ -376,7 +404,11 @@ export async function runCli(
 						`every discovered database failed to read: ${reasons.join("; ")}`,
 					);
 				}
-				snapshot = snapshotOf(again, await deps.priceAgain(again.rows));
+				snapshot = snapshotOf(
+					again,
+					await deps.priceAgain(again.rows),
+					snapshot,
+				);
 				lastFailure = undefined;
 			} catch (error) {
 				const message = errorMessage(error);

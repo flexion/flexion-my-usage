@@ -269,6 +269,24 @@ export function tabulate(rows: readonly PricedRow[]): RowTable {
 	return table;
 }
 
+/**
+ * A short text that is the same for rows that are the same and, for any change a usage log can
+ * undergo - a response added or removed, or one whose time, tokens or cost differ - differs: their
+ * count and the sums of their times, tokens and costs. One cheap pass, so a caller holding a table
+ * of the rows it last saw can tell whether the rows it has now need a new one.
+ */
+export function rowsFingerprint(rows: readonly PricedRow[]): string {
+	let madeAt = 0;
+	let tokens = 0;
+	let cost = 0;
+	for (const row of rows) {
+		madeAt += row.timestamp.getTime();
+		tokens += tokenTotal(row.tokens);
+		cost += row.notionalCost;
+	}
+	return `${rows.length}/${madeAt}/${tokens}/${cost}`;
+}
+
 /** `rows` as a table: a table already made is used as it is. */
 function tableOf(rows: readonly PricedRow[] | RowTable): RowTable {
 	return Array.isArray(rows) ? tabulate(rows) : (rows as RowTable);
@@ -697,6 +715,13 @@ function sessionsCollector(
 	const startAt = new Float64Array(count).fill(Number.POSITIVE_INFINITY);
 	const projectAt = new Float64Array(count).fill(Number.POSITIVE_INFINITY);
 	const project = new Int32Array(count);
+	// The latest time seen in each session so far, and which sessions had a row arrive before one
+	// already seen. A session whose rows come in time order (the usual case) is summed as they
+	// arrive; one that does not is summed again in time order, so a session's cost is the same
+	// whatever order its rows were read in - the sum of floats is not.
+	const latest = new Float64Array(count).fill(Number.NEGATIVE_INFINITY);
+	const outOfOrder = new Uint8Array(count);
+	let anyOutOfOrder = false;
 	return {
 		add(i) {
 			const session = t.session[i] as number;
@@ -704,6 +729,11 @@ function sessionsCollector(
 			// the same moment the first to arrive stays.
 			const madeAt = t.madeAt[i] as number;
 			if (madeAt < (startAt[session] as number)) startAt[session] = madeAt;
+			if (madeAt >= (latest[session] as number)) latest[session] = madeAt;
+			else {
+				outOfOrder[session] = 1;
+				anyOutOfOrder = true;
+			}
 			if (
 				(t.flags[i] as number) & HAS_PROJECT &&
 				madeAt < (projectAt[session] as number)
@@ -716,6 +746,28 @@ function sessionsCollector(
 			cost[session] = (cost[session] as number) + (t.notionalCost[i] as number);
 		},
 		finish() {
+			// The rows of the sessions that came in out of order, oldest first (of two at the same
+			// moment, the first to arrive), summed afresh in that order.
+			const sorted: number[] = [];
+			if (anyOutOfOrder) {
+				sweep(t, span, source, [
+					{
+						add(i) {
+							if (outOfOrder[t.session[i] as number]) sorted.push(i);
+						},
+					},
+				]);
+				// A stable sort: of two rows at the same moment the first to arrive stays first.
+				sorted.sort(
+					(a, b) => (t.madeAt[a] as number) - (t.madeAt[b] as number),
+				);
+				for (const i of sorted) cost[t.session[i] as number] = 0;
+				for (const i of sorted) {
+					const session = t.session[i] as number;
+					cost[session] =
+						(cost[session] as number) + (t.notionalCost[i] as number);
+				}
+			}
 			const seen: number[] = [];
 			for (let session = 0; session < count; session++) {
 				if ((responses[session] as number) > 0) seen.push(session);
@@ -742,40 +794,42 @@ function sessionsCollector(
 				.slice(0, TOP_SESSIONS);
 			// Which models each of the costliest used is found in a second pass over the table that
 			// looks at only their rows: tracking every session's models would cost a lookup per row for
-			// the thousands of sessions that are cut here.
+			// the thousands of sessions that are cut here. A row of a session that came in out of order
+			// is left to the sorted rows, so its models are summed in time order too.
 			const models = new Map<number, Map<number, ModelTotals>>(
 				top.map((session) => [session, new Map()]),
 			);
+			const addModel = (i: number) => {
+				const used = models.get(t.session[i] as number);
+				if (used === undefined) return;
+				const series = t.series[i] as number;
+				let model = used.get(series);
+				if (model === undefined) {
+					const { provider, model: name } = t.seriesInfo[series] as SeriesInfo;
+					model = {
+						provider,
+						model: name,
+						notionalCost: 0,
+						tokens: 0,
+						unpricedTokens: 0,
+						responses: 0,
+					};
+					used.set(series, model);
+				}
+				const total = t.tokens[i] as number;
+				model.responses += 1;
+				model.notionalCost += t.notionalCost[i] as number;
+				model.tokens += total;
+				if ((t.flags[i] as number) & UNPRICED) model.unpricedTokens += total;
+			};
 			sweep(t, span, source, [
 				{
 					add(i) {
-						const used = models.get(t.session[i] as number);
-						if (used === undefined) return;
-						const series = t.series[i] as number;
-						let model = used.get(series);
-						if (model === undefined) {
-							const { provider, model: name } = t.seriesInfo[
-								series
-							] as SeriesInfo;
-							model = {
-								provider,
-								model: name,
-								notionalCost: 0,
-								tokens: 0,
-								unpricedTokens: 0,
-								responses: 0,
-							};
-							used.set(series, model);
-						}
-						const total = t.tokens[i] as number;
-						model.responses += 1;
-						model.notionalCost += t.notionalCost[i] as number;
-						model.tokens += total;
-						if ((t.flags[i] as number) & UNPRICED)
-							model.unpricedTokens += total;
+						if (!outOfOrder[t.session[i] as number]) addModel(i);
 					},
 				},
 			]);
+			for (const i of sorted) addModel(i);
 			return top.map((session): SessionTotals => {
 				const { sessionId, source: from } = t.sessions[session] as {
 					sessionId: string;

@@ -66,6 +66,8 @@ process.stdout.write(
 	`${JSON.stringify({
 		ms,
 		sections: document.querySelectorAll("section").length,
+		// What was drawn, not just what was announced: one filled area per model's stack.
+		areas: redrawn?.querySelectorAll(".recharts-area-area").length ?? 0,
 		chart:
 			redrawn?.querySelector('[role="img"]')?.getAttribute("aria-label") ??
 			null,

@@ -29,6 +29,8 @@
 
 `src/performance.test.ts` holds the budget: a year of heavy usage (2,000 responses a day for 365 days, three sources, fifteen models, 730,000 rows from `src/heavy-year.fixtures.ts`) is answered by the data route in under 1 s and drawn into an interactive page in under 2 s. Each half is timed in a child process (`src/__tests__/year-server-timing.mjs`, `year-page-timing.mjs`), because `yarn test`'s coverage slows the same code by a factor of two or three. A change that goes over budget fixes the code, not the number.
 
+What the server budget covers, and what it does not: each data request, measured first-of-its-kind in a fresh process with the rows already read into columns (`tabulate`, about 0.75 s for the year), and the request that follows a live-refresh look that found the same rows. `runCli` keeps the columns across such a look (`rowsFingerprint`) and builds them lazily, on the first data request after a look that found new usage, so a poll with nothing new costs no table and a poll with new usage costs one table build on the request after it, which is outside the 1 s figure. The look itself is not under the budget: it re-reads and de-duplicates every row, and a real scan is dominated by I/O.
+
 ### The invasive-species rule
 
 - Control third-party dependencies to avoid entangling them with core business logic

@@ -199,7 +199,7 @@ function DrillDownHint({
 	areas,
 }: {
 	selectedDay: string | null;
-	/** The stacks are drawn as areas (see MAX_BAR_DAYS), which have no bar to click. */
+	/** The stacks are drawn as areas (see MAX_BAR_DAYS): a day is clicked in the chart, not as a bar. */
 	areas: boolean;
 }) {
 	return (
@@ -211,7 +211,7 @@ function DrillDownHint({
 			}}
 		>
 			{areas
-				? "Pick a day with Jump to day to see that day's models."
+				? "Click a day in the chart, or pick a day with Jump to day, to see that day's models."
 				: "Click a bar, or pick a day with Jump to day, to see that day's models."}
 			{selectedDay && (
 				<>
@@ -256,10 +256,14 @@ export function DailyCostSection({
 
 	const closeDetail = useCallback(() => setSelectedDay(null), []);
 
-	// A bar click toggles that day's detail: clicking the open day again closes it.
-	const onBarClick = (item: { payload?: unknown }) => {
-		const day = (item.payload as SeriesRow).date;
+	// A click on a day toggles that day's detail: clicking the open day again closes it.
+	const toggleDay = (day: string) =>
 		setSelectedDay((current) => (current === day ? null : day));
+	const onBarClick = (item: { payload?: unknown }) =>
+		toggleDay((item.payload as SeriesRow).date);
+	// An area chart has no bar to click, so the click is on the chart: the day under the cursor.
+	const onAreaChartClick = (state: { activeLabel?: string | number }) => {
+		if (state.activeLabel !== undefined) toggleDay(String(state.activeLabel));
 	};
 
 	// Rebuilt only when the days or the measure change, not on a hover or a picked day.
@@ -394,6 +398,8 @@ export function DailyCostSection({
 				data={rows}
 				margin={CHART_MARGIN}
 				onMouseLeave={() => setHoveredKey(null)}
+				onClick={onAreaChartClick}
+				style={{ cursor: "pointer" }}
 			>
 				{chartFrame(tooltip, AREA_CURSOR)}
 				{keys.map((key) => (

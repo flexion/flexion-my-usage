@@ -10,6 +10,7 @@ import {
 	aggregateWindow,
 	type DayBucket,
 	type ModelTotals,
+	rowsFingerprint,
 	tabulate,
 } from "./aggregate.js";
 import type { PricedRow } from "./pricing.js";
@@ -1423,16 +1424,82 @@ describe("aggregateSessions", () => {
 		expect(bySource("claude", "codex")).toEqual(["claude", "codex"]);
 	});
 
-	it("keeps the same session id from two sources apart", () => {
+	it("keeps the same session id from two sources apart, even when their rows are interleaved", () => {
 		expect(
 			sessions([
 				inSession("s1", { source: "claude", notionalCost: 1 }),
 				inSession("s1", { source: "codex", notionalCost: 2 }),
-			]).map((entry) => [entry.source, entry.responses]),
+				inSession("s1", { source: "claude", notionalCost: 1.5 }),
+			]).map((entry) => [entry.source, entry.responses, entry.notionalCost]),
 		).toEqual([
-			["codex", 1],
-			["claude", 1],
+			["claude", 2, 2.5],
+			["codex", 1, 2],
 		]);
+	});
+
+	describe("whatever order the rows were read in", () => {
+		// 0.7 + 0.1 + 0.2 is 1 and 0.7 + 0.2 + 0.1 is 0.9999999999999999: a sum of floats depends on
+		// its order, so a session's cost is summed in time order, as it always has been.
+		// Built as the test runs, not as the file loads: the zone the times are read in is set by then.
+		const early = () => at(2026, 9, 18, 9);
+		const late = () => at(2026, 9, 18, 10);
+		const last = () => at(2026, 9, 18, 11);
+		const response = (timestamp: Date, notionalCost: number, id = "s1") =>
+			inSession(id, { model: "m1", timestamp, notionalCost });
+
+		it("sums a session's cost, and each of its models', in time order", () => {
+			const [a, b, c] = [
+				response(early(), 0.7),
+				response(late(), 0.1),
+				response(last(), 0.2),
+			] as [PricedRow, PricedRow, PricedRow];
+			for (const rows of [
+				[a, b, c],
+				[b, a, c],
+				[c, b, a],
+			]) {
+				const [session] = sessions(rows);
+				expect(session?.notionalCost).toBe(0.7 + 0.1 + 0.2);
+				expect(session?.models.map((m) => m.notionalCost)).toEqual([1]);
+			}
+		});
+
+		it("sums two responses at the same moment in the order they arrived", () => {
+			const cost = (...rows: PricedRow[]) => sessions(rows)[0]?.notionalCost;
+			expect(
+				cost(
+					response(late(), 0.2),
+					response(late(), 0.1),
+					response(early(), 0.7),
+				),
+			).toBe(0.7 + 0.2 + 0.1);
+			expect(
+				cost(
+					response(late(), 0.1),
+					response(late(), 0.2),
+					response(early(), 0.7),
+				),
+			).toBe(0.7 + 0.1 + 0.2);
+		});
+
+		it("leaves a session whose rows were in order, beside one that was not, as it was", () => {
+			const steady = (timestamp: Date, cost: number) =>
+				inSession("steady", { model: "m2", notionalCost: cost, timestamp });
+			const got = sessions([
+				steady(early(), 0.7),
+				response(late(), 0.1),
+				steady(late(), 0.1),
+				response(early(), 0.7),
+				steady(last(), 0.2),
+				response(last(), 0.2),
+			]);
+			expect(
+				got.map((s) => [s.sessionId, s.notionalCost, s.models[0]?.model]),
+			).toEqual([
+				["s1", 1, "m1"],
+				["steady", 1, "m2"],
+			]);
+		});
 	});
 
 	it("orders by cost, then tokens, then start, then session id", () => {
@@ -1706,7 +1773,7 @@ describe("aggregateWindow", () => {
 	const WINDOW = 5;
 	const NOW = () => at(2026, 9, 19, 15, 30);
 
-	it("gives each section the figure its own function gives", () => {
+	it("runs every section in one sweep and gets what each gets run alone (the sections share their collectors, so each is checked on its own terms in its own tests)", () => {
 		const rows = variedRows();
 		const got = aggregateWindow(tabulate(rows), WINDOW, NOW(), null);
 		expect(got.days).toEqual(aggregateDaily(rows, WINDOW, NOW()));
@@ -1758,7 +1825,9 @@ describe("aggregateWindow", () => {
 		expect(got).toEqual(only);
 		expect(got.previous.responses).toBeGreaterThan(0);
 		expect(
-			got.days.every((d) => Object.keys(d.bySource).join() !== "opencode"),
+			got.days.every((d) =>
+				Object.keys(d.bySource).every((k) => k === "claude"),
+			),
 		).toBe(true);
 	});
 
@@ -1815,20 +1884,47 @@ describe("tabulate", () => {
 			aggregateBreakdown(rows, 3, now()),
 		);
 	});
+});
 
-	it("keeps two sources' sessions apart when they reuse an id", () => {
-		const sessions = aggregateSessions(
-			tabulate([
-				pricedRow({ source: "claude", sessionId: "same", notionalCost: 2 }),
-				pricedRow({ source: "codex", sessionId: "same", notionalCost: 1 }),
-				pricedRow({ source: "claude", sessionId: "same", notionalCost: 2 }),
-			]),
-			3,
-			now(),
-		);
-		expect(sessions.map((s) => [s.source, s.responses])).toEqual([
-			["claude", 2],
-			["codex", 1],
-		]);
+describe("rowsFingerprint", () => {
+	const base = () => [
+		pricedRow({ timestamp: at(2026, 9, 18), notionalCost: 1 }),
+		pricedRow({ timestamp: at(2026, 9, 19), tokens: { input: 5 } }),
+	];
+
+	it("is the same for rows that are the same, whatever objects hold them", () => {
+		expect(rowsFingerprint(base())).toBe(rowsFingerprint(base()));
+		expect(rowsFingerprint([])).toBe(rowsFingerprint([]));
+	});
+
+	it.each([
+		["a response added", (rows: PricedRow[]) => [...rows, pricedRow()]],
+		["a response removed", (rows: PricedRow[]) => rows.slice(1)],
+		[
+			"a response's time changed",
+			(rows: PricedRow[]) => [
+				{ ...(rows[0] as PricedRow), timestamp: at(2026, 9, 17) },
+				rows[1] as PricedRow,
+			],
+		],
+		[
+			"a response's tokens changed",
+			(rows: PricedRow[]) => [
+				rows[0] as PricedRow,
+				{
+					...(rows[1] as PricedRow),
+					tokens: pricedRow({ tokens: { input: 6 } }).tokens,
+				},
+			],
+		],
+		[
+			"a response's cost changed",
+			(rows: PricedRow[]) => [
+				{ ...(rows[0] as PricedRow), notionalCost: 2 },
+				rows[1] as PricedRow,
+			],
+		],
+	])("differs with %s", (_, change) => {
+		expect(rowsFingerprint(change(base()))).not.toBe(rowsFingerprint(base()));
 	});
 });

@@ -848,10 +848,10 @@ describe("DailyCostSection: a window too long for bars", () => {
 		const fills = [...container.querySelectorAll(".recharts-area-area")].map(
 			(p) => p.getAttribute("fill"),
 		);
-		// Drawn bottom to top, each in the color its legend swatch shows.
-		expect(new Set(fills).size).toBe(2);
+		// Drawn bottom to top, each in the color its legend swatch shows, in the legend's order.
 		const swatches = swatchesOf(screen.getByRole("list", { name: "Legend" }));
-		expect([...fills].sort()).toEqual([...swatches].sort());
+		expect(new Set(swatches).size).toBe(2);
+		expect(fills).toEqual(swatches);
 	});
 
 	it("draws one bar per day, not areas, up to MAX_BAR_DAYS days", () => {
@@ -875,18 +875,59 @@ describe("DailyCostSection: a window too long for bars", () => {
 		expect(bars(container)).toBe(LONG.length);
 	});
 
-	it("says there is no bar to click, and leaves the date input to open a day", () => {
+	it("says to click a day in the chart where there are no bars to click", () => {
 		renderSection(LONG, "Last 121 days", ["claude", "codex"]);
 		expect(
-			screen.getByText("Pick a day with Jump to day to see that day's models."),
+			screen.getByText(
+				"Click a day in the chart, or pick a day with Jump to day, to see that day's models.",
+			),
 		).toBeTruthy();
 		expect(screen.queryByText(/Click a bar/)).toBeNull();
+	});
+
+	it("opens a day from the date input, as with bars", () => {
+		renderSection(LONG, "Last 121 days", ["claude", "codex"]);
 		fireEvent.change(screen.getByLabelText("Jump to day"), {
 			target: { value: "2026-02-10" },
 		});
 		expect(
 			screen.getByRole("dialog", { name: "Usage on 2026-02-10" }),
 		).toBeTruthy();
+	});
+
+	it("opens nothing when the chart is clicked with no day under the cursor", () => {
+		const { container } = draw(LONG);
+		fireEvent.click(container.querySelector(".recharts-wrapper") as Element, {
+			clientX: 150,
+			clientY: 100,
+		});
+		expect(screen.queryByRole("dialog")).toBeNull();
+	});
+
+	it("opens the day under the cursor when the chart is clicked, and clicking it again closes it", async () => {
+		const { container } = draw(LONG);
+		const wrapper = () =>
+			container.querySelector(".recharts-wrapper") as Element;
+		const click = async (clientX: number, day: string) => {
+			fireEvent.mouseMove(wrapper(), { clientX, clientY: 100 });
+			await waitFor(() =>
+				expect(
+					container.querySelector(".recharts-tooltip-wrapper")?.textContent,
+				).toContain(day),
+			);
+			fireEvent.click(wrapper(), { clientX, clientY: 100 });
+		};
+		await click(150, "2026-01-17");
+		expect(
+			screen.getByRole("dialog", { name: "Usage on 2026-01-17" }),
+		).toBeTruthy();
+		// Another day replaces it; the same day again closes it.
+		await click(400, "2026-03-04");
+		expect(
+			screen.getByRole("dialog", { name: "Usage on 2026-03-04" }),
+		).toBeTruthy();
+		await click(400, "2026-03-04");
+		expect(screen.queryByRole("dialog")).toBeNull();
 	});
 
 	it("keeps saying to click a bar where there are bars", () => {
@@ -898,14 +939,34 @@ describe("DailyCostSection: a window too long for bars", () => {
 		).toBeTruthy();
 	});
 
-	it("hovering an area and leaving the chart both update without error", () => {
+	it("hovering an area names that model in the tooltip, and it goes when the cursor leaves", async () => {
 		const { container } = draw(LONG);
-		fireEvent.mouseEnter(
-			container.querySelector(".recharts-area-area") as Element,
-		);
+		const tooltip = () =>
+			container.querySelector(".recharts-tooltip-wrapper")?.textContent;
+		const hover = async (area: number, model: string) => {
+			fireEvent.mouseEnter(
+				container.querySelectorAll(".recharts-area-area")[area] as Element,
+			);
+			fireEvent.mouseMove(
+				container.querySelector(".recharts-wrapper") as Element,
+				{ clientX: 150, clientY: 100 },
+			);
+			await waitFor(() => expect(tooltip()).toContain(model));
+		};
+		await hover(0, "alpha");
+		expect(tooltip()).not.toContain("beta");
+		await hover(1, "beta");
+		expect(tooltip()).not.toContain("alpha");
+		const before = tooltip();
 		fireEvent.mouseLeave(
 			container.querySelector(".recharts-wrapper") as Element,
 		);
-		expect(areas(container)).toBe(2);
+		// Moving over another day, with no stack under the cursor: it is that day, with nobody named.
+		fireEvent.mouseMove(
+			container.querySelector(".recharts-wrapper") as Element,
+			{ clientX: 400, clientY: 100 },
+		);
+		await waitFor(() => expect(tooltip()).not.toBe(before));
+		expect(tooltip()).not.toContain("beta");
 	});
 });

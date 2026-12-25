@@ -13,11 +13,6 @@
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { beforeAll, describe, expect, it, vi } from "vitest";
-import {
-	HEAVY_DAYS,
-	HEAVY_MODELS,
-	HEAVY_ROW_COUNT,
-} from "./heavy-year.fixtures.js";
 
 /** The longest the data route may take to answer one request on a year of heavy usage. */
 const SERVER_BUDGET_MS = 1_000;
@@ -34,7 +29,10 @@ const SERVER_CHILD = fileURLToPath(
 const PAGE_CHILD = fileURLToPath(
 	new URL("./__tests__/year-page-timing.mjs", import.meta.url),
 );
-// Named here, and handed to the child, so this test is what vouches for the fixture as test support.
+// Named here, and handed to the children, so this test is what vouches for the fixtures as test support.
+const SERVER_ROWS = fileURLToPath(
+	new URL("./heavy-year.fixtures.ts", import.meta.url),
+);
 const PAGE_PAYLOAD = fileURLToPath(
 	new URL("./web/heavy-year.fixtures.ts", import.meta.url),
 );
@@ -100,55 +98,86 @@ interface Answer {
 	breakdown: number;
 }
 
+// The figures below are written out, not read from the fixture that made the rows: a fixture that
+// drifted would otherwise move the expectation with it, and the budget would be held to a lighter
+// year without anyone seeing it. The year is 730,000 rows: 2,000 responses a day for 365 days,
+// 40% opencode, 40% claude, 20% codex.
 describe("the data route on a year of heavy usage", () => {
 	// Each request is the first of its kind in a process that has answered nothing before it: the
 	// figure a reader waits on when they open the page, not a warmed-up average.
-	type Run = { rows: number; requests: Record<string, Answer> };
+	type Run = {
+		rows: number;
+		requests: Record<string, Answer>;
+		look: { newest: string[] };
+	};
 	let run: Run;
 	beforeAll(() => {
 		run = fastest(
-			() => measure<Run>(SERVER_CHILD),
+			() => measure<Run>(SERVER_CHILD, [SERVER_ROWS]),
 			(result) => Math.max(...Object.values(result.requests).map((r) => r.ms)),
 			SERVER_BUDGET_MS,
 		);
 	});
 
-	it("was given the year: 730,000 rows over 365 days", () => {
-		expect(HEAVY_DAYS).toBe(365);
-		expect(run.rows).toBe(HEAVY_ROW_COUNT);
-	});
-
 	it(`answers the whole year in under ${SERVER_BUDGET_MS} ms`, () => {
 		const year = run.requests.year as Answer;
 		// The year was really aggregated, not skipped for speed.
+		expect(run.rows).toBe(730_000);
 		expect(year.status).toBe(200);
-		expect(year.days).toBe(HEAVY_DAYS);
-		expect(year.responses).toBe(HEAVY_ROW_COUNT);
+		expect(year.days).toBe(365);
+		expect(year.responses).toBe(730_000);
 		expect(year.sources).toEqual(["opencode", "claude", "codex"]);
-		expect(year.models).toBe(HEAVY_MODELS.length);
-		expect(year.sessions).toBeGreaterThan(0);
-		expect(year.breakdown).toBeGreaterThan(HEAVY_DAYS);
+		expect(year.models).toBe(15);
+		expect(year.sessions).toBe(10);
+		expect(year.breakdown).toBe(6_935);
 		expect(year.ms).toBeLessThan(SERVER_BUDGET_MS);
 	});
 
 	it(`answers one source's year in under ${SERVER_BUDGET_MS} ms`, () => {
 		const source = run.requests.source as Answer;
-		expect(source.responses).toBe(HEAVY_ROW_COUNT * 0.4);
+		expect(source.status).toBe(200);
+		expect(source.days).toBe(365);
+		expect(source.responses).toBe(292_000);
+		expect(source.models).toBe(4);
+		expect(source.sessions).toBe(10);
+		expect(source.breakdown).toBe(1_460);
 		expect(source.ms).toBeLessThan(SERVER_BUDGET_MS);
 	});
 
 	it(`answers the default 30 days from the same year in under ${SERVER_BUDGET_MS} ms`, () => {
 		const recent = run.requests.default as Answer;
+		expect(recent.status).toBe(200);
 		expect(recent.days).toBe(30);
-		expect(recent.responses).toBe(30 * 2_000);
+		expect(recent.responses).toBe(60_000);
 		// The 30 days before them hold usage too, for the tiles' change badges.
-		expect(recent.previousResponses).toBe(30 * 2_000);
+		expect(recent.previousResponses).toBe(60_000);
+		expect(recent.models).toBe(15);
+		expect(recent.sessions).toBe(10);
+		expect(recent.breakdown).toBe(570);
 		expect(recent.ms).toBeLessThan(SERVER_BUDGET_MS);
+	});
+
+	it(`answers the next request in under ${SERVER_BUDGET_MS} ms after a live-refresh look that found nothing new`, () => {
+		// The look read the same year again, and the table the rows were read into was kept: building
+		// it anew is most of a second, on top of the answer.
+		expect(run.look.newest).toEqual(["opencode", "claude", "codex"]);
+		const next = run.requests.afterLook as Pick<
+			Answer,
+			"ms" | "status" | "responses"
+		>;
+		expect(next.status).toBe(200);
+		expect(next.responses).toBe(146_000);
+		expect(next.ms).toBeLessThan(SERVER_BUDGET_MS);
 	});
 });
 
 describe("the page on a year of heavy usage", () => {
-	type Run = { ms: number; sections: number; chart: string | null };
+	type Run = {
+		ms: number;
+		sections: number;
+		areas: number;
+		chart: string | null;
+	};
 	let run: Run;
 	beforeAll(() => {
 		run = fastest(
@@ -166,6 +195,8 @@ describe("the page on a year of heavy usage", () => {
 		// The whole year is on the page, not a truncated draw that happens to be quick.
 		expect(run.chart).toMatch(/365 days from 2025-06-16 to 2026-06-15/);
 		expect(run.sections).toBeGreaterThan(10);
+		// And drawn: the chart has its areas, not only its text alternative.
+		expect(run.areas).toBeGreaterThanOrEqual(1);
 		expect(run.ms).toBeLessThan(PAGE_BUDGET_MS);
 	});
 });

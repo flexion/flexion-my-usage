@@ -1,17 +1,25 @@
 // Child process for src/performance.test.ts (myusage-gow.29): answers the data route's requests on
 // a year of heavy usage, outside vitest, and prints how long each took and a few facts about the
-// answer. Run as `node --import tsx <this file>`. It runs in a process of its own, with no
+// answer. Run as `node --import tsx <this file> <the rows fixture>`. It runs in a process of its own, with no
 // coverage instrumentation beside it, so the figures are the server's and not the gate's: v8
 // coverage slows the aggregation to nearly three times its time, and a budget measured through it
 // would say more about the gate than about the server.
 //
 // What is timed is what a browser's request waits on, through the real runCli and the real data
 // route: every section's aggregation, the previous-window comparison, the JSON and the body. Only
-// the scan and the price table are stood in for (the fixture's rows arrive already priced), and
-// the rows are read into columns once, as the server does before it listens, outside the timing.
+// the scan and the price table are stood in for (the fixture's rows arrive already priced). The
+// rows are read into columns before the first request, as runCli does for its start-up summary,
+// outside the timing. A live-refresh look (the version route) that finds the same rows again
+// keeps that table: the look is timed and reported (its time is mostly this stand-in's own
+// de-duplication of 730,000 rows, which a real scan's I/O dwarfs) and the request after it is held
+// to the budget. A look that finds new usage builds its table on the next request instead; that
+// is not what this measures.
+import { pathToFileURL } from "node:url";
 import { runCli } from "../cli.ts";
-import { heavyYearRows } from "../heavy-year.fixtures.ts";
 import { DATA_PATH, reply } from "../server.ts";
+
+// The rows' fixture is named by the test that runs this, so the test is what vouches for it.
+const { heavyYearRows } = await import(pathToFileURL(process.argv[2]).href);
 
 const NOW = new Date(2026, 5, 15, 12);
 const YEAR = "window=custom&from=2025-06-16&to=2026-06-15";
@@ -22,7 +30,8 @@ await runCli([], {
 	nodeVersion: "26.13.0",
 	readPackageJson: async () => "{}",
 	discover: async () => [{ source: "opencode", path: "memory" }],
-	read: async () => rows,
+	// The same rows from every look, as the scan of an unchanged database gives them.
+	read: async () => [...rows],
 	price: async (read) => read,
 	priceAgain: async (read) => read,
 	loadAssets: async () => new Map(),
@@ -71,5 +80,33 @@ for (const [name, search] of [
 		breakdown: payload.breakdown.length,
 	};
 }
-process.stdout.write(`${JSON.stringify({ rows: rows.length, requests })}\n`);
+
+// The page's change check: a look at the sources again, which finds nothing new, and then the
+// request a reader makes next. Neither may take longer than the first request did.
+const check = performance.now();
+const reading = await site.version();
+const versionMs = performance.now() - check;
+const next = performance.now();
+const after = await reply(
+	"GET",
+	`${DATA_PATH}?${YEAR}&source=codex`,
+	"127.0.0.1",
+	site,
+);
+const afterMs = performance.now() - next;
+requests.afterLook = {
+	ms: afterMs,
+	status: after.status,
+	responses: JSON.parse(after.body.toString()).days.reduce(
+		(n, day) => n + day.responses,
+		0,
+	),
+};
+process.stdout.write(
+	`${JSON.stringify({
+		rows: rows.length,
+		requests,
+		look: { ms: versionMs, newest: Object.keys(JSON.parse(reading).newest) },
+	})}\n`,
+);
 process.exit(0);

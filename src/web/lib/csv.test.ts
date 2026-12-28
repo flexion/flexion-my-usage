@@ -1,6 +1,12 @@
 import { describe, expect, it } from "vitest";
 import type { DayBucket, UsageRow } from "../../usage-payload";
-import { csvCell, csvFilename, usageCsv } from "./csv";
+import {
+	csvCell,
+	csvFilename,
+	summaryCsv,
+	summaryFilename,
+	usageCsv,
+} from "./csv";
 
 const usageRow = (over: Partial<UsageRow> = {}): UsageRow => ({
 	day: "2026-09-01",
@@ -261,5 +267,240 @@ describe("csvFilename", () => {
 		expect(csvFilename("7d", [day("2026-09-01")], null)).toBe(
 			"my-usage-7d-2026-09-01-to-2026-09-01.csv",
 		);
+	});
+});
+
+const SUMMARY_COLUMNS = [
+	"source",
+	"provider",
+	"model",
+	"responses",
+	"input_tokens",
+	"output_tokens",
+	"cache_read_tokens",
+	"cache_write_tokens",
+	"reasoning_tokens",
+	"notional_cost_usd",
+] as const;
+
+describe("summaryCsv", () => {
+	it("starts with the header: source, provider, model, responses, the five token buckets, then notional cost", () => {
+		expect(parseCsv(summaryCsv([usageRow()]))[0]).toEqual([...SUMMARY_COLUMNS]);
+	});
+
+	it("sums each source, provider and model across days into one CRLF-terminated line, then a TOTAL line", () => {
+		const text = summaryCsv([
+			usageRow({
+				day: "2026-09-01",
+				responses: 2,
+				input: 10,
+				output: 20,
+				cacheRead: 30,
+				cacheWrite: 40,
+				reasoning: 50,
+				notionalCost: 0.25,
+			}),
+			usageRow({
+				day: "2026-09-02",
+				responses: 3,
+				input: 1,
+				output: 2,
+				cacheRead: 3,
+				cacheWrite: 4,
+				reasoning: 5,
+				notionalCost: 0.5,
+			}),
+		]);
+		expect(text.split("\r\n")).toEqual([
+			"source,provider,model,responses,input_tokens,output_tokens,cache_read_tokens,cache_write_tokens,reasoning_tokens,notional_cost_usd",
+			"claude,anthropic,claude-sonnet-4-5,5,11,22,33,44,55,0.750000",
+			"TOTAL,,,5,11,22,33,44,55,0.750000",
+			"",
+		]);
+	});
+
+	it("keeps the same model under another source or provider as its own line", () => {
+		const body = parseCsv(
+			summaryCsv([
+				usageRow({ notionalCost: 3 }),
+				usageRow({ source: "codex", notionalCost: 2 }),
+				usageRow({ provider: "bedrock", notionalCost: 1 }),
+				usageRow({ day: "2026-09-02", notionalCost: 4 }),
+			]),
+		).slice(1, -1);
+		expect(body.map((line) => line.slice(0, 3).join("/"))).toEqual([
+			"claude/anthropic/claude-sonnet-4-5",
+			"codex/anthropic/claude-sonnet-4-5",
+			"claude/bedrock/claude-sonnet-4-5",
+		]);
+		expect(body.map((line) => line.at(-1))).toEqual([
+			"7.000000",
+			"2.000000",
+			"1.000000",
+		]);
+	});
+
+	it("orders lines by cost, then tokens, then model, largest first, and leaves the TOTAL line last", () => {
+		const rows = [
+			usageRow({ model: "zeta", notionalCost: 1, input: 5 }),
+			usageRow({ model: "beta", notionalCost: 1, input: 5 }),
+			usageRow({ model: "alpha", notionalCost: 1, input: 5 }),
+			usageRow({ model: "heavy", notionalCost: 1, cacheRead: 9 }),
+			usageRow({ model: "cheap", notionalCost: 0.5, input: 1000 }),
+			usageRow({ model: "free", notionalCost: 0 }),
+			usageRow({ model: "dear", notionalCost: 9 }),
+		];
+		const body = parseCsv(summaryCsv(rows)).slice(1);
+		expect(body.map((line) => line[2])).toEqual([
+			"dear",
+			"heavy",
+			"alpha",
+			"beta",
+			"zeta",
+			"cheap",
+			"free",
+			"",
+		]);
+		expect(body.at(-1)?.[0]).toBe("TOTAL");
+	});
+
+	it("orders by the sum over the window, not by any one day", () => {
+		const body = parseCsv(
+			summaryCsv([
+				usageRow({ model: "spiky", day: "2026-09-01", notionalCost: 5 }),
+				usageRow({ model: "steady", day: "2026-09-01", notionalCost: 2 }),
+				usageRow({ model: "steady", day: "2026-09-02", notionalCost: 2 }),
+				usageRow({ model: "steady", day: "2026-09-03", notionalCost: 2 }),
+			]),
+		).slice(1, -1);
+		expect(body.map((line) => line[2])).toEqual(["steady", "spiky"]);
+	});
+
+	it("quotes a text cell that needs it and neutralises one that would read as a formula", () => {
+		const body = parseCsv(
+			summaryCsv([
+				usageRow({
+					source: "=SUM(A1)",
+					provider: 'a,"b"',
+					model: "@cmd",
+				}),
+			]),
+		)[1];
+		expect(body?.slice(0, 3)).toEqual(["'=SUM(A1)", 'a,"b"', "'@cmd"]);
+		expect(summaryCsv([usageRow({ provider: 'a,"b"' })])).toContain(
+			'"a,""b"""',
+		);
+	});
+
+	it("keeps a cost to six places, so a floating sum doesn't print as 0.30000000000000004", () => {
+		const text = summaryCsv([
+			usageRow({ notionalCost: 0.1 }),
+			usageRow({ day: "2026-09-02", notionalCost: 0.2 }),
+		]);
+		const [, line, total] = parseCsv(text);
+		expect(line?.at(-1)).toBe("0.300000");
+		expect(total?.at(-1)).toBe("0.300000");
+	});
+
+	it("has a TOTAL line of zeros for no rows", () => {
+		expect(summaryCsv([]).split("\r\n")).toEqual([
+			"source,provider,model,responses,input_tokens,output_tokens,cache_read_tokens,cache_write_tokens,reasoning_tokens,notional_cost_usd",
+			"TOTAL,,,0,0,0,0,0,0,0.000000",
+			"",
+		]);
+	});
+
+	it("has a TOTAL line equal to every column of the detail file summed, and lines that add up to it", () => {
+		const rows: UsageRow[] = [];
+		const models = [
+			["claude", "anthropic", "opus"],
+			["claude", "anthropic", "sonnet"],
+			["codex", "openai", "gpt"],
+		] as const;
+		let n = 1;
+		for (const day of ["2026-09-01", "2026-09-02", "2026-09-03"]) {
+			for (const [source, provider, model] of models) {
+				rows.push(
+					usageRow({
+						day,
+						source,
+						provider,
+						model,
+						responses: n,
+						input: n * 3,
+						output: n * 5,
+						cacheRead: n * 7,
+						cacheWrite: n * 11,
+						reasoning: n * 13,
+						notionalCost: n / 7,
+					}),
+				);
+				n++;
+			}
+		}
+		const detail = parseCsv(usageCsv(rows)).slice(1);
+		const summary = parseCsv(summaryCsv(rows)).slice(1);
+		const total = summary.at(-1);
+		const lines = summary.slice(0, -1);
+		expect(lines).toHaveLength(models.length);
+		expect(total).toHaveLength(SUMMARY_COLUMNS.length);
+		const numeric = SUMMARY_COLUMNS.slice(3);
+		for (const name of numeric) {
+			const sum = (list: string[][], at: number) =>
+				list.reduce((acc, line) => acc + Number(line[at]), 0);
+			const fromDetail = sum(detail, COLUMNS.indexOf(name));
+			const at = SUMMARY_COLUMNS.indexOf(name);
+			expect(Number(total?.[at])).toBeCloseTo(fromDetail, 9);
+			expect(sum(lines, at)).toBeCloseTo(fromDetail, 9);
+		}
+		expect(total?.[SUMMARY_COLUMNS.indexOf("responses")]).toBe(
+			String((n * (n - 1)) / 2),
+		);
+	});
+});
+
+describe("usageCsv, unchanged by the summary", () => {
+	it("still writes the daily detail exactly as before", () => {
+		expect(
+			usageCsv([
+				usageRow({ responses: 2, input: 3, notionalCost: 0.1 + 0.2 }),
+				usageRow({ day: "2026-09-02", model: "a,b" }),
+			]),
+		).toBe(
+			"date,source,provider,model,responses,input_tokens,output_tokens,cache_read_tokens,cache_write_tokens,reasoning_tokens,notional_cost_usd\r\n" +
+				"2026-09-01,claude,anthropic,claude-sonnet-4-5,2,3,0,0,0,0,0.300000\r\n" +
+				'2026-09-02,claude,anthropic,"a,b",1,0,0,0,0,0,0.000000\r\n',
+		);
+	});
+});
+
+describe("summaryFilename", () => {
+	const day = (name: string) => ({ day: name }) as DayBucket;
+
+	it("is the detail file's name with -by-model before .csv, for a fixed window", () => {
+		expect(
+			summaryFilename(
+				csvFilename("30d", [day("2026-08-03"), day("2026-09-01")]),
+			),
+		).toBe("my-usage-30d-2026-08-03-to-2026-09-01-by-model.csv");
+	});
+
+	it("keeps a custom range's name", () => {
+		expect(
+			summaryFilename(
+				csvFilename({ from: "2026-03-01", to: "2026-03-10" }, [
+					day("2026-03-01"),
+					day("2026-03-10"),
+				]),
+			),
+		).toBe("my-usage-custom-2026-03-01-to-2026-03-10-by-model.csv");
+	});
+
+	it("keeps a chosen source's name", () => {
+		expect(
+			summaryFilename(
+				csvFilename("7d", [day("2026-08-26"), day("2026-09-01")], "claude"),
+			),
+		).toBe("my-usage-7d-claude-2026-08-26-to-2026-09-01-by-model.csv");
 	});
 });

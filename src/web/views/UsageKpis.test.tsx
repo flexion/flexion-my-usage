@@ -3,6 +3,7 @@ import { cleanup, render, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
 import type { PeriodTotals } from "../../usage-payload";
 import { expectNoAxeViolations } from "../a11y.fixtures.js";
+import { formatCurrency } from "../lib/formatters";
 import { type MonthProjection, monthProjection } from "../lib/projection";
 import { evenCosts, monthDays } from "../lib/projection.fixtures.js";
 import { UsageKpis } from "./UsageKpis";
@@ -257,6 +258,28 @@ describe("month-to-date projection", () => {
 		expect(screen.queryByText(/on pace for/)).toBeNull();
 		expect(screen.queryByText(/so far/)).toBeNull();
 	});
+
+	it.each([
+		[10, 6],
+		[20, 3],
+	])(
+		"shows cost / elapsed x days in the month, worked out from the fixture's own days: %i days at $%i",
+		(elapsed, each) => {
+			// The same $60 so far on the 10th and the 20th of a 30-day month must not read the same.
+			const days = monthDays(2026, 9, evenCosts(elapsed, each));
+			const cost = days.reduce((sum, day) => sum + day.notionalCost, 0);
+			renderKpis(
+				{ notionalCost: cost, tokens: 1, responses: 1 },
+				NOTHING,
+				null,
+				elapsed,
+				monthProjection("mtd", days),
+			);
+			expect(line().textContent).toContain(
+				`on pace for ${formatCurrency((cost / days.length) * 30)} this month`,
+			);
+		},
+	);
 
 	it("has no axe violation with the line on the page", async () => {
 		const view = render(

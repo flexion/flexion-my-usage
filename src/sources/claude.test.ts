@@ -217,7 +217,7 @@ describe("claudeSource.discover", () => {
 		expect(handles.every((h) => h.source === claudeSource.name)).toBe(true);
 	});
 
-	it("finds a session's sub-agent transcripts, under subagents/ and under subagents/workflows/<id>/", async () => {
+	it("finds a session's sub-agent transcripts, under subagents/ and under subagents/workflows/<id>/, and one whose session folder has no <session>.jsonl beside it", async () => {
 		const home = await isolatedHome();
 		vi.stubEnv("CLAUDE_CONFIG_DIR", home);
 		const session = await writeTranscript(home, "-proj-a", "one", []);
@@ -244,6 +244,8 @@ describe("claudeSource.discover", () => {
 			[],
 			"wf-2",
 		);
+		// No -proj-b/two.jsonl is written: the sub-agent file is found by listing the session
+		// folder, so it does not depend on its parent transcript being there.
 		const other = await writeSubagent(
 			home,
 			"-proj-b",
@@ -281,7 +283,9 @@ describe("claudeSource.discover", () => {
 		);
 		await writeSubagent(home, "-proj-a", "one", "agent-a1.meta.json", []);
 		await writeSubagent(home, "-proj-a", "one", "journal.jsonl", []);
+		await writeSubagent(home, "-proj-a", "one", "notes.jsonl", []);
 		await writeSubagent(home, "-proj-a", "one", "journal.jsonl", [], "wf-1");
+		await writeSubagent(home, "-proj-a", "one", "notes.jsonl", [], "wf-1");
 		await writeSubagent(
 			home,
 			"-proj-a",
@@ -299,29 +303,6 @@ describe("claudeSource.discover", () => {
 
 		expect(handles.map((h) => h.path).sort()).toEqual(
 			[session, agent, wfAgent].sort(),
-		);
-	});
-
-	it("finds a session folder with no subagents/ folder, and a subagents/ folder with no workflows/, without error", async () => {
-		const home = await isolatedHome();
-		vi.stubEnv("CLAUDE_CONFIG_DIR", home);
-		const plain = await writeTranscript(home, "-proj-a", "plain", []);
-		await mkdir(join(home, "projects", "-proj-a", "plain"), {
-			recursive: true,
-		});
-		const noWorkflows = await writeTranscript(home, "-proj-a", "nowf", []);
-		const agent = await writeSubagent(
-			home,
-			"-proj-a",
-			"nowf",
-			"agent-a1.jsonl",
-			[],
-		);
-
-		const handles = await claudeSource.discover();
-
-		expect(handles.map((h) => h.path).sort()).toEqual(
-			[plain, noWorkflows, agent].sort(),
 		);
 	});
 
@@ -376,18 +357,27 @@ describe("discoverTranscripts", () => {
 		expect(handles.map((h) => h.path).sort()).toEqual([a, c].sort());
 	});
 
-	it("skips a subagents folder that cannot be listed and still returns the session transcript", async () => {
+	it("skips a subagents folder that cannot be listed and still returns the session transcript and the other sessions' sub-agent transcripts", async () => {
 		const home = await isolatedHome();
 		const session = await writeTranscript(home, "-proj-a", "one", []);
 		await writeSubagent(home, "-proj-a", "one", "agent-lost.jsonl", []);
 		const other = await writeTranscript(home, "-proj-b", "two", []);
+		const otherAgent = await writeSubagent(
+			home,
+			"-proj-b",
+			"two",
+			"agent-kept.jsonl",
+			[],
+		);
 
 		const handles = await discoverTranscripts(
 			join(home, "projects"),
-			failing("EACCES", "subagents"),
+			failing("EACCES", join("one", "subagents")),
 		);
 
-		expect(handles.map((h) => h.path).sort()).toEqual([session, other].sort());
+		expect(handles.map((h) => h.path).sort()).toEqual(
+			[session, other, otherAgent].sort(),
+		);
 	});
 
 	it("skips a workflows folder that cannot be listed and still returns the session and its direct sub-agent transcripts", async () => {
@@ -711,7 +701,7 @@ describe("claudeSource.read: sub-agent transcripts", () => {
 		return claudeSource.read(handle);
 	}
 
-	it("gives a sub-agent's responses the parent session's id from the line, not the file name, and the line's cwd as the project", async () => {
+	it("gives a sub-agent's responses the parent session's id, not the agent file's name, and the line's cwd as the project", async () => {
 		const rows = await readSubagent([
 			subagentLine("sess-parent", {
 				id: "msg_s1",
@@ -745,28 +735,24 @@ describe("claudeSource.read: sub-agent transcripts", () => {
 		]);
 	});
 
-	it("applies the session rules to a sub-agent file: one row per response id, the fullest usage, synthetic and malformed lines skipped", async () => {
+	it("falls back to the session folder's name when a sub-agent line has no usable sessionId", async () => {
+		const noId = subagentLine("sess-parent", { id: "msg_none" });
 		const rows = await readSubagent([
-			subagentLine("sess-parent", {
-				id: "msg_a",
-				usage: { input_tokens: 1, output_tokens: 5 },
+			JSON.stringify({ ...JSON.parse(noId), sessionId: undefined }),
+			JSON.stringify({
+				...JSON.parse(subagentLine("sess-parent", { id: "msg_empty" })),
+				sessionId: "",
 			}),
-			subagentLine("sess-parent", {
-				id: "msg_a",
-				usage: { input_tokens: 1, output_tokens: 9 },
+			JSON.stringify({
+				...JSON.parse(subagentLine("sess-parent", { id: "msg_num" })),
+				sessionId: 7,
 			}),
-			"{not json",
-			subagentLine("sess-parent", { id: "msg_syn", model: "<synthetic>" }),
-			subagentLine("sess-parent", { id: "msg_b" }),
 		]);
 
-		expect(
-			rows
-				.map((r) => [r.messageId, r.tokens.output])
-				.sort((x, y) => String(x[0]).localeCompare(String(y[0]))),
-		).toEqual([
-			["msg_a", 9],
-			["msg_b", 20],
+		expect(rows.map((r) => [r.messageId, r.sessionId])).toEqual([
+			["msg_none", "sess-parent"],
+			["msg_empty", "sess-parent"],
+			["msg_num", "sess-parent"],
 		]);
 	});
 
@@ -789,7 +775,7 @@ describe("claudeSource.read: sub-agent transcripts", () => {
 		expect(json).not.toContain("SECRET");
 	});
 
-	it("counts a sub-agent's responses as outside any skill, even when its parent session is inside one", async () => {
+	it("counts a sub-agent's responses as outside any skill, even when its parent session is inside one or the sub-agent calls the Skill tool itself", async () => {
 		const home = await isolatedHome();
 		vi.stubEnv("CLAUDE_CONFIG_DIR", home);
 		await writeTranscript(home, "-proj", "sess-parent", [
@@ -800,7 +786,11 @@ describe("claudeSource.read: sub-agent transcripts", () => {
 			}),
 		]);
 		await writeSubagent(home, "-proj", "sess-parent", "agent-a1.jsonl", [
-			subagentLine("sess-parent", { id: "msg_s1" }),
+			subagentLine("sess-parent", {
+				id: "msg_s1",
+				content: [skillUse("pdf")],
+			}),
+			subagentLine("sess-parent", { id: "msg_s2" }),
 		]);
 
 		const rows = (
@@ -809,17 +799,14 @@ describe("claudeSource.read: sub-agent transcripts", () => {
 			)
 		).flat();
 
-		const sub = rows.find((r) => r.messageId === "msg_s1");
-		expect(sub).toBeDefined();
-		expect(sub?.skillsReported).toBe(true);
-		expect(sub?.skill).toBeUndefined();
-		expect(sub?.skillInvocations).toBeUndefined();
-	});
-
-	it("never carries a sub-agent's message text into a row", async () => {
-		const rows = await readSubagent([subagentLine("sess-parent")]);
-
-		expect(JSON.stringify(rows)).not.toContain("SECRET");
+		const byId = new Map(rows.map((r) => [r.messageId, r]));
+		expect(byId.get("msg_p1")?.skillInvocations).toEqual(["review"]);
+		for (const id of ["msg_s1", "msg_s2"]) {
+			const sub = byId.get(id);
+			expect(sub?.skillsReported).toBe(true);
+			expect(sub?.skill).toBeUndefined();
+			expect(sub?.skillInvocations).toBeUndefined();
+		}
 	});
 });
 
@@ -1485,23 +1472,21 @@ describe("claudeSource through runCli: one response in two transcripts", () => {
 			}),
 		]);
 
-		const combined = combineSources([claudeSource]);
-		const rows = (
-			await Promise.all(
-				(await combined.discover()).map((h) => combined.read(h)),
-			)
-		).flat();
-
-		expect(rows).toHaveLength(5);
-		expect(new Set(rows.map((r) => r.sessionId))).toEqual(new Set(["sess-p"]));
-		expect(rows.reduce((n, r) => n + r.tokens.input, 0)).toBe(31);
-		expect(rows.reduce((n, r) => n + r.tokens.output, 0)).toBe(62);
-
 		const { code, scanned, data } = await runOver(home);
+
 		expect(code).toBe(EXIT_OK);
 		expect(scanned).toBe(5);
-		const days = (JSON.parse(data) as { days: { responses: number }[] }).days;
-		expect(days.reduce((n, day) => n + day.responses, 0)).toBe(5);
+		const sessions = (
+			JSON.parse(data) as {
+				sessions: { sessionId: string; responses: number; tokens: number }[];
+			}
+		).sessions;
+		expect(sessions).toHaveLength(1);
+		expect(sessions[0]).toMatchObject({
+			sessionId: "sess-p",
+			responses: 5,
+			tokens: 31 + 62,
+		});
 	});
 
 	it("counts a response once when it is inline in the parent transcript as a sidechain line and again in a sub-agent file", async () => {

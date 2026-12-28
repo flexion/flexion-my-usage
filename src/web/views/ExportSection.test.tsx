@@ -3,7 +3,7 @@ import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
 import type { UsageRow } from "../../usage-payload";
 import { expectNoAxeViolations } from "../a11y.fixtures.js";
-import { csvCell, summaryCsv, usageCsv } from "../lib/csv";
+import { summaryCsv, usageCsv } from "../lib/csv";
 import { ExportSection } from "./ExportSection";
 
 afterEach(cleanup);
@@ -125,7 +125,6 @@ describe("ExportSection", () => {
 		fireEvent.click(
 			screen.getByRole("button", { name: "Download summary by model CSV" }),
 		);
-		expect(saved[0]?.text).toContain(`,${csvCell("=cmd")},`);
 		expect(saved[0]?.text).toContain(",'=cmd,");
 	});
 

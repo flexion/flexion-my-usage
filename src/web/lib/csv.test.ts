@@ -364,6 +364,21 @@ describe("summaryCsv", () => {
 		expect(body.at(-1)?.[0]).toBe("TOTAL");
 	});
 
+	it("breaks a tie in cost, tokens and model by source, then provider", () => {
+		const body = parseCsv(
+			summaryCsv([
+				usageRow({ source: "codex", provider: "openai" }),
+				usageRow({ source: "claude", provider: "bedrock" }),
+				usageRow({ source: "claude", provider: "anthropic" }),
+			]),
+		).slice(1, -1);
+		expect(body.map((line) => `${line[0]}/${line[1]}`)).toEqual([
+			"claude/anthropic",
+			"claude/bedrock",
+			"codex/openai",
+		]);
+	});
+
 	it("orders by the sum over the window, not by any one day", () => {
 		const body = parseCsv(
 			summaryCsv([

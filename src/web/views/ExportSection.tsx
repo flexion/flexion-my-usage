@@ -1,19 +1,32 @@
-// Export for the window: a Download CSV button that saves the usage on the page, one row per day,
-// source, provider and model, as a file (ported from the forked dashboard's team cost export, for one
-// person). The file is built here, in the browser, from the data already loaded; saving it is the
-// `save` the page was given, and nothing is sent anywhere.
+// Export for the window: two downloads of the usage on the page. Download CSV saves one row per day,
+// source, provider and model; Download summary by model saves one row per source, provider and model
+// with a TOTAL row (ported from the forked dashboard's team cost export, for one person). The files are
+// built here, in the browser, from the data already loaded; saving one is the `save` the page was
+// given, and nothing is sent anywhere.
 import type { CSSProperties } from "react";
 import type { UsageRow } from "../../usage-payload";
 import { Card } from "../components/Card";
 import { SectionHeader } from "../components/SectionHeader";
 import { ON_ACCENT } from "../lib/chartTheme";
-import { usageCsv } from "../lib/csv";
+import { summaryCsv, summaryFilename, usageCsv } from "../lib/csv";
 import { SECTION_IDS } from "../sections";
 
 const NOTE: CSSProperties = {
 	margin: "0.25rem 0 0",
 	fontSize: "0.75rem",
 	color: "var(--color-text-subtle)",
+};
+
+const BUTTON: CSSProperties = {
+	padding: "0.4rem 0.9rem",
+	fontSize: "0.8125rem",
+	fontWeight: 500,
+	fontFamily: "var(--font-sans)",
+	background: "var(--color-accent)",
+	color: ON_ACCENT,
+	border: "none",
+	borderRadius: "var(--radius-md)",
+	cursor: "pointer",
 };
 
 export function ExportSection({
@@ -37,27 +50,34 @@ export function ExportSection({
 				<>
 					<p style={NOTE}>
 						{windowLabel}: one row per day, source, provider and model, with its
-						responses, the five token counts and notional cost. The file is
-						built in this page from the data above, so nothing is sent anywhere.
+						responses, the five token counts and notional cost. The summary by
+						model adds each source, provider and model up over the window,
+						largest cost first, with a TOTAL row. Both files are built in this
+						page from the data above, so nothing is sent anywhere.
 					</p>
-					<button
-						type="button"
-						onClick={() => save(filename, usageCsv(rows))}
+					<div
 						style={{
+							display: "flex",
+							flexWrap: "wrap",
+							gap: "0.5rem",
 							marginTop: "0.75rem",
-							padding: "0.4rem 0.9rem",
-							fontSize: "0.8125rem",
-							fontWeight: 500,
-							fontFamily: "var(--font-sans)",
-							background: "var(--color-accent)",
-							color: ON_ACCENT,
-							border: "none",
-							borderRadius: "var(--radius-md)",
-							cursor: "pointer",
 						}}
 					>
-						Download CSV
-					</button>
+						<button
+							type="button"
+							onClick={() => save(filename, usageCsv(rows))}
+							style={BUTTON}
+						>
+							Download CSV
+						</button>
+						<button
+							type="button"
+							onClick={() => save(summaryFilename(filename), summaryCsv(rows))}
+							style={BUTTON}
+						>
+							Download summary by model CSV
+						</button>
+					</div>
 				</>
 			)}
 		</Card>

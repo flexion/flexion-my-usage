@@ -11,8 +11,41 @@ import {
 import { Card } from "../components/Card";
 import { KpiCard } from "../components/KpiCard";
 import { SectionHeader } from "../components/SectionHeader";
+import {
+	cacheHitReading,
+	inputReading,
+	type Reading,
+} from "../lib/efficiencyReading";
 import { formatInt, formatPercent, formatTokens } from "../lib/formatters";
+import { tokenTotalsOf } from "../lib/tokenTotals";
+import type { TrendTone } from "../lib/trend";
 import { SECTION_IDS } from "../sections";
+
+const TONE_COLOR: Record<TrendTone, string> = {
+	alert: "var(--color-warning)",
+	good: "var(--color-success)",
+	neutral: "var(--color-text-muted)",
+};
+
+/** A tile's sub-line: what it measures, then (when there is one) the reading in words. */
+function withReading(sub: string, reading: Reading | null) {
+	if (reading === null) return sub;
+	return (
+		<>
+			{sub}
+			<span
+				style={{
+					display: "block",
+					marginTop: "0.25rem",
+					fontWeight: reading.tone === "alert" ? 700 : 500,
+					color: TONE_COLOR[reading.tone],
+				}}
+			>
+				{reading.text}
+			</span>
+		</>
+	);
+}
 
 /** What the Reasoning share tile says about its figure, which is "-" whenever there is no share. */
 function reasoningNote(efficiency: Efficiency): string {
@@ -36,6 +69,73 @@ function toolNote(efficiency: Efficiency): string {
 	return efficiency.toolsPartial
 		? "of responses that called a tool, for sources that report it"
 		: "of responses that called a tool";
+}
+
+/** The counts the tiles are made of: each bucket's sum and share, and their total. */
+function TokenTotals({ mix }: { mix: TokenMix }) {
+	const { rows, total } = tokenTotalsOf(mix);
+	return (
+		<section
+			aria-label="Token totals"
+			style={{ marginTop: "1rem", fontSize: "0.8125rem" }}
+		>
+			<p style={{ margin: 0, color: "var(--color-text-subtle)" }}>
+				Token totals
+			</p>
+			<ul
+				style={{
+					margin: "0.375rem 0 0",
+					padding: 0,
+					listStyle: "none",
+					fontFamily: "var(--font-mono)",
+					color: "var(--color-text)",
+				}}
+			>
+				{rows.map(({ label, tokens, share }) => (
+					<li
+						key={label}
+						style={{ display: "flex", gap: "1rem", padding: "0.125rem 0" }}
+					>
+						<span style={{ minWidth: "6rem" }}>{label}</span>
+						<span className="tabular-nums">
+							{tokens === null ? "not reported" : formatInt(tokens)}
+						</span>
+						<span
+							className="tabular-nums"
+							style={{ color: "var(--color-text-subtle)" }}
+						>
+							{share === null ? "" : formatPercent(share / 100)}
+						</span>
+					</li>
+				))}
+				<li style={{ display: "flex", gap: "1rem", padding: "0.125rem 0" }}>
+					<span style={{ minWidth: "6rem" }}>Total</span>
+					<span className="tabular-nums">{formatInt(total)}</span>
+					<span />
+				</li>
+			</ul>
+		</section>
+	);
+}
+
+/** How to read the two tiles together. */
+function ReadingNote() {
+	return (
+		<section
+			aria-label="Reading these numbers"
+			style={{
+				marginTop: "1rem",
+				fontSize: "0.8125rem",
+				color: "var(--color-text-subtle)",
+			}}
+		>
+			<p style={{ margin: 0 }}>Reading these numbers</p>
+			<p style={{ margin: "0.25rem 0 0" }}>
+				Heavy input with a low cache hit rate means paying the full input price
+				on every turn.
+			</p>
+		</section>
+	);
 }
 
 /** The most-called tools by name. Only shown for a window with a source that records them. */
@@ -113,12 +213,18 @@ export function EfficiencySection({
 						<KpiCard
 							label="Cache hit rate"
 							value={formatPercent(efficiency.cacheHitRate)}
-							sub={`${windowLabel} · cache reads over all input-side tokens`}
+							sub={withReading(
+								`${windowLabel} · cache reads over all input-side tokens`,
+								cacheHitReading(efficiency.cacheHitRate),
+							)}
 						/>
 						<KpiCard
 							label="Avg input per response"
 							value={formatTokens(efficiency.avgInputPerResponse)}
-							sub={`${windowLabel} · fresh, cached and cache-write tokens`}
+							sub={withReading(
+								`${windowLabel} · fresh, cached and cache-write tokens`,
+								inputReading(efficiency.avgInputPerResponse),
+							)}
 						/>
 						<KpiCard
 							label="Avg output per response"
@@ -136,6 +242,8 @@ export function EfficiencySection({
 							sub={`${windowLabel} · ${toolNote(efficiency)}`}
 						/>
 					</div>
+					<TokenTotals mix={mix} />
+					<ReadingNote />
 					{efficiency.toolsReported && <TopTools tools={efficiency.topTools} />}
 				</>
 			)}

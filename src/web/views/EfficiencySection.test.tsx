@@ -2,6 +2,7 @@
 import { cleanup, render, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
 import type { TokenMix } from "../../usage-payload";
+import { expectNoAxeViolations } from "../a11y.fixtures.js";
 import { EfficiencySection } from "./EfficiencySection";
 
 afterEach(cleanup);
@@ -255,5 +256,164 @@ describe("EfficiencySection tool use", () => {
 		render(<EfficiencySection mix={mix({})} windowLabel="Last 7 days" />);
 		expect(screen.queryByRole("region", { name: "Tool-use rate" })).toBeNull();
 		expect(topTools()).toBeNull();
+	});
+});
+
+describe("EfficiencySection token totals", () => {
+	const totalsRegion = () =>
+		screen.getByRole("region", { name: "Token totals" });
+	/** One row of the totals as the reader sees it: its label, its figure and its share. */
+	const rowOf = (label: string) => {
+		const item = within(totalsRegion())
+			.getAllByRole("listitem")
+			.find((li) => li.firstElementChild?.textContent === label);
+		const cells = Array.from(item?.children ?? []).map((c) => c.textContent);
+		return { value: cells[1], share: cells[2] };
+	};
+	const bucketSums = (m: TokenMix) => ({
+		Input: m.input,
+		"Cache read": m.cacheRead,
+		"Cache write": m.cacheWrite,
+		Output: m.output,
+		Reasoning: m.reasoning,
+	});
+	const fixtureA = mix({
+		responses: 10,
+		input: 1_000,
+		cacheRead: 8_000,
+		cacheWrite: 500,
+		output: 400,
+		reasoning: 100,
+		reasoningReportedResponses: 10,
+	});
+	const fixtureB = mix({
+		responses: 3,
+		input: 123_456,
+		cacheRead: 7,
+		cacheWrite: 1_234,
+		output: 99_999,
+		reasoning: 4_321,
+		reasoningReportedResponses: 1,
+	});
+
+	it.each([
+		["first", fixtureA],
+		["second", fixtureB],
+	])(
+		"shows each bucket's sum for the %s fixture, and a total that is the five added up",
+		(_name, fixture) => {
+			renderSection(fixture);
+			let added = 0;
+			for (const [label, sum] of Object.entries(bucketSums(fixture))) {
+				expect(rowOf(label).value).toBe(sum.toLocaleString("en-US"));
+				added += sum;
+			}
+			expect(rowOf("Total").value).toBe(added.toLocaleString("en-US"));
+		},
+	);
+
+	it("shows each bucket's share of the total", () => {
+		renderSection(fixtureA);
+		// The total is 10,000: input 10%, cache read 80%, cache write 5%, output 4%, reasoning 1%.
+		expect(rowOf("Input").share).toBe("10.0%");
+		expect(rowOf("Cache read").share).toBe("80.0%");
+		expect(rowOf("Cache write").share).toBe("5.0%");
+		expect(rowOf("Output").share).toBe("4.0%");
+		expect(rowOf("Reasoning").share).toBe("1.0%");
+	});
+
+	it("shares add up to 100% within rounding", () => {
+		renderSection(fixtureB);
+		const shares = Object.keys(bucketSums(fixtureB)).map((label) =>
+			Number.parseFloat(rowOf(label).share as string),
+		);
+		expect(shares.reduce((a, b) => a + b, 0)).toBeCloseTo(100, 5);
+	});
+
+	it("reads Reasoning as not reported, never 0, when no response reported it separately", () => {
+		renderSection(
+			mix({
+				responses: 2,
+				input: 10,
+				cacheRead: 30,
+				output: 60,
+				reasoningReportedResponses: 0,
+			}),
+		);
+		const reasoning = rowOf("Reasoning");
+		expect(reasoning.value).toBe("not reported");
+		expect(reasoning.share).toBe("");
+		expect(rowOf("Output").value).toBe("60");
+	});
+
+	it("shows no totals, no readings and no note in an empty window", () => {
+		render(<EfficiencySection mix={mix({ responses: 0 })} windowLabel="x" />);
+		expect(screen.queryByRole("region", { name: "Token totals" })).toBeNull();
+		expect(screen.queryByText(/Reading these numbers/)).toBeNull();
+		expect(screen.queryByText(/most input came from the cache/)).toBeNull();
+	});
+
+	it("passes axe with totals, readings and the note on screen", async () => {
+		const { container } = renderSection(
+			mix({
+				responses: 2,
+				input: 90_000,
+				cacheRead: 10_000,
+				output: 500,
+				reasoningReportedResponses: 2,
+			}),
+		);
+		await expectNoAxeViolations(container);
+	});
+});
+
+describe("EfficiencySection readings", () => {
+	const cached = (cacheRead: number, input: number, responses = 10) =>
+		mix({ responses, cacheRead, input, output: 10 });
+
+	it("reads the cache hit rate in words under its tile, differently on each side of a threshold", () => {
+		const { unmount } = renderSection(cached(90, 10));
+		expect(tile("Cache hit rate").textContent).toContain(
+			"most input came from the cache",
+		);
+		unmount();
+		renderSection(cached(89, 11));
+		const text = tile("Cache hit rate").textContent;
+		expect(text).not.toContain("most input came from the cache");
+		expect(text).toContain("some input was re-sent at full price");
+	});
+
+	it("reads low below 70% and some-resent at exactly 70%", () => {
+		const { unmount } = renderSection(cached(70, 30));
+		expect(tile("Cache hit rate").textContent).toContain(
+			"some input was re-sent at full price",
+		);
+		unmount();
+		renderSection(cached(69, 31));
+		expect(tile("Cache hit rate").textContent).toContain(
+			"low: most input was billed at the full rate",
+		);
+	});
+
+	it("gives no cache reading when the rate could not be measured", () => {
+		renderSection(mix({ responses: 3 }));
+		const text = tile("Cache hit rate").textContent;
+		expect(text).not.toMatch(/most input|some input|low:/);
+	});
+
+	it("calls average input heavy above 20,000 tokens a response, not at exactly 20,000", () => {
+		const { unmount } = renderSection(cached(0, 200_000));
+		expect(tile("Avg input per response").textContent).not.toContain("heavy");
+		unmount();
+		renderSection(cached(0, 200_010));
+		expect(tile("Avg input per response").textContent).toContain(
+			"heavy: every response carries a large context",
+		);
+	});
+
+	it("explains how to read heavy input with a low cache hit rate", () => {
+		renderSection(cached(0, 500_000));
+		const note = screen.getByRole("region", { name: "Reading these numbers" });
+		expect(note.textContent).toContain("full input price on every turn");
 	});
 });

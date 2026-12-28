@@ -9,7 +9,10 @@ import type { NormalizedUsageRow, SourceHandle, UsageSource } from "./types.js";
 // <codex home>/sessions/YYYY/MM/DD/rollout-<local time>-<thread id>.jsonl. The codex home is
 // CODEX_HOME when set and non-empty (it replaces ~/.codex, as Codex itself does), otherwise
 // ~/.codex. Cold rollouts are later compressed in place to rollout-....jsonl.zst, so those are read
-// too.
+// too. A session archived in Codex has its rollout moved, under the same name, into the flat folder
+// <codex home>/archived_sessions, which is read the same way. The folder is absent until a session
+// is archived, which says nothing. A rollout present in both places is counted once, because a
+// response is de-duplicated by its id across files (dedupeRows).
 //
 // The format was read from rollouts that codex-cli 0.175.0 wrote against a loopback stub provider
 // and checked against openai/codex tag rust-v0.175.0 (codex-rs/protocol/src/protocol.rs and
@@ -57,6 +60,8 @@ import type { NormalizedUsageRow, SourceHandle, UsageSource } from "./types.js";
 // a rollout has none), so a custom provider is priced by the model maker's list price.
 
 const SOURCE = "codex";
+// The folders under the codex home that hold rollouts: live sessions by day, and archived ones.
+const ROLLOUT_FOLDERS = ["sessions", "archived_sessions"];
 const DEFAULT_PROVIDER = "openai";
 const ROLLOUT = /^rollout-.+\.jsonl(?:\.zst)?$/;
 const COMPRESSED = /\.zst$/;
@@ -232,8 +237,14 @@ async function readRollout(path: string): Promise<string> {
 export const codexSource = {
 	name: SOURCE,
 
-	discover(): Promise<SourceHandle[]> {
-		return discoverRollouts(join(codexHome(), "sessions"), listDirectory);
+	async discover(): Promise<SourceHandle[]> {
+		const home = codexHome();
+		const found = await Promise.all(
+			ROLLOUT_FOLDERS.map((folder) =>
+				discoverRollouts(join(home, folder), listDirectory),
+			),
+		);
+		return found.flat();
 	},
 
 	async read(handle: SourceHandle): Promise<NormalizedUsageRow[]> {

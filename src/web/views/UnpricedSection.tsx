@@ -3,6 +3,10 @@
 // in every total but their cost reads $0, so without this a missing price would look like free
 // usage. A window where everything priced says so rather than rendering an empty table.
 import type { CSSProperties } from "react";
+import {
+	overrideKeyText,
+	starterOverrides,
+} from "../../price-overrides-starter";
 import type { UnpricedModel } from "../../usage-payload";
 import { Card } from "../components/Card";
 import { SectionHeader } from "../components/SectionHeader";
@@ -35,6 +39,21 @@ const NOTE: CSSProperties = {
 	color: "var(--color-text-subtle)",
 };
 
+const STARTER: CSSProperties = {
+	display: "block",
+	boxSizing: "border-box",
+	width: "100%",
+	marginTop: "0.75rem",
+	padding: "0.75rem",
+	fontFamily: "var(--font-mono)",
+	fontSize: "0.8125rem",
+	color: "var(--color-text)",
+	background: "var(--color-surface)",
+	border: "1px solid var(--color-border)",
+	borderRadius: "0.375rem",
+	resize: "vertical",
+};
+
 export function UnpricedSection({
 	models,
 	labelFor,
@@ -55,6 +74,12 @@ export function UnpricedSection({
 						usage's cost is not counted: its tokens are in the totals, with a
 						cost of $0.
 					</p>
+					<p style={NOTE}>
+						To price them, put a price-overrides.json beside the cached price
+						table, with each rate in USD per million tokens; the README's Price
+						overrides section has the details. Each model's key below is what
+						the file needs, ready to select and copy.
+					</p>
 					<table
 						style={{
 							width: "100%",
@@ -65,6 +90,7 @@ export function UnpricedSection({
 						<thead>
 							<tr>
 								<th style={{ ...TH, textAlign: "left" }}>Model</th>
+								<th style={{ ...TH, textAlign: "left" }}>Override key</th>
 								<th style={TH}>Unpriced tokens</th>
 							</tr>
 						</thead>
@@ -74,11 +100,21 @@ export function UnpricedSection({
 									<td style={{ ...TD, textAlign: "left" }}>
 										{labelFor(modelKey(row))}
 									</td>
+									<td style={{ ...TD, textAlign: "left" }}>
+										{overrideKeyText(row)}
+									</td>
 									<td style={TD}>{formatTokens(row.tokens)}</td>
 								</tr>
 							))}
 						</tbody>
 					</table>
+					<textarea
+						readOnly
+						aria-label="Starter price-overrides file"
+						style={STARTER}
+						rows={models.length * 4 + 2}
+						value={starterOverrides(models)}
+					/>
 				</>
 			)}
 		</Card>

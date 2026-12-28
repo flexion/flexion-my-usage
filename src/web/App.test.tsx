@@ -543,7 +543,11 @@ describe("App", () => {
 		});
 		expect(section.textContent).toContain("cost is not counted");
 		const rows = within(section).getAllByRole("row").slice(1);
-		expect(rows.map((row) => row.textContent)).toEqual(["mystery2.5k"]);
+		expect(rows.map((row) => row.textContent)).toEqual([
+			expect.stringContaining("mystery"),
+		]);
+		expect(rows[0]?.textContent).toContain("gw/mystery");
+		expect(rows[0]?.textContent).toContain("2.5k");
 	});
 
 	it("says every model has a price when none lacks one", async () => {

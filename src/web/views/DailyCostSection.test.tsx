@@ -1035,11 +1035,16 @@ describe("DailyCostSection: its choices in the page URL", () => {
 
 	it("falls back to the defaults for values it does not know, and leaves the address alone", () => {
 		at("?stack=nonesuch&shape=donut&metric=dollars&day=yesterday");
+		const before = entries();
 		draw();
 		expect(pressed("By model")).toBe("true");
 		expect(pressed("Bars")).toBe("true");
 		expect(pressed("Cost")).toBe("true");
 		expect(dialog()).toBeNull();
+		expect(window.location.search).toBe(
+			"?stack=nonesuch&shape=donut&metric=dollars&day=yesterday",
+		);
+		expect(entries()).toBe(before);
 	});
 
 	it("shape=pie under Total draws bars, as when Pie is chosen and then Total", () => {

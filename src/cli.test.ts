@@ -1254,6 +1254,70 @@ describe("runCli: no data", () => {
 	});
 });
 
+describe("runCli: the pre-1.3.16 note (myusage-gow.44)", () => {
+	// Pinned to literal text, not the exported constant, so gutting its wording fails.
+	const NOTE =
+		"Note: usage from before opencode v1.3.16 may be over-billed on reasoning-heavy models " +
+		"(OpenAI, Gemini) - an old bug double-counted reasoning tokens, and there's no way to spot " +
+		"or correct affected rows after the fact.\n";
+	const from = (source: string, id: string): NormalizedUsageRow => ({
+		...row(id, 10),
+		source,
+	});
+	const runWith = async (rows: NormalizedUsageRow[]): Promise<Recorded> => {
+		const r = record({
+			discover: async () => [HANDLE_A],
+			read: async () => rows,
+		});
+		expect(await runCli([], r.deps)).toBe(EXIT_OK);
+		return r;
+	};
+	const noteCount = (stdout: string) => stdout.split(NOTE).length - 1;
+
+	it("a run of only Claude Code and Codex responses prints no note", async () => {
+		const r = await runWith([from("claude", "c1"), from("codex", "x1")]);
+		expect(r.stdout).toBe(
+			"my-usage: 2 responses in the last 30 days (2 scanned in total)\n" +
+				`Serving at ${SERVER_URL} - press Ctrl+C to stop.\n`,
+		);
+	});
+
+	it("a run with at least one opencode response prints the note once, after the summary", async () => {
+		const r = await runWith([
+			from("claude", "c1"),
+			from("opencode", "o1"),
+			from("opencode", "o2"),
+		]);
+		expect(r.stdout).toBe(
+			"my-usage: 3 responses in the last 30 days (3 scanned in total)\n" +
+				NOTE +
+				`Serving at ${SERVER_URL} - press Ctrl+C to stop.\n`,
+		);
+		expect(noteCount(r.stdout)).toBe(1);
+	});
+
+	it("adding one opencode response to the same run flips the note from absent to present", async () => {
+		const without = await runWith([from("claude", "c1"), from("codex", "x1")]);
+		const withOne = await runWith([
+			from("claude", "c1"),
+			from("codex", "x1"),
+			from("opencode", "o1"),
+		]);
+		expect(noteCount(without.stdout)).toBe(0);
+		expect(noteCount(withOne.stdout)).toBe(1);
+	});
+
+	it("a run that found nothing prints the no-data hint and no note", async () => {
+		const r = record({ discover: async () => [] });
+		expect(await runCli([], r.deps)).toBe(EXIT_OK);
+		expect(r.stderr).toContain("my-usage: no usage data found");
+		expect(r.stdout).toBe(
+			"my-usage: 0 responses in the last 30 days (0 scanned in total)\n" +
+				`Serving at ${SERVER_URL} - press Ctrl+C to stop.\n`,
+		);
+	});
+});
+
 describe("runCli: failures", () => {
 	it("a failing discover() -> its message on stderr, exit 1, nothing served", async () => {
 		const r = record({

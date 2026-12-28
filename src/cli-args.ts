@@ -47,8 +47,9 @@ export type ParsedArgs =
 
 export const USAGE = `Usage: my-usage [options]
 
-Scans your local opencode usage, works out a notional cost, and serves a dashboard from a
-local server (bound to 127.0.0.1 only), opened in your default browser. Press Ctrl+C to stop.
+Scans your local opencode, Claude Code and Codex CLI usage, works out a notional
+cost, and serves a dashboard from a local server (bound to 127.0.0.1 only), opened in
+your default browser. Press Ctrl+C to stop.
 
 Options:
   --port <n>          Listen on this port (default: a free port chosen by the OS)

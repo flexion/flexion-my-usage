@@ -2,7 +2,7 @@
 
 A local, offline dashboard for your own AI coding-agent usage - the tokens you're burning over time, and what it'd notionally cost - built from the session data already on your machine.
 
-> **Status:** early. The first slice works end to end: scan opencode, price, chart, serve, open.
+> **Status:** early. The first slice works end to end: scan opencode, Claude Code and Codex CLI, price, chart, serve, open.
 
 ## Why
 
@@ -89,8 +89,9 @@ While the page is open it also keeps itself current: once a minute, and only whi
 ```
 Usage: my-usage [options]
 
-Scans your local opencode usage, works out a notional cost, and serves a dashboard from a
-local server (bound to 127.0.0.1 only), opened in your default browser. Press Ctrl+C to stop.
+Scans your local opencode, Claude Code and Codex CLI usage, works out a notional
+cost, and serves a dashboard from a local server (bound to 127.0.0.1 only), opened in
+your default browser. Press Ctrl+C to stop.
 
 Options:
   --port <n>          Listen on this port (default: a free port chosen by the OS)

@@ -10,6 +10,13 @@ import type { NormalizedUsageRow, SourceHandle, UsageSource } from "./types.js";
 // CLAUDE_CONFIG_DIR when set and non-empty (it replaces ~/.claude, as Claude Code itself does),
 // otherwise ~/.claude.
 //
+// Each sub-agent a session starts writes its own conversation to
+// <project>/<session>/subagents/agent-<id>.jsonl (a workflow's agents to
+// <project>/<session>/subagents/workflows/<id>/agent-<id>.jsonl). Those files are read like
+// session transcripts, and their responses belong to the session: the session id is the one on
+// the sub-agent's own line, or the session folder's name when a line has none. Anything else under
+// subagents/ (a workflow's journal, .json metadata) is not a transcript and is not read.
+//
 // An assistant response is a line with type "assistant", an ISO `timestamp`, and a `message`
 // holding the API response's `id`, `model` and `usage` { input_tokens, output_tokens,
 // cache_read_input_tokens, cache_creation_input_tokens }. A response with several content
@@ -29,7 +36,9 @@ import type { NormalizedUsageRow, SourceHandle, UsageSource } from "./types.js";
 // the same turn: the skill stays active until a person types the next prompt (a user line that is
 // not a tool result and not Claude Code's own injected text, `isMeta` or tied to a tool call) or another skill is called.
 // Lines marked `isSidechain` (a sub-agent's own conversation) neither end a turn nor start a
-// skill, but their responses are inside whatever skill the turn is in.
+// skill, but their responses are inside whatever skill the turn is in. A sub-agent's own file is
+// all sidechain lines, so a Skill call made there is not counted and its responses are outside
+// any skill: that file says nothing of the turn it was started in.
 //
 // Tools: every tool_use block in a response is a tool call, and only its `name` is read (the id
 // de-duplicates a call written on more than one line of the response). The block's `input` - the
@@ -58,6 +67,12 @@ const BEDROCK_MODEL = /^(?:[a-z][a-z-]*\.)?anthropic\.claude-/;
 // Vertex AI ids carry the version after an "@": claude-sonnet-4-5@20250929.
 const VERTEX_MODEL = /^claude-[^@]+@/;
 const TRANSCRIPT = /\.jsonl$/;
+const SUBAGENTS = "subagents";
+const WORKFLOWS = "workflows";
+const AGENT_TRANSCRIPT = /^agent-.*\.jsonl$/;
+// A sub-agent transcript's path, capturing the session folder it sits below.
+const SUBAGENT_PATH =
+	/([^\\/]+)[\\/]subagents[\\/](?:workflows[\\/][^\\/]+[\\/])?agent-[^\\/]*\.jsonl$/;
 
 // Claude Code gives its own placeholder responses (no API call) this model name.
 const SYNTHETIC_MODEL = "<synthetic>";
@@ -231,33 +246,79 @@ export type ListDirectory = (path: string) => Promise<Dirent[]>;
 const listDirectory: ListDirectory = (path) =>
 	readdir(path, { withFileTypes: true });
 
-// One project that vanished or cannot be read (a directory removed mid-scan, EACCES) is skipped
-// like any other ignorable discovery error; it must not drop the other projects' transcripts.
+// One folder that vanished or cannot be read (a directory removed mid-scan, EACCES) is skipped
+// like any other ignorable discovery error; it must not drop the other folders' transcripts.
+async function listOrSkip(
+	path: string,
+	list: ListDirectory,
+): Promise<Dirent[]> {
+	try {
+		return await list(path);
+	} catch (error) {
+		handleDiscoverError(error);
+		return [];
+	}
+}
+
+function handlesOf(
+	dir: string,
+	entries: Dirent[],
+	name: RegExp,
+): SourceHandle[] {
+	return entries
+		.filter((entry) => entry.isFile() && name.test(entry.name))
+		.map((entry) => ({ source: SOURCE, path: join(dir, entry.name) }));
+}
+
+// The agent transcripts of one session: subagents/agent-*.jsonl and
+// subagents/workflows/<id>/agent-*.jsonl.
+async function subagentTranscripts(
+	session: string,
+	list: ListDirectory,
+): Promise<SourceHandle[]> {
+	const dir = join(session, SUBAGENTS);
+	const entries = await listOrSkip(dir, list);
+	const workflows = join(dir, WORKFLOWS);
+	const runs = entries.some(
+		(entry) => entry.isDirectory() && entry.name === WORKFLOWS,
+	)
+		? await listOrSkip(workflows, list)
+		: [];
+	const perRun = await Promise.all(
+		runs
+			.filter((run) => run.isDirectory())
+			.map(async (run) => {
+				const runDir = join(workflows, run.name);
+				return handlesOf(
+					runDir,
+					await listOrSkip(runDir, list),
+					AGENT_TRANSCRIPT,
+				);
+			}),
+	);
+	return [...handlesOf(dir, entries, AGENT_TRANSCRIPT), ...perRun.flat()];
+}
+
 export async function discoverTranscripts(
 	projects: string,
 	list: ListDirectory,
 ): Promise<SourceHandle[]> {
-	try {
-		const projectEntries = await list(projects);
-		const perProject = await Promise.all(
-			projectEntries
-				.filter((entry) => entry.isDirectory())
-				.map(async (entry) => {
-					const dir = join(projects, entry.name);
-					try {
-						const files = await list(dir);
-						return files
-							.filter((file) => file.isFile() && TRANSCRIPT.test(file.name))
-							.map((file) => ({ source: SOURCE, path: join(dir, file.name) }));
-					} catch (error) {
-						return handleDiscoverError(error);
-					}
-				}),
-		);
-		return perProject.flat();
-	} catch (error) {
-		return handleDiscoverError(error);
-	}
+	const projectEntries = await listOrSkip(projects, list);
+	const perProject = await Promise.all(
+		projectEntries
+			.filter((entry) => entry.isDirectory())
+			.map(async (entry) => {
+				const dir = join(projects, entry.name);
+				const files = await listOrSkip(dir, list);
+				const perSession = await Promise.all(
+					files
+						.filter((file) => file.isDirectory())
+						.map((file) => subagentTranscripts(join(dir, file.name), list)),
+				);
+				return [...handlesOf(dir, files, TRANSCRIPT), ...perSession.flat()];
+			}),
+	);
+	return perProject.flat();
 }
 
 export const claudeSource = {
@@ -268,7 +329,9 @@ export const claudeSource = {
 	},
 
 	async read(handle: SourceHandle): Promise<NormalizedUsageRow[]> {
-		const sessionId = basename(handle.path).replace(TRANSCRIPT, "");
+		const fileSession = basename(handle.path).replace(TRANSCRIPT, "");
+		// A sub-agent's file is named for the agent; the session it belongs to is on its lines.
+		const parentSession = SUBAGENT_PATH.exec(handle.path)?.[1];
 		const byMessageId = new Map<string, Response>();
 		const seenCalls = new Set<string>();
 		const seenToolCalls = new Set<string>();
@@ -311,6 +374,10 @@ export const claudeSource = {
 					activeSkill = call.skill;
 				}
 			}
+			const sessionId =
+				parentSession === undefined
+					? fileSession
+					: text(record.sessionId) || parentSession;
 			const row = parseRow(record, message, messageId, sessionId);
 			if (row) response.endedAt = row.timestamp.getTime();
 			// Lines of one response share its id; usage only grows as the response streams, so the

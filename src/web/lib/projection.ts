@@ -12,7 +12,7 @@ export interface MonthProjection {
 	daysInMonth: number;
 	/** Days after today. */
 	daysLeft: number;
-	/** `costSoFar` / `elapsedDays` x `daysInMonth`. */
+	/** `costSoFar` x (`daysInMonth` / `elapsedDays`): the cost so far, exactly, on the month's last day. */
 	projected: number;
 }
 
@@ -39,6 +39,8 @@ export function monthProjection(
 		elapsedDays: days.length,
 		daysInMonth,
 		daysLeft: daysInMonth - days.length,
-		projected: (costSoFar / days.length) * daysInMonth,
+		// The ratio first: on the last day it is exactly 1, so the projection is exactly the cost so
+		// far (cost / days x days can land a rounding error off it, and a cent off on screen).
+		projected: costSoFar * (daysInMonth / days.length),
 	};
 }

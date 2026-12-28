@@ -1973,14 +1973,18 @@ describe("App: the month-to-date projection (myusage-gow.31)", () => {
 	const today = () => new Date(2026, 8, 10, 12);
 	const projectionLine = () => screen.queryByText(/on pace for/);
 
-	/** All sources cost $10 a day, claude alone $4 a day; the 30-day window is one $30 day. */
+	/** All sources cost $10 a day, claude alone $4 a day, codex nothing; the 30-day window is one $30 day. */
 	function projectionLoad() {
 		return async (window: WindowSelection, source: string | null) => {
 			const base = payloadFor(window, costFor(window));
 			if (window !== "mtd") return { ...base, sources: ["claude", "codex"] };
 			return {
 				...base,
-				days: monthDays(2026, 9, evenCosts(10, source === "claude" ? 4 : 10)),
+				days: monthDays(
+					2026,
+					9,
+					evenCosts(10, { claude: 4, codex: 0 }[source ?? ""] ?? 10),
+				),
 				sources: ["claude", "codex"],
 			};
 		};
@@ -2025,6 +2029,54 @@ describe("App: the month-to-date projection (myusage-gow.31)", () => {
 			),
 		);
 		expect(projectionLine()?.closest("[aria-live]")).toBeNull();
+	});
+
+	it("shows no line for a picked source with no cost this month", async () => {
+		window.history.replaceState(null, "", "/?window=mtd");
+		render(<App save={noSave} load={projectionLoad()} now={today} />);
+		await waitFor(() => expect(projectionLine()).not.toBeNull());
+
+		fireEvent.click(
+			within(screen.getByRole("group", { name: "Source" })).getByRole(
+				"button",
+				{ name: "Codex" },
+			),
+		);
+		await kpiCost("$0.00");
+		expect(projectionLine()).toBeNull();
+		expect(screen.queryByText(/so far/)).toBeNull();
+	});
+
+	it("never projects the 30-day answer while Month to date is still loading", async () => {
+		let release: (p: UsagePayload) => void = () => {};
+		const mtdDays = monthDays(2026, 9, evenCosts(10, 10));
+		const load = (window: WindowSelection) =>
+			window === "mtd"
+				? new Promise<UsagePayload>((r) => {
+						release = r;
+					})
+				: // The 30-day answer holds ten costly days of September, which would project if
+					// it were read as month to date.
+					Promise.resolve({ ...payloadFor(window, 30), days: mtdDays });
+		render(<App save={noSave} load={load} now={today} />);
+		await screen.findByRole("region", { name: "Notional Cost" });
+		expect(projectionLine()).toBeNull();
+
+		fireEvent.click(screen.getByRole("button", { name: "Month to date" }));
+		expect(await screen.findByLabelText("Loading usage")).toBeTruthy();
+		expect(projectionLine()).toBeNull();
+		expect(screen.queryByText(/so far/)).toBeNull();
+
+		await act(async () =>
+			release({
+				...payloadFor("mtd", 15),
+				days: monthDays(2026, 9, evenCosts(10, 6)),
+			}),
+		);
+		await waitFor(() => expect(projectionLine()).not.toBeNull());
+		expect(projectionLine()?.textContent).toBe(
+			"$60.00 so far (10 of 30 days, today included) - on pace for $180.00 this month, 20 days left",
+		);
 	});
 
 	// The same $60 so far, on the 10th and on the 20th of a 30-day month.

@@ -25,6 +25,18 @@ describe("monthProjection: month to date", () => {
 		expect(projection?.projected).toBeCloseTo(225, 6);
 	});
 
+	it("counts the quiet days before the first cost as elapsed too", () => {
+		// September, 30 days: $0 + $0 + $10 + $20 = $30 over 4 days. 30 / 4 x 30 = 225.
+		const projection = monthProjection(
+			"mtd",
+			monthDays(2026, 9, [0, 0, 10, 20]),
+		);
+		expect(projection?.elapsedDays).toBe(4);
+		expect(projection?.daysLeft).toBe(26);
+		expect(projection?.costSoFar).toBe(30);
+		expect(projection?.projected).toBe(225);
+	});
+
 	// Ten days at $10 are $100 so far; 100 / 10 x the days in the month.
 	it.each([
 		["February in a leap year", 2028, 29, 19, 290],
@@ -69,9 +81,17 @@ describe("monthProjection: month to date", () => {
 			expect(projection?.daysInMonth).toBe(length);
 			expect(projection?.daysLeft).toBe(0);
 			expect(projection?.costSoFar).toBeCloseTo(total, 6);
-			expect(projection?.projected).toBeCloseTo(total, 6);
+			expect(projection?.projected).toBe(projection?.costSoFar);
 		},
 	);
+
+	it("is exactly the cost so far on the last day even when the cost per day is not a round figure", () => {
+		// 31 days summing to $62.625: 62.625 / 31 x 31 is 62.62499999999999, a cent off on screen.
+		const costs = [...evenCosts(30, 2), 2.625];
+		const projection = monthProjection("mtd", monthDays(2026, 12, costs));
+		expect(projection?.costSoFar).toBe(62.625);
+		expect(projection?.projected).toBe(62.625);
+	});
 
 	it("gives different projections for the same cost so far on different days of the month", () => {
 		// $60 by the 10th and $60 by the 20th of September (30 days):

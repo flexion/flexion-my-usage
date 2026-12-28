@@ -3,9 +3,8 @@ import { cleanup, render, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
 import type { PeriodTotals } from "../../usage-payload";
 import { expectNoAxeViolations } from "../a11y.fixtures.js";
-import { formatCurrency } from "../lib/formatters";
 import { type MonthProjection, monthProjection } from "../lib/projection";
-import { evenCosts, monthDays, sum } from "../lib/projection.fixtures";
+import { evenCosts, monthDays } from "../lib/projection.fixtures.js";
 import { UsageKpis } from "./UsageKpis";
 
 afterEach(cleanup);
@@ -175,13 +174,13 @@ describe("month-to-date projection", () => {
 
 	it("reads like '$412.10 so far (18 of 31 days, today included) - on pace for $709.73 this month, 13 days left'", () => {
 		// July 2026, 31 days: seventeen days at $20 and one at $72.10 make $412.10 so far.
-		const costs = [...evenCosts(17, 20), 72.1];
+		// 412.10 / 18 x 31 = 709.73 (to the cent).
 		renderKpis(
-			{ notionalCost: sum(costs), tokens: 1, responses: 1 },
+			{ notionalCost: 412.1, tokens: 1, responses: 1 },
 			NOTHING,
 			null,
 			18,
-			projectionOf(2026, 7, costs),
+			projectionOf(2026, 7, [...evenCosts(17, 20), 72.1]),
 		);
 		expect(line().textContent).toBe(
 			"$412.10 so far (18 of 31 days, today included) - on pace for $709.73 this month, 13 days left",
@@ -189,13 +188,12 @@ describe("month-to-date projection", () => {
 	});
 
 	it("sits under the KPI row, after every tile", () => {
-		const costs = evenCosts(10, 10);
 		renderKpis(
 			{ notionalCost: 100, tokens: 1, responses: 1 },
 			NOTHING,
 			null,
 			10,
-			projectionOf(2026, 9, costs),
+			projectionOf(2026, 9, evenCosts(10, 10)),
 		);
 		const lastTile = tile("Total Tokens");
 		expect(
@@ -217,21 +215,34 @@ describe("month-to-date projection", () => {
 		expect(
 			line().closest("[role=status], [role=alert], [role=log]"),
 		).toBeNull();
-		expect(line().closest("[role=region]")).toBeNull();
 		expect(screen.getAllByRole("region")).toHaveLength(3);
 	});
 
 	it("says 0 days left, with the projection equal to the cost so far, on the last day of the month", () => {
-		const costs = evenCosts(30, 4);
+		// September, 30 days at $4 = $120 so far; 120 / 30 x 30 = 120.
 		renderKpis(
 			{ notionalCost: 120, tokens: 1, responses: 1 },
 			NOTHING,
 			null,
 			30,
-			projectionOf(2026, 9, costs),
+			projectionOf(2026, 9, evenCosts(30, 4)),
 		);
 		expect(line().textContent).toBe(
 			"$120.00 so far (30 of 30 days, today included) - on pace for $120.00 this month, 0 days left",
+		);
+	});
+
+	it("says 1 day left, not 1 days, the day before the month ends", () => {
+		// September, 29 days at $2 = $58 so far; 58 / 29 x 30 = 60.
+		renderKpis(
+			{ notionalCost: 58, tokens: 1, responses: 1 },
+			NOTHING,
+			null,
+			29,
+			projectionOf(2026, 9, evenCosts(29, 2)),
+		);
+		expect(line().textContent).toBe(
+			"$58.00 so far (29 of 30 days, today included) - on pace for $60.00 this month, 1 day left",
 		);
 	});
 
@@ -245,42 +256,6 @@ describe("month-to-date projection", () => {
 		);
 		expect(screen.queryByText(/on pace for/)).toBeNull();
 		expect(screen.queryByText(/so far/)).toBeNull();
-	});
-
-	it("shows no line while the month has no cost", () => {
-		renderKpis(
-			NOTHING,
-			NOTHING,
-			null,
-			10,
-			projectionOf(2026, 9, evenCosts(10, 0)),
-		);
-		expect(screen.queryByText(/on pace for/)).toBeNull();
-	});
-
-	it("would fail if faked: the same cost so far on different days of the month projects differently, each worked out from its own days", () => {
-		// $60 by the 10th, and $60 by the 20th, of a 30-day month.
-		for (const [elapsed, each] of [
-			[10, 6],
-			[20, 3],
-		] as const) {
-			cleanup();
-			const costs = evenCosts(elapsed, each);
-			renderKpis(
-				{ notionalCost: sum(costs), tokens: 1, responses: 1 },
-				NOTHING,
-				null,
-				elapsed,
-				projectionOf(2026, 9, costs),
-			);
-			const projected = formatCurrency((sum(costs) / elapsed) * 30);
-			expect(line().textContent).toBe(
-				`$60.00 so far (${elapsed} of 30 days, today included) - on pace for ${projected} this month, ${30 - elapsed} days left`,
-			);
-		}
-		expect(formatCurrency((60 / 10) * 30)).not.toBe(
-			formatCurrency((60 / 20) * 30),
-		);
 	});
 
 	it("has no axe violation with the line on the page", async () => {

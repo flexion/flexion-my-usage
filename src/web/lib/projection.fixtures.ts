@@ -31,8 +31,3 @@ export function monthDays(
 export function evenCosts(count: number, each: number): number[] {
 	return Array.from({ length: count }, () => each);
 }
-
-/** The sum of `costs`, worked out here so a test never reads it back from the code under test. */
-export function sum(costs: number[]): number {
-	return costs.reduce((total, cost) => total + cost, 0);
-}

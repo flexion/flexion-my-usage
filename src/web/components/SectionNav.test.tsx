@@ -2,11 +2,11 @@
 import { act, cleanup, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { expectNoAxeViolations } from "../a11y.fixtures.js";
-import { SECTIONS } from "../sections";
 import type {
 	SectionObserver,
 	SectionObserverEntry,
 } from "../lib/sectionInView";
+import { SECTIONS } from "../sections";
 import { SectionNav } from "./SectionNav";
 
 // jsdom has no IntersectionObserver (and no layout to feed one), so the nav takes its observer

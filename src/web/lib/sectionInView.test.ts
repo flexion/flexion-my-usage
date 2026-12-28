@@ -12,10 +12,18 @@ describe("markedSection", () => {
 
 	it("of several in view, marks the one nearest the top, whatever order they were reported in", () => {
 		expect(
-			markedSection(ORDER, new Set(["export", "by-model", "daily-cost"]), "export"),
+			markedSection(
+				ORDER,
+				new Set(["export", "by-model", "daily-cost"]),
+				"export",
+			),
 		).toBe("daily-cost");
 		expect(
-			markedSection(ORDER, new Set(["daily-cost", "by-model", "export"]), "export"),
+			markedSection(
+				ORDER,
+				new Set(["daily-cost", "by-model", "export"]),
+				"export",
+			),
 		).toBe("daily-cost");
 	});
 
@@ -28,8 +36,8 @@ describe("markedSection", () => {
 		expect(markedSection(ORDER, new Set(["footer"]), "daily-cost")).toBe(
 			"daily-cost",
 		);
-		expect(markedSection(ORDER, new Set(["footer", "export"]), "overview")).toBe(
-			"export",
-		);
+		expect(
+			markedSection(ORDER, new Set(["footer", "export"]), "overview"),
+		).toBe("export");
 	});
 });

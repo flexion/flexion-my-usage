@@ -750,14 +750,36 @@ describe("App", () => {
 			expect(document.body.style.paddingRight).toBe("");
 		});
 
-		it("an open day drawer goes away, with its padding, when another window is picked", async () => {
+		it("an open day drawer stays open when the window picked still holds its day", async () => {
 			await renderApp(async (window) => payloadFor(window, costFor(window)));
+			jumpTo("2026-09-01");
+			expect(document.body.style.paddingRight).toBe(reserved);
+			fireEvent.click(screen.getByRole("button", { name: "7 days" }));
+			await kpiCost("$7.00");
+			expect(dialogNames()).toEqual([DAY_DIALOG]);
+			expect(document.body.style.paddingRight).toBe(reserved);
+			expect(new URLSearchParams(window.location.search).get("day")).toBe(
+				"2026-09-01",
+			);
+		});
+
+		it("an open day drawer goes away, with its padding and its place in the address, when the window picked does not hold its day", async () => {
+			await renderApp(async (selection) => {
+				const payload = payloadFor(selection, costFor(selection));
+				return selection === "7d"
+					? {
+							...payload,
+							days: payload.days.map((d) => ({ ...d, day: "2026-09-02" })),
+						}
+					: payload;
+			});
 			jumpTo("2026-09-01");
 			expect(document.body.style.paddingRight).toBe(reserved);
 			fireEvent.click(screen.getByRole("button", { name: "7 days" }));
 			await kpiCost("$7.00");
 			expect(dialogNames()).toEqual([]);
 			expect(document.body.style.paddingRight).toBe("");
+			expect(window.location.search).toBe("?window=7d");
 		});
 
 		it("returns focus to the opener under StrictMode, which runs each effect twice, and still restores the padding", async () => {
@@ -1364,7 +1386,7 @@ describe("App: the source filter", () => {
 		]);
 	});
 
-	it("an open day drawer goes away when another source is picked", async () => {
+	it("an open day drawer stays open when the source picked still has its day", async () => {
 		const { load } = sourceLoad();
 		render(<App save={noSave} load={load} />);
 		await kpiCost("$10.00");
@@ -1376,8 +1398,9 @@ describe("App: the source filter", () => {
 		).toBeTruthy();
 		fireEvent.click(screen.getByRole("button", { name: "Codex" }));
 		await kpiCost("$3.00");
-		expect(screen.queryByRole("dialog")).toBeNull();
-		expect(document.body.style.paddingRight).toBe("");
+		expect(
+			screen.getByRole("dialog", { name: "Usage on 2026-09-01" }),
+		).toBeTruthy();
 	});
 
 	it("By source on the Daily Cost chart stacks the payload's sources", async () => {

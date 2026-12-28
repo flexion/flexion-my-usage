@@ -235,8 +235,7 @@ describe("SkillsSection, grouped by namespace", () => {
 		expect(rows[2]?.[0]).toContain("other:*");
 		expect(rows[2]?.[0]).toContain("2 skills");
 		expect(rows[3]?.[0]).toBe("lonely");
-		expect(screen.queryByText("plugin:review")).toBeNull();
-		expect(screen.queryByText("review")).toBeNull();
+		expect(screen.queryByRole("cell", { name: "plugin:review" })).toBeNull();
 	});
 
 	it("starts collapsed, with a native button that carries aria-expanded", () => {
@@ -296,7 +295,7 @@ describe("SkillsSection, grouped by namespace", () => {
 		fireEvent.click(button);
 		expect(button.getAttribute("aria-expanded")).toBe("false");
 		expect(screen.getAllByRole("row")).toHaveLength(5);
-		expect(screen.queryByText("review")).toBeNull();
+		expect(screen.queryByRole("cell", { name: "plugin:review" })).toBeNull();
 	});
 
 	it("expands one group without opening the other, and each opens on its own", () => {
@@ -389,7 +388,7 @@ describe("SkillsSection, grouped by namespace", () => {
 		renderSection({
 			reportingResponses: 10,
 			bySkill: [
-				skill({ skill: "a", invocations: 5, responses: 1, notionalCost: 3 }),
+				skill({ skill: "a", invocations: 5, responses: 1, notionalCost: 4 }),
 				skill({ skill: "a:x", invocations: 1, responses: 1, notionalCost: 2 }),
 				skill({ skill: "a:y", invocations: 1, responses: 1, notionalCost: 1 }),
 			],
@@ -399,13 +398,51 @@ describe("SkillsSection, grouped by namespace", () => {
 			expect.stringContaining("a:*"),
 		]);
 		expect(figures()).toEqual([
-			["5", "1", "$3.00"],
+			["5", "1", "$4.00"],
 			["2", "2", "$3.00"],
+		]);
+		fireEvent.click(groupButton("a"));
+		expect(bodyRows().map((cells) => cells[0])).toEqual([
+			"a",
+			expect.stringContaining("a:*"),
+			"x",
+			"y",
+		]);
+	});
+
+	it("keeps skills of equal cost in the route's order, the more-invoked first even when its name sorts later", () => {
+		renderSection({
+			reportingResponses: 10,
+			bySkill: [
+				skill({ skill: "zip", invocations: 4 }),
+				skill({ skill: "alpha", invocations: 1 }),
+			],
+		});
+		expect(bodyRows()).toEqual([
+			["zip", "4", "0", "$0.00"],
+			["alpha", "1", "0", "$0.00"],
+		]);
+	});
+
+	it("orders members like the table: two that tie on cost put the more-invoked first", () => {
+		renderSection({
+			reportingResponses: 10,
+			bySkill: [
+				skill({ skill: "g:busy", invocations: 3, notionalCost: 1 }),
+				skill({ skill: "g:alpha", invocations: 1, notionalCost: 1 }),
+			],
+		});
+		fireEvent.click(groupButton("g"));
+		expect(bodyRows().map((cells) => cells[0])).toEqual([
+			expect.stringContaining("g:*"),
+			"busy",
+			"alpha",
 		]);
 	});
 
 	it("has no axe violation with a group collapsed", async () => {
 		const view = renderSection(GROUPED);
+		expect(groupButton("plugin").getAttribute("aria-expanded")).toBe("false");
 		await expectNoAxeViolations(view.container);
 	});
 

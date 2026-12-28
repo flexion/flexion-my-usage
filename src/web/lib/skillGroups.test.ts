@@ -138,36 +138,50 @@ describe("skillRows", () => {
 		expect(labels(rows)).toEqual(["big:*", "solo", "small", "mid:*"]);
 	});
 
-	it("does not need the input in cost order", () => {
+	it("breaks a tie in cost by invocations, most-invoked first, then by name, a group by its prefix", () => {
+		// In the data route's order: cost, then invocations, then name.
 		const rows = skillRows([
-			skill("low", 1),
-			skill("g:a", 2),
-			skill("high", 4),
-			skill("g:b", 3),
-		]);
-		expect(labels(rows)).toEqual(["g:*", "high", "low"]);
-	});
-
-	it("breaks a tie in cost by name, a group by its prefix", () => {
-		const rows = skillRows([
-			skill("zeta", 1),
+			skill("alpha", 1, { invocations: 2 }),
+			skill("zeta", 1, { invocations: 2 }),
 			skill("beta:a", 0.5),
 			skill("beta:b", 0.5),
-			skill("alpha", 1),
 		]);
+		// The group ties alpha and zeta on cost (1) and invocations (2), so its prefix places it.
 		expect(labels(rows)).toEqual(["alpha", "beta:*", "zeta"]);
 	});
 
-	it("orders the skills inside a group by cost, ties by full name", () => {
+	it("ranks a group above a single skill of the same cost when it was invoked more", () => {
+		const rows = skillRows([
+			skill("solo", 1),
+			skill("g:a", 0.5),
+			skill("g:b", 0.5),
+		]);
+		expect(labels(rows)).toEqual(["g:*", "solo"]);
+	});
+
+	it("keeps skills of equal cost in the route's order: more invocations first, even when its name sorts later", () => {
+		expect(
+			labels(
+				skillRows([
+					skill("zip", 0, { invocations: 4 }),
+					skill("alpha", 0, { invocations: 1 }),
+				]),
+			),
+		).toEqual(["zip", "alpha"]);
+	});
+
+	it("orders the skills inside a group like the table's rows: cost, then invocations, then name", () => {
 		const [group] = skillRows([
-			skill("g:cheap", 1),
-			skill("g:b", 2),
 			skill("g:dear", 5),
+			skill("g:busy", 2, { invocations: 3 }),
 			skill("g:a", 2),
+			skill("g:b", 2),
+			skill("g:cheap", 1),
 		]);
 		if (group?.kind !== "group") throw new Error("expected a group");
 		expect(group.skills.map((s) => s.name)).toEqual([
 			"dear",
+			"busy",
 			"a",
 			"b",
 			"cheap",

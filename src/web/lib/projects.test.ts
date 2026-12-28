@@ -1,6 +1,14 @@
 import { describe, expect, it } from "vitest";
 import type { ProjectTotals } from "../../usage-payload";
-import { projectLabel, projectRows } from "./projects";
+import {
+	nextProjectSort,
+	PROJECT_TOP_N,
+	type ProjectSort,
+	type ProjectSortKey,
+	projectCount,
+	projectLabel,
+	projectRows,
+} from "./projects";
 
 describe("projectLabel", () => {
 	it.each([
@@ -141,5 +149,297 @@ describe("projectRows", () => {
 		expect(
 			projectRows([total("/a/x", 0), total("/a/y", 0)]).map((row) => row.share),
 		).toEqual([null, null]);
+	});
+});
+
+// Twelve projects. The cheapest, w/p11, has the most tokens and the most responses, so a sort
+// that is only the cost order read backwards would not put it first by tokens or responses.
+const twelve = (): ProjectTotals[] =>
+	Array.from({ length: 12 }, (_, i) =>
+		total(`/w/p${String(i).padStart(2, "0")}`, 100 - i, {
+			responses: i === 11 ? 500 : 20 - i,
+			tokens: i === 11 ? 9_000_000 : 1_000 * (12 - i),
+		}),
+	);
+
+const labels = (rows: { label: string }[]) => rows.map((row) => row.label);
+const sum = (rows: ProjectTotalsLike[], key: keyof ProjectTotalsLike) =>
+	rows.reduce((acc, row) => acc + row[key], 0);
+type ProjectTotalsLike = Pick<
+	ProjectTotals,
+	"responses" | "tokens" | "notionalCost"
+>;
+
+describe("projectRows, everything shown", () => {
+	it("has one row per label and no Other row", () => {
+		const rows = projectRows(twelve(), { showAll: true });
+		expect(rows).toHaveLength(12);
+		expect(rows.some((row) => row.other)).toBe(false);
+		expect(new Set(labels(rows)).size).toBe(12);
+		expect(rows.every((row) => row.paths.length === 1)).toBe(true);
+	});
+
+	it("still merges folders that share a label", () => {
+		const rows = projectRows(
+			[total("/a/code/app", 2), total("/b/code/app", 1), total("/a/x", 5)],
+			{ showAll: true },
+		);
+		expect(rows.map((row) => [row.label, row.paths.length])).toEqual([
+			["a/x", 1],
+			["code/app", 2],
+		]);
+	});
+
+	it("gives shares that add up to 1 within rounding", () => {
+		const rows = projectRows(twelve(), { showAll: true });
+		const shares = rows.map((row) => row.share as number);
+		expect(shares.every((share) => share > 0)).toBe(true);
+		expect(shares.reduce((a, b) => a + b, 0)).toBeCloseTo(1, 10);
+	});
+
+	it("is the same rows in the same order as the folded view for the first N, by default", () => {
+		const folded = projectRows(twelve());
+		const all = projectRows(twelve(), { showAll: true });
+		expect(labels(all).slice(0, PROJECT_TOP_N)).toEqual(
+			labels(folded).slice(0, PROJECT_TOP_N),
+		);
+	});
+
+	it("shows every row's figures, not only the first N", () => {
+		const all = projectRows(twelve(), { showAll: true });
+		const ninth = all.find((row) => row.label === "w/p08");
+		expect(ninth).toMatchObject({
+			notionalCost: 92,
+			responses: 12,
+			tokens: 4_000,
+			other: false,
+		});
+	});
+});
+
+describe("projectCount", () => {
+	it("counts labels, after merging folders", () => {
+		expect(projectCount([])).toBe(0);
+		expect(
+			projectCount([total("/a/code/app", 1), total("/b/code/app", 1)]),
+		).toBe(1);
+		expect(projectCount(twelve())).toBe(12);
+	});
+});
+
+describe("projectRows, sorted", () => {
+	const sorted = (
+		key: ProjectSortKey,
+		direction: ProjectSort["direction"],
+		showAll = true,
+	) => labels(projectRows(twelve(), { showAll, sort: { key, direction } }));
+
+	it("sorts by Project, A to Z and back", () => {
+		const az = Array.from(
+			{ length: 12 },
+			(_, i) => `w/p${String(i).padStart(2, "0")}`,
+		);
+		expect(sorted("label", "asc")).toEqual(az);
+		expect(sorted("label", "desc")).toEqual([...az].reverse());
+	});
+
+	it("sorts by Responses in both directions, with the cheapest project, which has the most, first when largest first", () => {
+		const desc = sorted("responses", "desc");
+		expect(desc[0]).toBe("w/p11");
+		expect(desc.slice(1)).toEqual(
+			Array.from({ length: 11 }, (_, i) => `w/p${String(i).padStart(2, "0")}`),
+		);
+		expect(sorted("responses", "asc")).toEqual([...desc].reverse());
+	});
+
+	it("sorts by Tokens in both directions, with the cheapest project first when largest first", () => {
+		const desc = sorted("tokens", "desc");
+		expect(desc[0]).toBe("w/p11");
+		expect(sorted("tokens", "asc")).toEqual([...desc].reverse());
+		expect(sorted("tokens", "asc").at(-1)).toBe("w/p11");
+	});
+
+	it("sorts by Notional cost in both directions", () => {
+		const desc = sorted("notionalCost", "desc");
+		expect(desc[0]).toBe("w/p00");
+		expect(desc.at(-1)).toBe("w/p11");
+		expect(sorted("notionalCost", "asc")).toEqual([...desc].reverse());
+	});
+
+	it("breaks a tie by label, A to Z, in either direction", () => {
+		const tied = [
+			total("/a/c", 1, { tokens: 7, responses: 2 }),
+			total("/a/a", 1, { tokens: 7, responses: 2 }),
+			total("/a/b", 1, { tokens: 7, responses: 2 }),
+		];
+		for (const key of ["responses", "tokens", "notionalCost"] as const) {
+			for (const direction of ["asc", "desc"] as const) {
+				expect(
+					labels(
+						projectRows(tied, { showAll: true, sort: { key, direction } }),
+					),
+				).toEqual(["a/a", "a/b", "a/c"]);
+			}
+		}
+	});
+
+	it.each(["label", "responses", "tokens", "notionalCost"] as const)(
+		"folded, keeps Other last when sorted by %s in either direction",
+		(key) => {
+			for (const direction of ["asc", "desc"] as const) {
+				const rows = projectRows(twelve(), { sort: { key, direction } });
+				expect(rows).toHaveLength(PROJECT_TOP_N + 1);
+				expect(rows.at(-1)?.other).toBe(true);
+				expect(rows.slice(0, -1).some((row) => row.other)).toBe(false);
+			}
+		},
+	);
+
+	it("folds the same eight costliest projects whatever the sort", () => {
+		const costliest = labels(projectRows(twelve()).slice(0, PROJECT_TOP_N));
+		for (const key of [
+			"label",
+			"responses",
+			"tokens",
+			"notionalCost",
+		] as const) {
+			const rows = projectRows(twelve(), {
+				sort: { key, direction: "desc" },
+			}).slice(0, -1);
+			expect(labels(rows).sort()).toEqual([...costliest].sort());
+		}
+	});
+
+	it("sorts the folded rows themselves, Other last", () => {
+		const rows = projectRows(twelve(), {
+			sort: { key: "tokens", direction: "desc" },
+		});
+		expect(labels(rows)).toEqual([
+			"w/p00",
+			"w/p01",
+			"w/p02",
+			"w/p03",
+			"w/p04",
+			"w/p05",
+			"w/p06",
+			"w/p07",
+			"Other",
+		]);
+		expect(
+			labels(
+				projectRows(twelve(), {
+					sort: { key: "label", direction: "desc" },
+				}),
+			),
+		).toEqual([
+			"w/p07",
+			"w/p06",
+			"w/p05",
+			"w/p04",
+			"w/p03",
+			"w/p02",
+			"w/p01",
+			"w/p00",
+			"Other",
+		]);
+	});
+
+	it("keeps each row's share with it when the order changes", () => {
+		const byLabel = (rows: ReturnType<typeof projectRows>) =>
+			new Map(rows.map((row) => [row.label, row.share]));
+		const base = byLabel(projectRows(twelve(), { showAll: true }));
+		for (const key of [
+			"label",
+			"responses",
+			"tokens",
+			"notionalCost",
+		] as const) {
+			expect(
+				byLabel(
+					projectRows(twelve(), {
+						showAll: true,
+						sort: { key, direction: "asc" },
+					}),
+				),
+			).toEqual(base);
+		}
+		const folded = projectRows(twelve(), {
+			sort: { key: "tokens", direction: "asc" },
+		});
+		expect(folded.find((row) => row.label === "w/p00")?.share).toBe(
+			base.get("w/p00"),
+		);
+		// 100 + ... + 89 = 1134; the tail is 92 + 91 + 90 + 89.
+		expect(folded.at(-1)?.share).toBeCloseTo((92 + 91 + 90 + 89) / 1134, 10);
+	});
+
+	it("adds up to the window's totals folded or expanded, in any order", () => {
+		const window = twelve();
+		for (const showAll of [false, true]) {
+			for (const key of [
+				"label",
+				"responses",
+				"tokens",
+				"notionalCost",
+			] as const) {
+				for (const direction of ["asc", "desc"] as const) {
+					const rows = projectRows(window, {
+						showAll,
+						sort: { key, direction },
+					});
+					expect(sum(rows, "responses")).toBe(sum(window, "responses"));
+					expect(sum(rows, "tokens")).toBe(sum(window, "tokens"));
+					expect(sum(rows, "notionalCost")).toBe(sum(window, "notionalCost"));
+				}
+			}
+		}
+	});
+
+	it("is the default order, cost then tokens then label, with no sort", () => {
+		expect(projectRows(twelve(), { sort: null, showAll: true })).toEqual(
+			projectRows(twelve(), { showAll: true }),
+		);
+	});
+});
+
+describe("nextProjectSort", () => {
+	it("sorts largest first on the first press, and A to Z for Project", () => {
+		expect(nextProjectSort(null, "responses")).toEqual({
+			key: "responses",
+			direction: "desc",
+		});
+		expect(nextProjectSort(null, "tokens")).toEqual({
+			key: "tokens",
+			direction: "desc",
+		});
+		expect(nextProjectSort(null, "notionalCost")).toEqual({
+			key: "notionalCost",
+			direction: "desc",
+		});
+		expect(nextProjectSort(null, "label")).toEqual({
+			key: "label",
+			direction: "asc",
+		});
+	});
+
+	it("reverses on the next press of the same header", () => {
+		expect(
+			nextProjectSort({ key: "tokens", direction: "desc" }, "tokens"),
+		).toEqual({ key: "tokens", direction: "asc" });
+		expect(
+			nextProjectSort({ key: "tokens", direction: "asc" }, "tokens"),
+		).toEqual({ key: "tokens", direction: "desc" });
+		expect(
+			nextProjectSort({ key: "label", direction: "asc" }, "label"),
+		).toEqual({ key: "label", direction: "desc" });
+	});
+
+	it("starts a different header at its own first direction", () => {
+		expect(
+			nextProjectSort({ key: "tokens", direction: "asc" }, "label"),
+		).toEqual({ key: "label", direction: "asc" });
+		expect(
+			nextProjectSort({ key: "label", direction: "desc" }, "responses"),
+		).toEqual({ key: "responses", direction: "desc" });
 	});
 });

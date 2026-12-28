@@ -1,7 +1,14 @@
 // @vitest-environment jsdom
-import { cleanup, render, screen, within } from "@testing-library/react";
+import {
+	cleanup,
+	fireEvent,
+	render,
+	screen,
+	within,
+} from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ProjectTotals } from "../../usage-payload";
+import { expectNoAxeViolations } from "../a11y.fixtures.js";
 import { PROJECT_TOP_N } from "../lib/projects";
 import { ProjectsSection } from "./ProjectsSection";
 
@@ -160,5 +167,302 @@ describe("ProjectsSection", () => {
 		renderSection([total("/a/x", { notionalCost: 1 })]);
 		expect(section().textContent).toContain("Last 30 days");
 		expect(section().textContent).toContain("never file contents");
+	});
+});
+
+// Twelve projects, costliest first. The cheapest, w/p11, has the most tokens and responses, so only
+// a real sort by those puts it first. The folded view hides it in Other.
+const twelve = (): ProjectTotals[] =>
+	Array.from({ length: 12 }, (_, i) =>
+		total(`/w/p${String(i).padStart(2, "0")}`, {
+			notionalCost: 100 - i,
+			responses: i === 11 ? 500 : 20 - i,
+			tokens: i === 11 ? 900 : 10 * (12 - i),
+		}),
+	);
+
+const labelsShown = () =>
+	screen
+		.getAllByRole("row")
+		.slice(1)
+		.map((row) => cells(row)[0]);
+
+const header = (name: string) =>
+	within(section()).getByRole("columnheader", { name });
+const sortButton = (name: string) =>
+	within(header(name)).getByRole("button", { name });
+const showAll = () =>
+	screen.getByRole("button", { name: /^Show all \d+ projects$/ });
+
+// A native button is activated by Enter on keydown and Space on keyup, which jsdom does not do for
+// us: do what a browser does unless the page cancelled the key, and say which key it was.
+function pressKey(element: HTMLElement, key: "Enter" | " ") {
+	element.focus();
+	const down = fireEvent.keyDown(element, { key });
+	const up = fireEvent.keyUp(element, { key });
+	if (key === "Enter" && down) fireEvent.click(element);
+	if (key === " " && up) fireEvent.click(element);
+}
+
+describe("ProjectsSection, show all", () => {
+	it("names the count on a button that replaces the Other row with its projects", () => {
+		renderSection(twelve());
+		const button = showAll();
+		expect(button.textContent).toBe("Show all 12 projects");
+		expect(button.getAttribute("aria-expanded")).toBe("false");
+		expect(screen.queryByText("w/p09")).toBeNull();
+		fireEvent.click(button);
+		const expanded = screen.getByRole("button", { name: "Show top 8" });
+		expect(expanded.getAttribute("aria-expanded")).toBe("true");
+		expect(screen.queryByRole("button", { name: /Show all/ })).toBeNull();
+		expect(labelsShown()).toHaveLength(12);
+		expect(labelsShown()).not.toContain("Other");
+	});
+
+	it("reveals the ninth and later projects with their own figures", () => {
+		renderSection(twelve());
+		fireEvent.click(showAll());
+		const rows = screen.getAllByRole("row").slice(1);
+		expect(cells(rows[8] as HTMLElement)).toEqual([
+			"w/p08",
+			"12",
+			"40",
+			"$92.00",
+			"8.1%",
+		]);
+		expect(cells(rows[11] as HTMLElement).slice(0, 3)).toEqual([
+			"w/p11",
+			"500",
+			"900",
+		]);
+	});
+
+	it("folds back to the top eight and Other with Show top 8", () => {
+		renderSection(twelve());
+		const before = labelsShown();
+		fireEvent.click(showAll());
+		fireEvent.click(screen.getByRole("button", { name: "Show top 8" }));
+		expect(labelsShown()).toEqual(before);
+		expect(labelsShown().at(-1)).toBe("Other");
+		expect(showAll().getAttribute("aria-expanded")).toBe("false");
+	});
+
+	it("keeps focus on the button when it toggles", () => {
+		renderSection(twelve());
+		showAll().focus();
+		fireEvent.click(showAll());
+		expect(document.activeElement).toBe(
+			screen.getByRole("button", { name: "Show top 8" }),
+		);
+	});
+
+	it("counts projects after merging folders that share a label", () => {
+		renderSection([
+			...twelve(),
+			total("/elsewhere/w/p00", { notionalCost: 1 }),
+		]);
+		expect(showAll().textContent).toBe("Show all 12 projects");
+	});
+
+	it("shows no button when the window has eight projects or fewer", () => {
+		renderSection(
+			Array.from({ length: PROJECT_TOP_N }, (_, i) =>
+				total(`/w/p${i}`, { notionalCost: 10 - i }),
+			),
+		);
+		expect(
+			within(section()).queryByRole("button", { name: /Show (all|top)/ }),
+		).toBeNull();
+		expect(screen.queryByText("Other")).toBeNull();
+	});
+
+	it("shows the button when there are nine projects", () => {
+		renderSection(
+			Array.from({ length: PROJECT_TOP_N + 1 }, (_, i) =>
+				total(`/w/p${i}`, { notionalCost: 10 - i }),
+			),
+		);
+		expect(showAll().textContent).toBe("Show all 9 projects");
+	});
+});
+
+describe("ProjectsSection, sorting", () => {
+	it("starts in the default order with no header sorted", () => {
+		renderSection(twelve());
+		for (const name of ["Project", "Responses", "Tokens", "Notional cost"]) {
+			expect(header(name).getAttribute("aria-sort")).toBeNull();
+		}
+		expect(labelsShown().slice(0, 3)).toEqual(["w/p00", "w/p01", "w/p02"]);
+		expect(header("Share").querySelector("button")).toBeNull();
+	});
+
+	it("puts the project with the most tokens first when expanded and sorted by Tokens", () => {
+		renderSection(twelve());
+		fireEvent.click(showAll());
+		fireEvent.click(sortButton("Tokens"));
+		expect(header("Tokens").getAttribute("aria-sort")).toBe("descending");
+		expect(labelsShown()[0]).toBe("w/p11");
+		fireEvent.click(sortButton("Tokens"));
+		expect(header("Tokens").getAttribute("aria-sort")).toBe("ascending");
+		expect(labelsShown().at(-1)).toBe("w/p11");
+	});
+
+	it("sorts by Responses, largest first, then reverses", () => {
+		renderSection(twelve());
+		fireEvent.click(showAll());
+		fireEvent.click(sortButton("Responses"));
+		expect(header("Responses").getAttribute("aria-sort")).toBe("descending");
+		expect(labelsShown().slice(0, 3)).toEqual(["w/p11", "w/p00", "w/p01"]);
+		fireEvent.click(sortButton("Responses"));
+		expect(header("Responses").getAttribute("aria-sort")).toBe("ascending");
+		expect(labelsShown().slice(-3)).toEqual(["w/p01", "w/p00", "w/p11"]);
+	});
+
+	it("sorts by Notional cost, largest first, then reverses", () => {
+		renderSection(twelve());
+		fireEvent.click(showAll());
+		fireEvent.click(sortButton("Notional cost"));
+		expect(header("Notional cost").getAttribute("aria-sort")).toBe(
+			"descending",
+		);
+		expect(labelsShown()[0]).toBe("w/p00");
+		fireEvent.click(sortButton("Notional cost"));
+		expect(labelsShown()[0]).toBe("w/p11");
+	});
+
+	it("sorts by Project from A to Z, then Z to A", () => {
+		renderSection(twelve().reverse());
+		fireEvent.click(showAll());
+		fireEvent.click(sortButton("Project"));
+		expect(header("Project").getAttribute("aria-sort")).toBe("ascending");
+		expect(labelsShown().slice(0, 2)).toEqual(["w/p00", "w/p01"]);
+		fireEvent.click(sortButton("Project"));
+		expect(header("Project").getAttribute("aria-sort")).toBe("descending");
+		expect(labelsShown().slice(0, 2)).toEqual(["w/p11", "w/p10"]);
+	});
+
+	it("moves aria-sort to the header last pressed", () => {
+		renderSection(twelve());
+		fireEvent.click(sortButton("Tokens"));
+		fireEvent.click(sortButton("Project"));
+		expect(header("Tokens").getAttribute("aria-sort")).toBeNull();
+		expect(header("Project").getAttribute("aria-sort")).toBe("ascending");
+	});
+
+	it.each([
+		["Enter", "Enter"],
+		["Space", " "],
+	] as const)("sorts with %s and keeps focus on the header", (_name, key) => {
+		renderSection(twelve());
+		fireEvent.click(showAll());
+		const button = sortButton("Tokens");
+		expect(button.tagName).toBe("BUTTON");
+		expect(button.getAttribute("type")).toBe("button");
+		pressKey(button, key);
+		expect(header("Tokens").getAttribute("aria-sort")).toBe("descending");
+		expect(labelsShown()[0]).toBe("w/p11");
+		expect(document.activeElement).toBe(sortButton("Tokens"));
+		pressKey(sortButton("Tokens"), key);
+		expect(header("Tokens").getAttribute("aria-sort")).toBe("ascending");
+		expect(document.activeElement).toBe(sortButton("Tokens"));
+	});
+
+	it("keeps the sort and the focus across expanding and folding", () => {
+		renderSection(twelve());
+		sortButton("Tokens").focus();
+		fireEvent.click(sortButton("Tokens"));
+		fireEvent.click(showAll());
+		expect(header("Tokens").getAttribute("aria-sort")).toBe("descending");
+		expect(labelsShown()[0]).toBe("w/p11");
+		fireEvent.click(screen.getByRole("button", { name: "Show top 8" }));
+		expect(header("Tokens").getAttribute("aria-sort")).toBe("descending");
+	});
+
+	it("folded, keeps Other last in every order, and sorts the eight named rows", () => {
+		renderSection(twelve());
+		for (const name of ["Project", "Responses", "Tokens", "Notional cost"]) {
+			fireEvent.click(sortButton(name));
+			expect(labelsShown().at(-1)).toBe("Other");
+			expect(labelsShown()).toHaveLength(9);
+			fireEvent.click(sortButton(name));
+			expect(labelsShown().at(-1)).toBe("Other");
+		}
+		fireEvent.click(sortButton("Tokens"));
+		fireEvent.click(sortButton("Tokens"));
+		expect(labelsShown()).toEqual([
+			"w/p07",
+			"w/p06",
+			"w/p05",
+			"w/p04",
+			"w/p03",
+			"w/p02",
+			"w/p01",
+			"w/p00",
+			"Other",
+		]);
+	});
+
+	it("keeps each row's share with it", () => {
+		renderSection(twelve());
+		fireEvent.click(showAll());
+		const shares = () =>
+			new Map(
+				screen
+					.getAllByRole("row")
+					.slice(1)
+					.map((row) => [cells(row)[0], cells(row)[4]]),
+			);
+		const before = shares();
+		fireEvent.click(sortButton("Tokens"));
+		expect(shares()).toEqual(before);
+	});
+
+	it("adds up to the window's totals folded or expanded, in any order", () => {
+		const window = twelve();
+		const sumOf = (key: keyof ProjectTotals) =>
+			window.reduce((acc, row) => acc + (row[key] as number), 0);
+		const shownTotals = () => {
+			const rows = screen.getAllByRole("row").slice(1);
+			const column = (at: number) =>
+				rows.reduce(
+					(acc, row) => acc + Number(cells(row)[at]?.replace(/[^\d.]/g, "")),
+					0,
+				);
+			return {
+				responses: column(1),
+				tokens: column(2),
+				cost: column(3),
+			};
+		};
+		renderSection(window);
+		const expectedResponses = sumOf("responses");
+		const expectedTokens = sumOf("tokens");
+		const expectedCost = sumOf("notionalCost");
+		for (const expanded of [false, true]) {
+			if (expanded) fireEvent.click(showAll());
+			for (const name of ["Project", "Responses", "Tokens", "Notional cost"]) {
+				for (let press = 0; press < 2; press++) {
+					fireEvent.click(sortButton(name));
+					expect(shownTotals()).toEqual({
+						responses: expectedResponses,
+						tokens: expectedTokens,
+						cost: expectedCost,
+					});
+				}
+			}
+		}
+	});
+});
+
+describe("ProjectsSection, accessibility", () => {
+	it("has no axe violation folded, expanded, or sorted", async () => {
+		const view = renderSection(twelve());
+		await expectNoAxeViolations(view.container);
+		fireEvent.click(showAll());
+		await expectNoAxeViolations(view.container);
+		fireEvent.click(sortButton("Tokens"));
+		await expectNoAxeViolations(view.container);
+		fireEvent.click(sortButton("Tokens"));
+		await expectNoAxeViolations(view.container);
 	});
 });

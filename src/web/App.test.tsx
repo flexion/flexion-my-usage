@@ -14,6 +14,8 @@ import type { DayBucket, SessionTotals, UsagePayload } from "../usage-payload";
 import type { UsageWindow, WindowSelection } from "../usage-window";
 import { App, errorText } from "./App";
 import { loadUsage } from "./api";
+import { formatCurrency } from "./lib/formatters";
+import { evenCosts, monthDays, sum } from "./lib/projection.fixtures";
 
 beforeEach(() => {
 	window.history.replaceState(null, "", "/");
@@ -1964,5 +1966,156 @@ describe("App: the custom date range", () => {
 			"claude",
 		);
 		expect(pressed("Claude Code")).toBe("true");
+	});
+});
+
+describe("App: the month-to-date projection (myusage-gow.31)", () => {
+	// September 2026 has 30 days. Today is the 10th, so month to date holds ten days.
+	const today = () => new Date(2026, 8, 10, 12);
+	const projectionLine = () => screen.queryByText(/on pace for/);
+
+	/** All sources cost $10 a day, claude alone $4 a day; the 30-day window is one $30 day. */
+	function projectionLoad() {
+		return async (window: WindowSelection, source: string | null) => {
+			const base = payloadFor(window, costFor(window));
+			if (window !== "mtd") return { ...base, sources: ["claude", "codex"] };
+			return {
+				...base,
+				days: monthDays(2026, 9, evenCosts(10, source === "claude" ? 4 : 10)),
+				sources: ["claude", "codex"],
+			};
+		};
+	}
+
+	it("shows the line under the KPI row with Month to date selected", async () => {
+		window.history.replaceState(null, "", "/?window=mtd");
+		render(<App save={noSave} load={projectionLoad()} now={today} />);
+		await screen.findByRole("region", { name: "Notional Cost" });
+		const line = screen.getByText(/on pace for/);
+		expect(line.textContent).toBe(
+			`${formatCurrency(100)} so far (10 of 30 days, today included) - on pace for ${formatCurrency((100 / 10) * 30)} this month, 20 days left`,
+		);
+		expect(line.closest("[aria-live]")).toBeNull();
+		expect(
+			screen
+				.getByRole("region", { name: "Total Tokens" })
+				.compareDocumentPosition(line) & Node.DOCUMENT_POSITION_FOLLOWING,
+		).toBeTruthy();
+	});
+
+	it("appears when Month to date is picked and goes when 30 days is picked", async () => {
+		render(<App save={noSave} load={projectionLoad()} now={today} />);
+		await screen.findByRole("region", { name: "Notional Cost" });
+		expect(projectionLine()).toBeNull();
+
+		fireEvent.click(screen.getByRole("button", { name: "Month to date" }));
+		await waitFor(() => expect(projectionLine()).not.toBeNull());
+		expect(projectionLine()?.textContent).toContain("$300.00");
+
+		fireEvent.click(screen.getByRole("button", { name: "30 days" }));
+		await kpiCost("$30.00");
+		expect(projectionLine()).toBeNull();
+	});
+
+	it("follows the source: one source picked shows that source's figures", async () => {
+		window.history.replaceState(null, "", "/?window=mtd");
+		render(<App save={noSave} load={projectionLoad()} now={today} />);
+		await waitFor(() => expect(projectionLine()).not.toBeNull());
+		expect(projectionLine()?.textContent).toBe(
+			"$100.00 so far (10 of 30 days, today included) - on pace for $300.00 this month, 20 days left",
+		);
+
+		fireEvent.click(
+			within(screen.getByRole("group", { name: "Source" })).getByRole(
+				"button",
+				{ name: "Claude" },
+			),
+		);
+		await waitFor(() =>
+			expect(projectionLine()?.textContent).toBe(
+				"$40.00 so far (10 of 30 days, today included) - on pace for $120.00 this month, 20 days left",
+			),
+		);
+	});
+
+	it("works the projection out from the days it was given: the same cost so far, earlier in the month, projects higher", async () => {
+		window.history.replaceState(null, "", "/?window=mtd");
+		for (const [elapsed, each] of [
+			[10, 6],
+			[20, 3],
+		] as const) {
+			cleanup();
+			const costs = evenCosts(elapsed, each);
+			render(
+				<App
+					save={noSave}
+					now={today}
+					load={async (window) => ({
+						...payloadFor(window, 0),
+						days: monthDays(2026, 9, costs),
+					})}
+				/>,
+			);
+			await waitFor(() => expect(projectionLine()).not.toBeNull());
+			expect(projectionLine()?.textContent).toContain(
+				`on pace for ${formatCurrency((sum(costs) / elapsed) * 30)} this month, ${30 - elapsed} days left`,
+			);
+		}
+	});
+
+	it("shows no line for a custom range that starts on the 1st", async () => {
+		window.history.replaceState(
+			null,
+			"",
+			"/?window=custom&from=2026-09-01&to=2026-09-10",
+		);
+		render(
+			<App
+				save={noSave}
+				now={today}
+				load={async (window) => ({
+					...payloadFor(window, 0),
+					days: monthDays(2026, 9, evenCosts(10, 10)),
+				})}
+			/>,
+		);
+		const cost = await screen.findByRole("region", { name: "Notional Cost" });
+		expect(cost.textContent).toContain("$100.00");
+		expect(projectionLine()).toBeNull();
+		expect(screen.queryByText(/so far/)).toBeNull();
+	});
+
+	it("shows no line while the month has no cost", async () => {
+		window.history.replaceState(null, "", "/?window=mtd");
+		render(
+			<App
+				save={noSave}
+				now={today}
+				load={async (window) => ({
+					...payloadFor(window, 0),
+					days: monthDays(2026, 9, evenCosts(10, 0)),
+				})}
+			/>,
+		);
+		await screen.findByRole("region", { name: "Notional Cost" });
+		expect(projectionLine()).toBeNull();
+	});
+
+	it("says 0 days left on the last day of the month", async () => {
+		window.history.replaceState(null, "", "/?window=mtd");
+		render(
+			<App
+				save={noSave}
+				now={() => new Date(2026, 8, 30, 12)}
+				load={async (window) => ({
+					...payloadFor(window, 0),
+					days: monthDays(2026, 9, evenCosts(30, 2)),
+				})}
+			/>,
+		);
+		await waitFor(() => expect(projectionLine()).not.toBeNull());
+		expect(projectionLine()?.textContent).toBe(
+			"$60.00 so far (30 of 30 days, today included) - on pace for $60.00 this month, 0 days left",
+		);
 	});
 });

@@ -400,6 +400,43 @@ describe("discoverTranscripts", () => {
 		expect(handles.map((h) => h.path).sort()).toEqual([session, direct].sort());
 	});
 
+	it("skips one workflow run's folder that cannot be listed and still returns the other run's agent transcripts and the session's", async () => {
+		const home = await isolatedHome();
+		const session = await writeTranscript(home, "-proj-a", "one", []);
+		const direct = await writeSubagent(
+			home,
+			"-proj-a",
+			"one",
+			"agent-a1.jsonl",
+			[],
+		);
+		await writeSubagent(
+			home,
+			"-proj-a",
+			"one",
+			"agent-lost.jsonl",
+			[],
+			"wf-bad",
+		);
+		const kept = await writeSubagent(
+			home,
+			"-proj-a",
+			"one",
+			"agent-b2.jsonl",
+			[],
+			"wf-ok",
+		);
+
+		const handles = await discoverTranscripts(
+			join(home, "projects"),
+			failing("EACCES", "wf-bad"),
+		);
+
+		expect(handles.map((h) => h.path).sort()).toEqual(
+			[session, direct, kept].sort(),
+		);
+	});
+
 	it("still surfaces an unexpected error from a subagents folder", async () => {
 		const home = await isolatedHome();
 		await writeTranscript(home, "-proj-a", "one", []);
@@ -732,6 +769,16 @@ describe("claudeSource.read: sub-agent transcripts", () => {
 
 		expect(rows.map((r) => [r.sessionId, r.project, r.messageId])).toEqual([
 			["sess-parent", "/work/wf", "msg_w1"],
+		]);
+	});
+
+	it("takes the session from the line's own sessionId over the session folder's name when they differ", async () => {
+		const rows = await readSubagent([
+			subagentLine("sess-from-the-line", { id: "msg_line" }),
+		]);
+
+		expect(rows.map((r) => [r.messageId, r.sessionId])).toEqual([
+			["msg_line", "sess-from-the-line"],
 		]);
 	});
 

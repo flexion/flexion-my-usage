@@ -37,6 +37,7 @@ import { dateAxis } from "../lib/dateAxis";
 import { formatCurrency, formatInt, formatTokens } from "../lib/formatters";
 import type { ModelFamily } from "../lib/modelFamily";
 import { sharePct } from "../lib/modelRanking";
+import { findModels, searchWords } from "../lib/modelSearch";
 import {
 	daysUsed,
 	heaviestDay,
@@ -59,6 +60,35 @@ const CHART_MARGIN = { top: 4, right: 4, left: 0, bottom: 4 };
 /** The most ticks the drawer's narrow chart has room to label. */
 const MAX_TICKS = 6;
 
+const SEARCH_LABEL: CSSProperties = {
+	display: "flex",
+	flexDirection: "column",
+	gap: "0.25rem",
+	margin: "0 0 0.5rem",
+	color: "var(--color-text-subtle)",
+};
+const SEARCH_FIELD: CSSProperties = {
+	padding: "0.3rem 0.5rem",
+	fontSize: "0.8125rem",
+	background: "var(--color-surface-2)",
+	color: "var(--color-text)",
+	border: "1px solid var(--color-border)",
+	borderRadius: "var(--radius-sm)",
+};
+const MATCH_BUTTON: CSSProperties = {
+	display: "block",
+	width: "100%",
+	textAlign: "left",
+	padding: "0.2rem 0.25rem",
+	fontSize: "0.8125rem",
+	fontFamily: "var(--font-mono)",
+	background: "transparent",
+	color: "var(--color-text-muted)",
+	border: "none",
+	borderRadius: "var(--radius-sm)",
+	cursor: "pointer",
+};
+
 const DT: CSSProperties = { color: "var(--color-text-subtle)" };
 const DD: CSSProperties = { margin: 0, fontFamily: "var(--font-mono)" };
 
@@ -68,6 +98,8 @@ export function ModelDetail({
 	days,
 	rates,
 	labelFor,
+	families,
+	onSwitch,
 	onClose,
 }: {
 	/** The row's visible label: the model's label, or the family's name. */
@@ -86,6 +118,8 @@ export function ModelDetail({
 	onClose: () => void;
 }) {
 	const [metric, setMetric] = useState<Metric>("cost");
+	const [query, setQuery] = useState("");
+	const found = findModels(families, query, labelFor);
 	const fmt = metricFormatters(metric);
 	const series = modelSeries(
 		days,
@@ -147,6 +181,45 @@ export function ModelDetail({
 			}
 			onClose={onClose}
 		>
+			<label style={SEARCH_LABEL}>
+				Find a model
+				<input
+					type="text"
+					value={query}
+					onChange={(event) => setQuery(event.target.value)}
+					autoComplete="off"
+					style={SEARCH_FIELD}
+				/>
+			</label>
+			{found.length > 0 && (
+				<ul
+					aria-label="Matching models"
+					style={{ listStyle: "none", margin: "0 0 0.75rem", padding: 0 }}
+				>
+					{found.map((match) => (
+						<li key={`${match.kind}:${match.id}`}>
+							<button
+								type="button"
+								onClick={() => {
+									onSwitch(match.id);
+									setQuery("");
+								}}
+								style={{
+									...MATCH_BUTTON,
+									fontWeight: match.kind === "family" ? 600 : 400,
+								}}
+							>
+								{match.label}
+							</button>
+						</li>
+					))}
+				</ul>
+			)}
+			{found.length === 0 && searchWords(query).length > 0 && (
+				<p style={{ margin: "0 0 0.75rem", color: "var(--color-text-subtle)" }}>
+					No model matches
+				</p>
+			)}
 			{(unpriced > 0 || overridden || listPriced) && (
 				<p style={{ margin: "0 0 0.5rem" }}>
 					{unpriced > 0 && <NoRateBadge tokens={unpriced} />}

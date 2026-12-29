@@ -171,6 +171,17 @@ function DayJumpInput({
 	first: string;
 	last: string;
 }) {
+	// What the input shows while it holds a value the window does not: a browser can report a
+	// date year-digit by year-digit (0002-.., 0020-.., 0202-.., 2026-..), and an intermediate one
+	// is no day to open. It stays here, out of the address, so the typing is not undone and adds no
+	// history entry; only a day inside the window (or a cleared input) is passed on.
+	const [draft, setDraft] = useState<string | null>(null);
+	// A day chosen elsewhere (a bar, Back, a window change) takes over the input from the draft.
+	const [draftFor, setDraftFor] = useState(selectedDay);
+	if (draftFor !== selectedDay) {
+		setDraftFor(selectedDay);
+		setDraft(null);
+	}
 	return (
 		<label
 			style={{
@@ -185,10 +196,17 @@ function DayJumpInput({
 			<input
 				ref={inputRef}
 				type="date"
-				value={selectedDay ?? ""}
+				value={draft ?? selectedDay ?? ""}
 				min={first}
 				max={last}
-				onChange={(e) => onDaySelect(e.target.value || null)}
+				onChange={(e) => {
+					const typed = e.target.value;
+					if (typed !== "" && (typed < first || typed > last)) setDraft(typed);
+					else {
+						setDraft(null);
+						onDaySelect(typed || null);
+					}
+				}}
 				style={{
 					padding: "0.25rem 0.4rem",
 					fontSize: "0.72rem",

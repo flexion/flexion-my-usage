@@ -46,5 +46,12 @@ export const OTHER_COLOR = "#64748b";
 /** The p90 reference line and its label on the distribution histogram (the warning amber). */
 export const P90_COLOR = "#f59e0b";
 
+/**
+ * The Daily chart's previous-period average line and its label: light slate, 4.5:1 or better on the
+ * card surfaces only. The label hangs over the bars at the chart's right edge, where it is weaker
+ * (the bars are the ground it sits on there), so the text alternative also states the figure.
+ */
+export const REFERENCE_COLOR = "#cbd5e1";
+
 /** Text on an accent fill: the selected toggle option and the Download button. */
 export const ON_ACCENT = "#ffffff";

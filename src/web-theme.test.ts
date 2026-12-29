@@ -11,6 +11,7 @@ import {
 	ON_ACCENT,
 	OTHER_COLOR,
 	P90_COLOR,
+	REFERENCE_COLOR,
 	STACK_COLORS,
 } from "./web/lib/chartTheme.js";
 import { contrastRatio, cssTokens } from "./web/lib/contrast.fixtures.js";
@@ -70,6 +71,14 @@ describe("chart text", () => {
 		for (const color of [CHART_COLORS.selected, P90_COLOR]) {
 			expect(
 				contrastRatio(color, token("--color-surface")),
+			).toBeGreaterThanOrEqual(AA_TEXT);
+		}
+	});
+
+	it("the previous-average label is at least 4.5:1 on a card", () => {
+		for (const surface of ["--color-surface", "--color-surface-2"]) {
+			expect(
+				contrastRatio(REFERENCE_COLOR, token(surface)),
 			).toBeGreaterThanOrEqual(AA_TEXT);
 		}
 	});

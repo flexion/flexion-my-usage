@@ -28,9 +28,36 @@ const TWO_PROVIDERS = [
 const KEY_A = overrideKey("gateway-a", "model-one");
 const KEY_B = overrideKey("gateway-b", 'team/odd"model-two');
 
-/** Replaces every `null` of a starter with `rate`, the way a person fills it in. */
+type Entries = Record<string, Record<string, number | null>>;
+
+/** Sets the given fields on every entry of a starter, the way a person edits the file. */
+const edit = (starter: string, fields: Record<string, number>) =>
+	JSON.stringify(
+		Object.fromEntries(
+			Object.entries(JSON.parse(starter) as Entries).map(([key, entry]) => [
+				key,
+				{ ...entry, ...fields },
+			]),
+		),
+		null,
+		2,
+	);
+
+/** Fills `input` and `output` of every entry with `rate`. */
 const fillIn = (starter: string, rate: number) =>
-	starter.replaceAll("null", String(rate));
+	edit(starter, { input: rate, output: rate });
+
+/**
+ * Fills in as the page says to: `input` and `output`, plus `cacheRead` and `cacheWrite` for a
+ * model whose responses used cache tokens.
+ */
+const fillInWithCache = (starter: string, rate: number) =>
+	edit(starter, {
+		input: rate,
+		output: rate,
+		cacheRead: rate,
+		cacheWrite: rate,
+	});
 
 describe("overrideKeyText", () => {
 	it("is the provider, a slash, then the model id as recorded", () => {
@@ -106,7 +133,7 @@ describe("the starter through the real overrides reader", () => {
 
 	it("is refused with one warning naming the output rate when only the input is filled in", async () => {
 		const cacheDir = await cacheDirWith(
-			starterOverrides(TWO_PROVIDERS).replace(/"input": null/g, '"input": 2'),
+			edit(starterOverrides(TWO_PROVIDERS), { input: 2 }),
 		);
 		const warnings: string[] = [];
 		const overrides = await loadPriceOverrides(cacheDir, (m) =>
@@ -138,9 +165,40 @@ describe("the starter through the real overrides reader", () => {
 				tokens: { input: M },
 			}),
 		];
-		const priceWith = async (text: string) => {
+		/** Rows of the first model carrying each kind of cache token, then both models with both. */
+		const cacheRows = () => [
+			usageRow({
+				provider: "gateway-a",
+				model: "model-one",
+				tokens: { input: M },
+			}),
+			usageRow({
+				provider: "gateway-a",
+				model: "model-one",
+				tokens: { input: M, cacheRead: M },
+			}),
+			usageRow({
+				provider: "gateway-a",
+				model: "model-one",
+				tokens: { input: M, cacheWrite: M },
+			}),
+			usageRow({
+				provider: "gateway-b",
+				model: 'team/odd"model-two',
+				tokens: { input: M, cacheRead: M, cacheWrite: M },
+			}),
+			usageRow({
+				provider: "gateway-a",
+				model: 'team/odd"model-two',
+				tokens: { input: M, cacheRead: M },
+			}),
+		];
+		const priceWith = async (
+			text: string,
+			priceRows: ReturnType<typeof rows> = rows(),
+		) => {
 			const warnings: string[] = [];
-			const priced = await price(rows(), {
+			const priced = await price(priceRows, {
 				cacheDir: await cacheDirWith(text),
 				fetch: fakeFetch(LITELLM_FIXTURE),
 				warn: (m) => warnings.push(m),
@@ -157,6 +215,67 @@ describe("the starter through the real overrides reader", () => {
 			expect(priced[0]?.notionalCost).toBeCloseTo(2, 9);
 			expect(priced[1]?.notionalCost).toBeCloseTo(2, 9);
 			expect(priced[2]?.notionalCost).toBe(0);
+		});
+
+		it("a starter filled in as the page says, with cacheRead and cacheWrite added, also prices the model's rows that carry cache tokens", async () => {
+			const { priced, warnings } = await priceWith(
+				fillInWithCache(starterOverrides(TWO_PROVIDERS), 2),
+				cacheRows(),
+			);
+			expect(warnings).toEqual([]);
+			expect(priced.map((row) => row.unpriced)).toEqual([
+				false,
+				false,
+				false,
+				false,
+				true,
+			]);
+			expect(priced.map((row) => row.notionalCost)).toEqual([
+				expect.closeTo(2, 9),
+				expect.closeTo(4, 9),
+				expect.closeTo(4, 9),
+				expect.closeTo(6, 9),
+				0,
+			]);
+		});
+
+		it("with only input and output filled in, a row with cache tokens stays unpriced, without a warning, which is why the page says to add the cache rates", async () => {
+			const { priced, warnings } = await priceWith(
+				fillIn(starterOverrides(TWO_PROVIDERS), 2),
+				cacheRows(),
+			);
+			expect(warnings).toEqual([]);
+			expect(priced.map((row) => row.unpriced)).toEqual([
+				false,
+				true,
+				true,
+				true,
+				true,
+			]);
+		});
+
+		it("the reader refuses a null cacheRead or cacheWrite, so the starter does not offer them", async () => {
+			const warnings: string[] = [];
+			const overrides = await loadPriceOverrides(
+				await cacheDirWith(
+					JSON.stringify({
+						"gateway-a/model-one": {
+							input: 2,
+							output: 2,
+							cacheRead: null,
+							cacheWrite: null,
+						},
+					}),
+				),
+				(m) => warnings.push(m),
+			);
+			expect(overrides.size).toBe(0);
+			expect(warnings).toHaveLength(1);
+			expect(warnings[0]).toContain('"gateway-a/model-one".cacheRead');
+			for (const entry of Object.values(
+				JSON.parse(starterOverrides(TWO_PROVIDERS)) as Entries,
+			))
+				expect(Object.keys(entry)).toEqual(["input", "output"]);
 		});
 
 		it("an unfilled starter prices nothing", async () => {

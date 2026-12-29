@@ -78,7 +78,10 @@ export function UnpricedSection({
 						To price them, put a price-overrides.json beside the cached price
 						table, with each rate in USD per million tokens; the README's Price
 						overrides section has the details. Each model's key below is what
-						the file needs, ready to select and copy.
+						the file needs, ready to select and copy. A model whose responses
+						also used cache tokens needs cacheRead and cacheWrite rates beside
+						input and output, or those responses stay unpriced; the starter
+						leaves the two out, so add them.
 					</p>
 					<table
 						style={{

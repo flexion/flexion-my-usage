@@ -78,10 +78,8 @@ describe("UnpricedSection", () => {
 			{ provider: "gateway-b", model: 'team/odd"model-two', tokens: 420 },
 		];
 
-		/** The starter's text, whether it is held in a <pre> or a read-only <textarea>. */
-		const textOf = (el: HTMLElement) =>
-			el instanceof HTMLTextAreaElement ? el.value : el.textContent;
-		const starterBlock = () => screen.getByLabelText(/starter/i);
+		const starterBlock = () =>
+			screen.getByLabelText(/starter/i) as HTMLTextAreaElement;
 
 		it("says that a price-overrides.json beside the cached price table prices them, in USD per million tokens, and points at the README's Price overrides section", () => {
 			renderSection(TWO);
@@ -90,6 +88,18 @@ describe("UnpricedSection", () => {
 			expect(sentence.textContent).toContain("cached price table");
 			expect(sentence.textContent).toContain("README");
 			expect(sentence.textContent).toContain("Price overrides");
+		});
+
+		it("says that a model whose responses used cache tokens needs cacheRead and cacheWrite rates too, which the starter leaves out", () => {
+			renderSection(TWO);
+			const sentence = screen.getByText(/cache tokens/i);
+			expect(sentence.textContent).toContain("cacheRead");
+			expect(sentence.textContent).toContain("cacheWrite");
+			expect(sentence.textContent).toContain("input and output");
+			const entries = Object.values(JSON.parse(starterBlock().value));
+			for (const entry of entries) {
+				expect(Object.keys(entry as object)).toEqual(["input", "output"]);
+			}
 		});
 
 		it("shows each row's override key exactly as the file needs it, as selectable text", () => {
@@ -108,16 +118,13 @@ describe("UnpricedSection", () => {
 			renderSection(TWO);
 			const block = starterBlock();
 			expect(block.getAttribute("contenteditable")).toBeNull();
-			if (block instanceof HTMLTextAreaElement) {
-				expect(block.readOnly).toBe(true);
-			} else {
-				expect(block.querySelector("input, textarea")).toBeNull();
-			}
-			expect(JSON.parse(textOf(block) as string)).toEqual({
+			expect(block.tagName).toBe("TEXTAREA");
+			expect(block.readOnly).toBe(true);
+			expect(JSON.parse(block.value)).toEqual({
 				"gateway-a/model-one": { input: null, output: null },
 				'gateway-b/team/odd"model-two': { input: null, output: null },
 			});
-			expect(Object.keys(JSON.parse(textOf(block) as string))).toEqual([
+			expect(Object.keys(JSON.parse(block.value))).toEqual([
 				"gateway-a/model-one",
 				'gateway-b/team/odd"model-two',
 			]);

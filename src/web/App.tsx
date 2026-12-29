@@ -234,6 +234,13 @@ export function announcement(state: State): string {
 	return `Usage loaded: ${[selectionLabel(state.window), which].filter(Boolean).join(", ")}`;
 }
 
+/** Whether two selections are the same window, or the same date range. */
+function sameWindow(a: WindowSelection, b: WindowSelection): boolean {
+	return typeof a === "string" || typeof b === "string"
+		? a === b
+		: a.from === b.from && a.to === b.to;
+}
+
 function Body({
 	state,
 	window,
@@ -245,7 +252,13 @@ function Body({
 	source: string | null;
 	save: (filename: string, text: string) => void;
 }) {
-	if (state.status === "loading") {
+	// An answer for a window or source the reader has just left (Back or Forward moved the URL, and
+	// the load for the new one starts only after this render) is not shown: the sections would
+	// check what the address holds against days that are not the ones it was made for.
+	const stale =
+		state.status === "ready" &&
+		(!sameWindow(state.window, window) || state.source !== source);
+	if (state.status === "loading" || stale) {
 		return (
 			<section aria-busy="true" aria-label="Loading usage">
 				<SkeletonKpiRow />

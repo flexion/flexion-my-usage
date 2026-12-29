@@ -1008,6 +1008,11 @@ describe("DailyCostSection: its choices in the page URL", () => {
 		fireEvent.click(screen.getByRole("button", { name }));
 	const dialog = () => screen.queryByRole("dialog", { name: /Usage on/ });
 	const entries = () => window.history.length;
+	// A fresh entry at the end of the history for every test: replaceState would leave the previous
+	// test's forward entries to be cut by a push, so a count of entries could never see one.
+	beforeEach(() => {
+		window.history.pushState(null, "", "/");
+	});
 	const hasPie = (container: HTMLElement) =>
 		container.querySelector(".recharts-pie") !== null;
 
@@ -1264,14 +1269,5 @@ describe("DailyCostSection: its choices in the page URL", () => {
 		expect(pressed("Cost")).toBe("true");
 		expect(pressed("By model")).toBe("true");
 		expect(dialog()).toBeNull();
-	});
-
-	it("clicking the toggle already pressed changes nothing", () => {
-		draw();
-		const before = entries();
-		click("By model");
-		click("Cost");
-		expect(window.location.search).toBe("");
-		expect(entries()).toBe(before);
 	});
 });

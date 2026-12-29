@@ -1,6 +1,6 @@
 {
 	"name": "@flexion.us/my-usage",
-	"version": "0.2.1",
+	"version": "0.3.0",
 	"description": "Local, offline dashboard for your own AI coding-agent usage and notional cost.",
 	"license": "MIT",
 	"repository": {

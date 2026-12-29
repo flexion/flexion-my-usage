@@ -72,6 +72,98 @@ export function usageCsv(rows: UsageRow[]): string {
 	return `${lines.join("\r\n")}\r\n`;
 }
 
+/** The summary's columns: the detail's, less the day, which it sums away. */
+const SUMMARY_CSV_HEADER = USAGE_CSV_HEADER.slice(1);
+
+/**
+ * Notional cost in millionths of a dollar, read back from the text the detail file prints for it
+ * (cost rounds the exact binary value, which a float product rounded half-up can disagree with
+ * near a half-micro), so sums of it add up exactly to the detail file's lines.
+ */
+const micros = (value: number): number => Math.round(Number(cost(value)) * 1e6);
+
+/** -1, 0 or 1 by code-unit order, so the order never depends on the machine's locale. */
+const compare = (a: string, b: string): number => Number(a > b) - Number(a < b);
+
+type Sums = {
+	responses: number;
+	tokens: [number, number, number, number, number];
+	micros: number;
+};
+
+/**
+ * The summary by model: the header, then one line per source, provider and model with its
+ * responses, five token counts and notional cost summed over the window, largest cost first
+ * (then most tokens, then model, source and provider name), then a TOTAL line. Each cost is summed in the six places the
+ * detail file prints, so the lines add up to the TOTAL, and the TOTAL to the detail file's lines.
+ */
+export function summaryCsv(rows: UsageRow[]): string {
+	const groups = new Map<
+		string,
+		{ source: string; provider: string; model: string; sums: Sums }
+	>();
+	const total: Sums = { responses: 0, tokens: [0, 0, 0, 0, 0], micros: 0 };
+	const add = (sums: Sums, row: UsageRow): void => {
+		sums.responses += row.responses;
+		sums.tokens[0] += row.input;
+		sums.tokens[1] += row.output;
+		sums.tokens[2] += row.cacheRead;
+		sums.tokens[3] += row.cacheWrite;
+		sums.tokens[4] += row.reasoning;
+		sums.micros += micros(row.notionalCost);
+	};
+	for (const row of rows) {
+		const key = JSON.stringify([row.source, row.provider, row.model]);
+		let group = groups.get(key);
+		if (group === undefined) {
+			group = {
+				source: row.source,
+				provider: row.provider,
+				model: row.model,
+				sums: { responses: 0, tokens: [0, 0, 0, 0, 0], micros: 0 },
+			};
+			groups.set(key, group);
+		}
+		add(group.sums, row);
+		add(total, row);
+	}
+	const tokenCount = (sums: Sums): number =>
+		sums.tokens.reduce((n, t) => n + t, 0);
+	const ordered = [...groups.values()].sort(
+		(a, b) =>
+			b.sums.micros - a.sums.micros ||
+			tokenCount(b.sums) - tokenCount(a.sums) ||
+			compare(a.model, b.model) ||
+			compare(a.source, b.source) ||
+			compare(a.provider, b.provider),
+	);
+	const line = (
+		source: string,
+		provider: string,
+		model: string,
+		sums: Sums,
+	): string =>
+		[
+			csvCell(source),
+			csvCell(provider),
+			csvCell(model),
+			csvCell(sums.responses),
+			...sums.tokens.map(csvCell),
+			cost(sums.micros / 1e6),
+		].join(",");
+	const lines = [
+		SUMMARY_CSV_HEADER.map(csvCell).join(","),
+		...ordered.map((g) => line(g.source, g.provider, g.model, g.sums)),
+		line("TOTAL", "", "", total),
+	];
+	return `${lines.join("\r\n")}\r\n`;
+}
+
+/** The summary's download name: the detail file's, with -by-model before .csv. */
+export function summaryFilename(filename: string): string {
+	return filename.replace(/\.csv$/, "-by-model.csv");
+}
+
 /**
  * The download's name: the window, the source when one is chosen, and the days it spans, e.g.
  * my-usage-30d-2026-08-03-to-2026-09-01.csv or my-usage-30d-claude-2026-08-03-to-2026-09-01.csv.

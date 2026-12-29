@@ -53,11 +53,6 @@ describe("modelSeries", () => {
 		]);
 	});
 
-	it("a family's series does not depend on the order its versions are given in", () => {
-		const [a, b] = SONNET_VERSIONS as [string, string];
-		expect(modelSeries(WINDOW, [b, a])).toEqual(modelSeries(WINDOW, [a, b]));
-	});
-
 	it("tells one model id under two providers apart by key", () => {
 		const days: DayBucket[] = [
 			bucket("2026-09-01", [

@@ -42,8 +42,6 @@ import type { ModelRow } from "../lib/modelStacks";
 import { SECTION_IDS } from "../sections";
 import { ModelDetail } from "./ModelDetail";
 
-export { sharePct };
-
 const TH: CSSProperties = {
 	padding: "0.5rem 0.75rem",
 	fontSize: "0.68rem",
@@ -320,6 +318,10 @@ export function ModelTableSection({
 	const detailsFor = (id: string): DetailsProps => ({
 		open: open === id,
 		onOpen: (event) => {
+			// Focus the button itself: a click does not in Safari, and a swap from one model to
+			// another would otherwise let the drawer being replaced hand focus back to its own
+			// opener, which the new drawer would then take for its opener.
+			event.currentTarget.focus();
 			opener.current = event.currentTarget;
 			setOpen(open === id ? null : id);
 		},

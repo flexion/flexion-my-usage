@@ -255,7 +255,7 @@ describe("the page on a year of heavy usage", () => {
 		);
 		// ...and drew the model across every day of the year, not a truncated window.
 		expect(drawer.chart).toMatch(/365 days from 2025-06-16 to 2026-06-15/);
-		expect(drawer.bars).toBeGreaterThanOrEqual(1);
+		expect(drawer.bars).toBe(365);
 		expect(drawer.ms).toBeLessThan(DRAWER_BUDGET_MS);
 	});
 });

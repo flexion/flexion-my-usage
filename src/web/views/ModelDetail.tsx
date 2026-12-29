@@ -42,6 +42,9 @@ import { StackedTooltip } from "../lib/stackedSeries";
 
 const CHART_HEIGHT = 160;
 
+/** The bars' series key. The tooltip names the series by the drawer's title, not by this. */
+const VALUE_KEY = "value";
+
 /** Rendered size before the browser reports the real one - and the size under test. */
 const INITIAL_DIMENSION = { width: 360, height: CHART_HEIGHT };
 
@@ -82,12 +85,9 @@ export function ModelDetail({
 		day: day.day,
 		value: metricValue(day, metric),
 	}));
-	// The bars' series key, which the tooltip names through labelFor: a model's own key, or the
-	// family's name (which labelFor passes through as it is). Neither can read "day".
-	const valueKey = rows.length > 1 ? title : (rows[0] as ModelRow).key;
 	const bars = points.map((point) => ({
 		day: point.day,
-		[valueKey]: point.value,
+		[VALUE_KEY]: point.value,
 	}));
 	const sum = (pick: (row: ModelRow) => number) =>
 		rows.reduce((total, row) => total + pick(row), 0);
@@ -192,14 +192,14 @@ export function ModelDetail({
 							cursor={TOOLTIP_CURSOR}
 							content={
 								<StackedTooltip
-									displayKey={labelFor}
-									hoveredKey={valueKey}
+									displayKey={() => title}
+									hoveredKey={VALUE_KEY}
 									formatValue={fmt.value}
 								/>
 							}
 						/>
 						<Bar
-							dataKey={valueKey}
+							dataKey={VALUE_KEY}
 							fill={CHART_COLORS.accent}
 							radius={[3, 3, 0, 0]}
 							isAnimationActive={false}

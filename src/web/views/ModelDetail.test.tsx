@@ -150,6 +150,28 @@ describe("ModelDetail", () => {
 		).toEqual(["Aug 30", "31", "Sep", "2", "3"]);
 	});
 
+	it.each([
+		["a model", "claude-opus-4-1", [OPUS]],
+		["a family", "Claude Sonnet", SONNETS],
+	])(
+		"hovering a bar of %s names it in the tooltip, as the drawer does",
+		async (_kind, title, keys) => {
+			const { container } = open(title, keys);
+			fireEvent.mouseEnter(
+				container.querySelector(".recharts-bar-rectangle") as Element,
+			);
+			fireEvent.mouseMove(
+				container.querySelector(".recharts-wrapper") as Element,
+				{ clientX: 200, clientY: 100 },
+			);
+			await waitFor(() =>
+				expect(
+					container.querySelector(".recharts-tooltip-wrapper")?.textContent,
+				).toContain(title),
+			);
+		},
+	);
+
 	it("gives the chart a sentence for its name, and the same figures as a data table", async () => {
 		open("claude-opus-4-1", [OPUS]);
 		expect(chart().getAttribute("aria-label")).toBe(

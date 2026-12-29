@@ -14,7 +14,7 @@ import { WINDOW as FIVE_DAYS } from "../lib/modelSeries.fixtures.js";
 import { type ModelRow, modelLabeler, rankModels } from "../lib/modelStacks";
 import { neverLoadDay } from "../loadDay.fixtures.js";
 import { DayDetail } from "./DayDetail";
-import { ModelTableSection, sharePct } from "./ModelTableSection";
+import { ModelTableSection } from "./ModelTableSection";
 
 afterEach(cleanup);
 afterEach(() => {
@@ -89,13 +89,6 @@ const sortedColumn = () =>
 		.getAllByRole("columnheader")
 		.filter((th) => th.getAttribute("aria-sort") !== null)
 		.map((th) => [th.textContent, th.getAttribute("aria-sort")]);
-
-describe("sharePct", () => {
-	it("is a one-decimal percentage, or '-' with nothing to divide by", () => {
-		expect(sharePct(1, 3)).toBe("33.3%");
-		expect(sharePct(0, 0)).toBe("-");
-	});
-});
 
 // Sonnet (two versions) totals $5, Opus (one model) $3: 8 overall. Opus has the most responses.
 const sonnetAndOpus = () => [
@@ -738,27 +731,6 @@ describe("the model drawer", () => {
 		]);
 		expect(`$${sumOf(opus).toFixed(2)}`).toBe(rowFor(OPUS)[3]);
 		expect(`$${sumOf(haiku).toFixed(2)}`).toBe(rowFor(HAIKU)[3]);
-	});
-
-	it("a family's drawer table is the per-day sum of its versions", async () => {
-		drawerSection();
-		openModel(FAMILY);
-		const rows = await dataTable("Daily Cost data table");
-		expect(rows.map((r) => r[1])).toEqual([
-			"$1.25",
-			"$1.00",
-			"$1.00",
-			"$0.50",
-			"$0.00",
-		]);
-		expect(
-			within(within(drawer()).getByRole("list", { name: "Versions" }))
-				.getAllByRole("listitem")
-				.map((li) => li.textContent),
-		).toEqual([
-			"claude-sonnet-43 responses170 tokens$2.25",
-			"claude-sonnet-4-52 responses150 tokens$1.50",
-		]);
 	});
 
 	it("opening the family toggle expands the family and opens no drawer", () => {

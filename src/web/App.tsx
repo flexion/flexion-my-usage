@@ -179,6 +179,7 @@ function Dashboard({
 			</div>
 			<DailyCostSection
 				days={days}
+				previous={previous}
 				labelFor={labelFor}
 				windowLabel={selectionLabel(window)}
 				sources={payload.sources}

@@ -15,9 +15,11 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type {
 	DayBucket,
 	ModelTotals,
+	PeriodTotals,
 	SourceTotals,
 	TokenBuckets,
 } from "../../usage-payload";
+import { expectNoAxeViolations } from "../a11y.fixtures.js";
 import { OTHER_COLOR, STACK_COLORS } from "../lib/chartTheme";
 import { modelKey, modelLabeler } from "../lib/modelStacks";
 import { neverLoadDay } from "../loadDay.fixtures.js";
@@ -84,14 +86,19 @@ const DAYS = [
 	day("2026-09-03", []),
 ];
 
+/** The window before this one, when a test is not about it: no usage at all. */
+const NO_PREVIOUS: PeriodTotals = { notionalCost: 0, tokens: 0, responses: 0 };
+
 function renderSection(
 	days: DayBucket[] = DAYS,
 	windowLabel = "Last 3 days",
 	sources: string[] = [],
+	previous: PeriodTotals = NO_PREVIOUS,
 ) {
 	return render(
 		<DailyCostSection
 			days={days}
+			previous={previous}
 			sources={sources}
 			labelFor={modelLabeler(days)}
 			windowLabel={windowLabel}
@@ -1308,6 +1315,7 @@ describe("DailyCostSection: its choices in the page URL", () => {
 			rerender(
 				<DailyCostSection
 					days={days}
+					previous={NO_PREVIOUS}
 					sources={ALL_SOURCES}
 					labelFor={modelLabeler(days)}
 					windowLabel="Another window"
@@ -1361,5 +1369,137 @@ describe("DailyCostSection: its choices in the page URL", () => {
 		expect(pressed("Cost")).toBe("true");
 		expect(pressed("By model")).toBe("true");
 		expect(dialog()).toBeNull();
+	});
+});
+
+// The previous window's daily average, as a dashed line across the chart (myusage-gow.38): which
+// days ran above the earlier pace.
+describe("DailyCostSection: the previous period's daily average", () => {
+	// The three days in DAYS are a window of three days; the 37.20 and 3.6M before it average
+	// $12.40 and 1.2M a day.
+	const PREVIOUS: PeriodTotals = {
+		notionalCost: 37.2,
+		tokens: 3_600_000,
+		responses: 9,
+	};
+	const COST_LABEL = "prev avg $12.40/day";
+	const TOKENS_LABEL = "prev avg 1.20M/day";
+	const draw = (previous: PeriodTotals = PREVIOUS, days = DAYS) =>
+		renderSection(days, "Last days", ["claude", "codex"], previous);
+	const click = (name: string) =>
+		fireEvent.click(screen.getByRole("button", { name }));
+	const label = () => screen.queryByText(/^prev avg /)?.textContent ?? null;
+	const lines = (container: HTMLElement) =>
+		container.querySelectorAll(".recharts-reference-line-line");
+	/** The y axis's drawn ticks, as numbers (cost mode: "$100.00" is 100). */
+	const yTicks = (container: HTMLElement) =>
+		[
+			...container.querySelectorAll(
+				".recharts-yAxis-tick-labels .recharts-cartesian-axis-tick-value",
+			),
+		].map((t) => Number((t.textContent ?? "").replace("$", "")));
+
+	it("labels a dashed line with the previous average in cost, in each stack", () => {
+		const { container } = draw();
+		// Opens By model.
+		expect(label()).toBe(COST_LABEL);
+		expect(lines(container)).toHaveLength(1);
+		expect(lines(container)[0]?.getAttribute("stroke-dasharray")).toBeTruthy();
+		click("By source");
+		expect(label()).toBe(COST_LABEL);
+		expect(lines(container)).toHaveLength(1);
+		click("Total");
+		expect(label()).toBe(COST_LABEL);
+		expect(lines(container)).toHaveLength(1);
+	});
+
+	it("labels it with the token average in Tokens, in each stack", () => {
+		const { container } = draw();
+		click("Tokens");
+		expect(label()).toBe(TOKENS_LABEL);
+		click("By source");
+		expect(label()).toBe(TOKENS_LABEL);
+		click("Total");
+		expect(label()).toBe(TOKENS_LABEL);
+		expect(lines(container)).toHaveLength(1);
+	});
+
+	it("is drawn in the area drawing of a window longer than MAX_BAR_DAYS, at that window's day count", () => {
+		const long = Array.from({ length: MAX_BAR_DAYS + 1 }, (_, i) => {
+			const date = new Date(Date.UTC(2026, 0, 1 + i));
+			return day(date.toISOString().slice(0, 10), [totals("alpha", 1, 10)]);
+		});
+		const { container } = draw(
+			{ notionalCost: 1210, tokens: 12_100, responses: 1 },
+			long,
+		);
+		expect(container.querySelectorAll(".recharts-area").length).toBeGreaterThan(
+			0,
+		);
+		expect(label()).toBe("prev avg $10.00/day");
+		expect(lines(container)).toHaveLength(1);
+		click("Tokens");
+		expect(label()).toBe("prev avg 100/day");
+	});
+
+	it("is not drawn in the pie", () => {
+		const { container } = draw();
+		click("Pie");
+		expect(container.querySelector(".recharts-pie")).not.toBeNull();
+		expect(label()).toBeNull();
+		expect(lines(container)).toHaveLength(0);
+		click("By source");
+		expect(label()).toBeNull();
+	});
+
+	it("is not drawn when the previous window had none of the measure", () => {
+		const { container } = draw({ ...PREVIOUS, notionalCost: 0 });
+		expect(label()).toBeNull();
+		expect(lines(container)).toHaveLength(0);
+		// Tokens it did have: the measure decides, not the whole window.
+		click("Tokens");
+		expect(label()).toBe(TOKENS_LABEL);
+	});
+
+	it("is each payload's own previous total over the window's day count, not a fixed text", () => {
+		const first = draw({ ...PREVIOUS, notionalCost: 30 });
+		expect(label()).toBe("prev avg $10.00/day");
+		first.unmount();
+		draw({ ...PREVIOUS, notionalCost: 6 });
+		expect(label()).toBe("prev avg $2.00/day");
+		click("Tokens");
+		expect(label()).toBe(TOKENS_LABEL);
+	});
+
+	it("grows the y axis to include a previous average above every bar", () => {
+		// The days' tallest is $3; the line is at $100 a day.
+		const { container } = draw({ ...PREVIOUS, notionalCost: 300 });
+		click("Total");
+		const ticks = yTicks(container);
+		expect(Math.max(...ticks)).toBeGreaterThanOrEqual(100);
+		expect(label()).toBe("prev avg $100.00/day");
+		// And with a line below the bars, the axis is the bars' own, not stretched.
+		cleanup();
+		const low = draw({ ...PREVIOUS, notionalCost: 0.3 });
+		expect(Math.max(...yTicks(low.container))).toBeLessThan(100);
+	});
+
+	it("names the previous average in the chart's accessible summary, and has no axe violation", async () => {
+		const { container } = draw();
+		const names = (line: string) => (name: string) =>
+			name.includes(`The dashed line is at ${line}. The data table below`);
+		expect(screen.getByRole("img", { name: names(COST_LABEL) })).toBeTruthy();
+		click("Tokens");
+		expect(screen.getByRole("img", { name: names(TOKENS_LABEL) })).toBeTruthy();
+		await expectNoAxeViolations(container);
+	});
+
+	it("says nothing of a line in the summary when there is none", () => {
+		draw(NO_PREVIOUS);
+		expect(
+			screen
+				.getByRole("img", { name: /^Daily Cost by model/ })
+				.getAttribute("aria-label"),
+		).not.toMatch(/dashed line/);
 	});
 });

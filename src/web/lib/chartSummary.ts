@@ -27,15 +27,31 @@ function dayCount(n: number): string {
 }
 
 /**
+ * The previous window's daily average as the Daily chart's line says it ("prev avg $12.40/day"):
+ * its total over `dayCount`, the days of the window on show (the two windows are the same
+ * length). Null when the previous window had none of the measure: there is no line to label.
+ */
+export function previousAverageLabel(
+	previousTotal: number,
+	dayCount: number,
+	format: (value: number) => string,
+): string | null {
+	if (previousTotal <= 0) return null;
+	return `prev avg ${format(previousTotal / dayCount)}/day`;
+}
+
+/**
  * The Daily chart in a sentence: its title (and stack, when it has one), the span, the total and
- * the heaviest day (the earliest of equally heavy ones). `points` is never empty: the chart isn't
- * drawn for an empty window.
+ * the heaviest day (the earliest of equally heavy ones), and, when the chart draws one, what its
+ * dashed line says (`previousAverage`, from previousAverageLabel). `points` is never empty: the
+ * chart isn't drawn for an empty window.
  */
 export function dailySummary(
 	title: string,
 	stack: string | null,
 	points: DayPoint[],
 	format: (value: number) => string,
+	previousAverage: string | null = null,
 ): string {
 	const first = (points[0] as DayPoint).day;
 	const last = (points[points.length - 1] as DayPoint).day;
@@ -49,7 +65,7 @@ export function dailySummary(
 		points.length === 1
 			? `1 day, ${first}`
 			: `${dayCount(points.length)} from ${first} to ${last}`;
-	return `${title}${stack ? ` by ${stack}` : ""}, ${span}. Total ${format(total)}, highest day ${peak.day} at ${format(peak.value)}. The data table below has every figure.`;
+	return `${title}${stack ? ` by ${stack}` : ""}, ${span}. Total ${format(total)}, highest day ${peak.day} at ${format(peak.value)}.${previousAverage ? ` The dashed line is at ${previousAverage}.` : ""} The data table below has every figure.`;
 }
 
 /**

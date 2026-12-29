@@ -10,9 +10,11 @@
 // token stack (lib/tokenBucketSeries.ts): Total in Tokens mode stacks each day's input, output,
 // cache read, cache write and reasoning instead of drawing one bar for their sum.
 //
-// Left behind, because this page has nothing for them to show: the billed-vs-subscription split
-// and its hatched bars (every figure here is one notional measure), and the previous-period
-// reference line and month-to-date projection (one fixed window, no comparison period).
+// And the previous window's daily average as a dashed reference line across the bars or areas
+// (not the pie), labelled "prev avg $12.40/day", so a day above the earlier pace stands out.
+//
+// Left behind, because this page has nothing for it to show: the billed-vs-subscription split and
+// its hatched bars (every figure here is one notional measure).
 //
 // One deliberate change: bars don't animate in. Recharts' grow-from-zero animation made the
 // drawn chart depend on frame timing, which is also what made it untestable deterministically
@@ -34,13 +36,14 @@ import {
 	BarChart,
 	CartesianGrid,
 	Cell,
+	ReferenceLine,
 	ResponsiveContainer,
 	Tooltip,
 	XAxis,
 	YAxis,
 } from "recharts";
 import type { DayResponses } from "../../usage-day";
-import type { DayBucket } from "../../usage-payload";
+import type { DayBucket, PeriodTotals } from "../../usage-payload";
 import { sourceLabel } from "../../usage-source";
 import { Card, CardHeader } from "../components/Card";
 import { ChartTable } from "../components/ChartTable";
@@ -51,12 +54,18 @@ import {
 } from "../components/MeasureToggle";
 import { SectionHeader } from "../components/SectionHeader";
 import { type Metric, metricFormatters } from "../lib/chartMeasure";
-import { dailySummary, dayPoints, seriesTable } from "../lib/chartSummary";
+import {
+	dailySummary,
+	dayPoints,
+	previousAverageLabel,
+	seriesTable,
+} from "../lib/chartSummary";
 import {
 	AREA_CURSOR,
 	AXIS_STYLE,
 	CHART_COLORS,
 	GRID_STYLE,
+	REFERENCE_COLOR,
 	TOOLTIP_CURSOR,
 } from "../lib/chartTheme";
 import {
@@ -257,6 +266,7 @@ function DrillDownHint({
 
 export function DailyCostSection({
 	days,
+	previous,
 	labelFor,
 	windowLabel,
 	sources,
@@ -264,6 +274,11 @@ export function DailyCostSection({
 }: {
 	/** The window, oldest first - never empty (aggregateDaily always returns the full window). */
 	days: DayBucket[];
+	/**
+	 * The totals of the window of the same length just before it, for the previous-average line.
+	 * From the same source filter as `days`.
+	 */
+	previous: PeriodTotals;
 	labelFor: (key: string) => string;
 	/** The window's name as the caption says it ("Last 7 days", "Month to date"). */
 	windowLabel: string;
@@ -374,11 +389,20 @@ export function DailyCostSection({
 			: byBucket
 				? "token type"
 				: null;
+	// The previous window's average per day, drawn as a line (not on the pie); null when it had none.
+	const previousTotal =
+		metric === "tokens" ? previous.tokens : previous.notionalCost;
+	const previousAverage = previousAverageLabel(
+		previousTotal,
+		days.length,
+		fmt.value,
+	);
 	const summary = dailySummary(
 		title,
 		stackName,
 		dayPoints(days, metric),
 		fmt.value,
+		previousAverage,
 	);
 	// Built only when the reader opens the disclosure (see ChartTable).
 	const table = () =>
@@ -424,6 +448,21 @@ export function DailyCostSection({
 			/>
 			<YAxis tickFormatter={fmt.axis} {...AXIS_STYLE} width={62} />
 			<Tooltip cursor={cursor} content={tooltip} />
+			{previousAverage !== null && (
+				<ReferenceLine
+					y={previousTotal / days.length}
+					// The axis grows to hold the line when it sits above every bar.
+					ifOverflow="extendDomain"
+					stroke={REFERENCE_COLOR}
+					strokeDasharray="4 3"
+					label={{
+						value: previousAverage,
+						position: "insideTopRight",
+						fill: REFERENCE_COLOR,
+						fontSize: 11,
+					}}
+				/>
+			)}
 		</>
 	);
 

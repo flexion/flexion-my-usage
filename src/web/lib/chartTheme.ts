@@ -46,5 +46,8 @@ export const OTHER_COLOR = "#64748b";
 /** The p90 reference line and its label on the distribution histogram (the warning amber). */
 export const P90_COLOR = "#f59e0b";
 
+/** The Daily chart's previous-period average line and its label: light slate, readable over the bars. */
+export const REFERENCE_COLOR = "#cbd5e1";
+
 /** Text on an accent fill: the selected toggle option and the Download button. */
 export const ON_ACCENT = "#ffffff";

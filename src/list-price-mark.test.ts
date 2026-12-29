@@ -20,7 +20,7 @@ const newCacheDir = useTempCacheDirs();
 const M = 1_000_000;
 const MODEL = "claude-sonnet-4-5";
 
-async function marksBy(source: string | null) {
+async function marks() {
 	const cacheDir = await newCacheDir();
 	await writeFile(
 		join(cacheDir, OVERRIDES_FILE_NAME),
@@ -53,7 +53,7 @@ async function marksBy(source: string | null) {
 		tabulate(priced),
 		3,
 		new Date("2026-09-02T12:00:00Z"),
-		source,
+		null,
 	);
 	const series = days.flatMap((day) => Object.values(day.byModel));
 	return Object.fromEntries(
@@ -66,20 +66,52 @@ async function marksBy(source: string | null) {
 
 describe("the list-price mark, from the real pricing", () => {
 	it("marks the no-rule provider's model list price, its maker's own provider's not at all, and an override as override only", async () => {
-		expect(await marksBy(null)).toEqual({
+		expect(await marks()).toEqual({
 			"my-gateway": { listPriced: true, overridden: undefined },
 			anthropic: { listPriced: undefined, overridden: undefined },
 			"my-own-gateway": { listPriced: undefined, overridden: true },
 		});
 	});
 
-	it("follows the source filter: only the sources on show decide", async () => {
-		expect(await marksBy("codex")).toEqual({
-			anthropic: { listPriced: undefined, overridden: undefined },
-			"my-own-gateway": { listPriced: undefined, overridden: true },
-		});
-		expect(await marksBy("claude")).toEqual({
-			"my-gateway": { listPriced: true, overridden: undefined },
-		});
+	it("follows the source filter: one provider's model under two sources, only one of them list-priced", async () => {
+		// gpt-5 has no cache-write rate, so the codex response (cache-write tokens only) goes
+		// unpriced and carries no list-price mark, while the claude response (input tokens) is
+		// priced at the maker's list. A mark computed over all the model's rows would show on
+		// every look; this one shows only where a list-priced response is on show.
+		const cacheDir = await newCacheDir();
+		const priced = await price(
+			[
+				usageRow({
+					source: "claude",
+					provider: "my-gateway",
+					model: "gpt-5",
+					tokens: { input: M },
+				}),
+				usageRow({
+					source: "codex",
+					provider: "my-gateway",
+					model: "gpt-5",
+					tokens: { cacheWrite: M },
+				}),
+			],
+			{ cacheDir, fetch: fakeFetch(LITELLM_FIXTURE), warn: () => {} },
+		);
+		const table = tabulate(priced);
+		const look = (source: string | null) => {
+			const { days } = aggregateWindow(
+				table,
+				3,
+				new Date("2026-09-02T12:00:00Z"),
+				source,
+			);
+			const [series] = days.flatMap((day) => Object.values(day.byModel));
+			return {
+				listPriced: series?.listPriced,
+				unpricedTokens: series?.unpricedTokens,
+			};
+		};
+		expect(look(null)).toEqual({ listPriced: true, unpricedTokens: M });
+		expect(look("claude")).toEqual({ listPriced: true, unpricedTokens: 0 });
+		expect(look("codex")).toEqual({ listPriced: undefined, unpricedTokens: M });
 	});
 });

@@ -456,7 +456,13 @@ describe("aggregateDaily: totals", () => {
 					notionalCost: 1,
 					priceLabel: FIRST_PARTY_FALLBACK_LABEL,
 				}),
-				pricedRow({ tokens: { input: 100 }, notionalCost: 1 }),
+				// The same model's unmarked companion: a response with tokens no rate covered,
+				// left unpriced, after the labelled one. It must not wash out the mark.
+				pricedRow({
+					tokens: { input: 100 },
+					notionalCost: 0,
+					unpriced: true,
+				}),
 				pricedRow({
 					provider: "openai",
 					model: "gpt-5",
@@ -478,6 +484,8 @@ describe("aggregateDaily: totals", () => {
 			seriesOf(day).map((s) => [s.provider, s]),
 		);
 		expect(byProvider.anthropic?.listPriced).toBe(true);
+		// ...and the model carries both "no rate" and "list price".
+		expect(byProvider.anthropic?.unpricedTokens).toBe(100);
 		expect(byProvider.openai).not.toHaveProperty("listPriced");
 		// An override carries its own mark and not this one.
 		expect(byProvider.mine?.overridden).toBe(true);

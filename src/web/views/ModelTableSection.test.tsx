@@ -532,6 +532,22 @@ describe("ModelTableSection", () => {
 		expect(within(rows[3] as HTMLElement).getByText("list price")).toBeTruthy();
 	});
 
+	it("badges a model with both unpriced tokens and a list-priced response as 'no rate' and 'list price'", () => {
+		section([
+			row("claude-opus-4-1", 1, 10),
+			{ ...row("claude-haiku-4-5", 1, 2_000, 60), listPriced: true },
+		]);
+		const noRate = screen.getByText("no rate");
+		const listPrice = screen.getByText("list price");
+		expect(noRate.getAttribute("title")).toBe(
+			"60 tokens had no published rate",
+		);
+		expect(listPrice.getAttribute("title")).toContain("10%");
+		expect(noRate.closest("tr")).toBe(listPrice.closest("tr"));
+		expect(noRate.closest("tr")?.textContent).toContain("claude-haiku-4-5");
+		expect(screen.queryByText("override")).toBeNull();
+	});
+
 	it("shows no list-price badge on a model priced by its own provider's rule or by an override", () => {
 		section([
 			row("claude-opus-4-1", 1, 10),
@@ -1128,7 +1144,8 @@ describe("the model drawer", () => {
 		expect(badge()).toBeNull();
 		fireEvent.keyDown(document, { key: "Escape" });
 		openModel(FAMILY);
-		expect(badge()?.getAttribute("title")).toContain("list price");
+		expect(badge()).not.toBeNull();
+		expect(badge()?.getAttribute("title")).toContain("10%");
 		expect(within(drawer()).queryByText("override")).toBeNull();
 	});
 

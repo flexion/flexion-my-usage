@@ -386,6 +386,23 @@ describe("ModelDetail", () => {
 			expect(override()).toBeTruthy();
 		});
 
+		it("a model with tokens no rate covered and a list-priced response says both 'no rate' and 'list price'", () => {
+			const both = [
+				bucket("2026-09-01", [
+					totals("claude-sonnet-4", [0, 60, 1], {
+						unpricedTokens: 60,
+						listPriced: true,
+					}),
+				]),
+			];
+			open("claude-sonnet-4", ["p/claude-sonnet-4"], both);
+			expect(noRate()?.getAttribute("title")).toBe(
+				"60 tokens had no published rate",
+			);
+			expect(listPrice()).toBeTruthy();
+			expect(override()).toBeNull();
+		});
+
 		it("a family carries each mark when any of its versions does, though no one version has both", () => {
 			open("Claude Sonnet", SONNETS, days);
 			expect(noRate()?.getAttribute("title")).toBe(

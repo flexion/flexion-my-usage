@@ -4,6 +4,7 @@ import {
 	formatDuration,
 	formatInt,
 	formatPercent,
+	formatRate,
 	formatTokens,
 } from "./formatters";
 
@@ -18,6 +19,22 @@ describe("formatCurrency", () => {
 		[-3.5, "$-3.50"],
 	])("%s -> %s", (n, expected) => {
 		expect(formatCurrency(n)).toBe(expected);
+	});
+});
+
+describe("formatRate", () => {
+	it.each([
+		[0, "$0.00"],
+		[3, "$3.00"],
+		[0.3, "$0.30"],
+		[3.75, "$3.75"],
+		[25, "$25.00"],
+		[0.075, "$0.075"],
+		[0.01875, "$0.01875"],
+		[0.0000001, "$0.0000001"],
+		[1_000_000, "$1000000.00"],
+	])("%s is %s: at least cents, and every place the price has", (n, text) => {
+		expect(formatRate(n)).toBe(text);
 	});
 });
 

@@ -1676,6 +1676,14 @@ describe("codexSource through runCli", () => {
 					...row,
 					notionalCost: 1,
 					unpriced: false,
+					rateCard: {
+						provider: row.provider,
+						model: row.model,
+						rates: null,
+						tableKey: null,
+						listPrice: false,
+						overridden: false,
+					},
 				}));
 			},
 			priceAgain: async () => [],

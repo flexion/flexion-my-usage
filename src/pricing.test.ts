@@ -704,7 +704,11 @@ describe("price: the rate card each row carries (myusage-gow.51)", () => {
 			}),
 		]);
 		expect(row?.unpriced).toBe(true);
-		expect(row?.rateCard.rates).toMatchObject({ input: 3, cacheWrite: null });
+		expect(row?.rateCard.rates).toMatchObject({
+			input: 1.25,
+			cacheRead: 0.2,
+			cacheWrite: null,
+		});
 		expect(row?.rateCard.tableKey).toBe("xai/grok-4");
 	});
 

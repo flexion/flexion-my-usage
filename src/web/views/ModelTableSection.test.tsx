@@ -389,6 +389,7 @@ describe("ModelTableSection", () => {
 			<ModelTableSection
 				days={[]}
 				models={models(1, 9)}
+				rates={[]}
 				labelFor={label}
 				windowLabel={WINDOW}
 				previous={[]}
@@ -1272,6 +1273,7 @@ describe("the model drawer", () => {
 				<ModelTableSection
 					days={days}
 					models={rankModels(days)}
+					rates={DRAWER_RATES}
 					labelFor={modelLabeler(days)}
 					windowLabel="Last 5 days"
 					previous={[]}

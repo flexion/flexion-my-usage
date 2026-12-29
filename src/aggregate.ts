@@ -10,6 +10,7 @@ import {
 	type PeriodTotals,
 	type PreviousModelTotals,
 	type ProjectTotals,
+	type RateCard,
 	type SessionTotals,
 	type SkillsUsage,
 	type SkillTotals,
@@ -106,6 +107,8 @@ interface SeriesInfo {
 	provider: string;
 	model: string;
 	key: string;
+	/** The rate card its rows share (the first row's: pricing gives every row of a model the same). */
+	rateCard: RateCard;
 }
 
 /**
@@ -208,6 +211,7 @@ export function tabulate(rows: readonly PricedRow[]): RowTable {
 				provider: row.provider,
 				model: row.model,
 				key: seriesKey(row.provider, row.model),
+				rateCard: row.rateCard,
 			});
 			models.set(row.model, series);
 		}
@@ -920,6 +924,21 @@ function sessionsCollector(
 	};
 }
 
+/** The rate card of each model with a response in the window, in the order its rows first appeared. */
+function ratesCollector(t: RowTable): Collector<RateCard[]> {
+	const seen = new Uint8Array(t.seriesInfo.length);
+	return {
+		add(i) {
+			seen[t.series[i] as number] = 1;
+		},
+		finish() {
+			return t.seriesInfo.flatMap((info, series) =>
+				seen[series] === 1 ? [info.rateCard] : [],
+			);
+		},
+	};
+}
+
 function breakdownCollector(
 	t: RowTable,
 	{ dayCount, firstDay }: Span,
@@ -1100,6 +1119,7 @@ export type WindowAggregates = Pick<
 	| "days"
 	| "previous"
 	| "previousByModel"
+	| "rates"
 	| "efficiency"
 	| "skills"
 	| "latency"
@@ -1132,11 +1152,12 @@ export function aggregateWindow(
 	const projects = projectsCollector(table);
 	const sessions = sessionsCollector(table, span, sourceId);
 	const breakdown = breakdownCollector(table, span);
+	const rates = ratesCollector(table);
 	sweep(
 		table,
 		span,
 		sourceId,
-		[days, efficiency, skills, latency, projects, sessions, breakdown],
+		[days, efficiency, skills, latency, projects, sessions, breakdown, rates],
 		previous.add,
 	);
 	const earlier = previous.finish();
@@ -1144,6 +1165,7 @@ export function aggregateWindow(
 		days: days.finish(),
 		previous: earlier.total,
 		previousByModel: earlier.byModel,
+		rates: rates.finish(),
 		efficiency: efficiency.finish(),
 		skills: skills.finish(),
 		latency: latency.finish(),

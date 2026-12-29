@@ -149,6 +149,7 @@ function Dashboard({
 		days,
 		previous,
 		previousByModel,
+		rates,
 		efficiency,
 		skills,
 		latency,
@@ -212,6 +213,7 @@ function Dashboard({
 				<ModelTableSection
 					days={days}
 					models={rankModels(days)}
+					rates={rates}
 					labelFor={labelFor}
 					windowLabel={selectionLabel(window)}
 					previous={previousByModel}

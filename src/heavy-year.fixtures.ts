@@ -182,13 +182,14 @@ export function heavyYearRows(lastDay: Date): PricedRow[] {
 	const rows: PricedRow[] = [];
 	// One rate card per model, shared by every row of it, as the pricing pass shares it.
 	const cards = new Map<HeavyModel, RateCard>(
-		HEAVY_MODELS.map((m) => [
-			m,
-			{
-				provider: m.provider,
-				model: m.model,
-				rates:
-					m.rate.input === 0 && m.rate.output === 0
+		HEAVY_MODELS.map((m) => {
+			const noRate = m.rate.input === 0 && m.rate.output === 0;
+			return [
+				m,
+				{
+					provider: m.provider,
+					model: m.model,
+					rates: noRate
 						? null
 						: {
 								input: m.rate.input,
@@ -197,11 +198,12 @@ export function heavyYearRows(lastDay: Date): PricedRow[] {
 								cacheWrite: m.rate.input,
 								reasoning: null,
 							},
-				tableKey: m.rate.input === 0 && m.rate.output === 0 ? null : m.model,
-				listPrice: false,
-				overridden: false,
-			},
-		]),
+					tableKey: noRate ? null : m.model,
+					listPrice: false,
+					overridden: false,
+				},
+			];
+		}),
 	);
 	for (let back = HEAVY_DAYS - 1; back >= 0; back--) {
 		const midnight = new Date(

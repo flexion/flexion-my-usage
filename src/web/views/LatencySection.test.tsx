@@ -22,14 +22,14 @@ import {
 import {
 	DESKTOP,
 	PHONE,
-	restoreScreenWidth,
+	restoreScreenWidthAfterEach,
 	setScreenWidth,
 } from "../screenWidth.fixtures.js";
 import { pressKey } from "../sortPress.fixtures.js";
 import { LatencySection } from "./LatencySection";
 
 afterEach(cleanup);
-afterEach(restoreScreenWidth);
+restoreScreenWidthAfterEach();
 
 const bareId = (key: string) => key.slice(key.indexOf("/") + 1);
 

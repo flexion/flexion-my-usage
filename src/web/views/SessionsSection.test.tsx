@@ -15,14 +15,14 @@ import { SORTABLE_SESSIONS } from "../lib/sessions.fixtures.js";
 import {
 	DESKTOP,
 	PHONE,
-	restoreScreenWidth,
+	restoreScreenWidthAfterEach,
 	setScreenWidth,
 } from "../screenWidth.fixtures.js";
 import { pressKey } from "../sortPress.fixtures.js";
 import { SessionsSection } from "./SessionsSection";
 
 afterEach(cleanup);
-afterEach(restoreScreenWidth);
+restoreScreenWidthAfterEach();
 
 const model = (name: string, over: Partial<ModelTotals> = {}): ModelTotals => ({
 	provider: "p",

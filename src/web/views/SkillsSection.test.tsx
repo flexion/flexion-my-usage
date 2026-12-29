@@ -13,14 +13,14 @@ import { SORTABLE_SKILLS } from "../lib/skillGroups.fixtures.js";
 import {
 	DESKTOP,
 	PHONE,
-	restoreScreenWidth,
+	restoreScreenWidthAfterEach,
 	setScreenWidth,
 } from "../screenWidth.fixtures.js";
 import { pressKey } from "../sortPress.fixtures.js";
 import { SkillsSection } from "./SkillsSection";
 
 afterEach(cleanup);
-afterEach(restoreScreenWidth);
+restoreScreenWidthAfterEach();
 
 const skill = (
 	over: Partial<SkillTotals> & { skill: string },

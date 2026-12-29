@@ -1,4 +1,5 @@
 import { act } from "@testing-library/react";
+import { afterEach } from "vitest";
 
 // jsdom has no layout, so the width the page asks about is window.innerWidth (1024 by default).
 // A test sets it and sends the resize event a browser would.
@@ -12,9 +13,13 @@ export function setScreenWidth(width: number) {
 	});
 }
 
-/** Puts the width back to jsdom's own; a file's afterEach, so one test's screen is not the next's. */
-export function restoreScreenWidth() {
-	setScreenWidth(JSDOM_WIDTH);
+/**
+ * Puts the width back to jsdom's own after each test of the file that calls this, so one test's
+ * screen is not the next's. Importing vitest here also marks this file test-only for the fixtures
+ * guard (a `.tsx` test referencing it is not something that guard reads).
+ */
+export function restoreScreenWidthAfterEach() {
+	afterEach(() => setScreenWidth(JSDOM_WIDTH));
 }
 
 /** A phone's width, under the narrow cutoff. */

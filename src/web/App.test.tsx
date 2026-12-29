@@ -21,7 +21,7 @@ import { evenCosts, monthDays } from "./lib/projection.fixtures.js";
 import { neverLoadDay } from "./loadDay.fixtures.js";
 import {
 	PHONE,
-	restoreScreenWidth,
+	restoreScreenWidthAfterEach,
 	setScreenWidth,
 } from "./screenWidth.fixtures.js";
 import { SECTION_IDS } from "./sections";
@@ -30,7 +30,7 @@ beforeEach(() => {
 	window.history.replaceState(null, "", "/");
 });
 afterEach(cleanup);
-afterEach(restoreScreenWidth);
+restoreScreenWidthAfterEach();
 // A failing test must not leave a drawer's reserved padding on the body for the next one.
 afterEach(() => {
 	document.body.style.paddingRight = "";

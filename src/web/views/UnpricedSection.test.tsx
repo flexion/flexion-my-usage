@@ -6,13 +6,13 @@ import { expectNoAxeViolations } from "../a11y.fixtures.js";
 import {
 	DESKTOP,
 	PHONE,
-	restoreScreenWidth,
+	restoreScreenWidthAfterEach,
 	setScreenWidth,
 } from "../screenWidth.fixtures.js";
 import { UnpricedSection } from "./UnpricedSection";
 
 afterEach(cleanup);
-afterEach(restoreScreenWidth);
+restoreScreenWidthAfterEach();
 
 const bareId = (key: string) => key.slice(key.indexOf("/") + 1);
 

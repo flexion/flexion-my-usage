@@ -4,13 +4,13 @@ import { afterEach, describe, expect, it } from "vitest";
 import {
 	DESKTOP,
 	PHONE,
-	restoreScreenWidth,
+	restoreScreenWidthAfterEach,
 	setScreenWidth,
 } from "../screenWidth.fixtures.js";
 import { useNarrow } from "./useNarrow";
 
 afterEach(cleanup);
-afterEach(restoreScreenWidth);
+restoreScreenWidthAfterEach();
 
 function Reading() {
 	return <p>{useNarrow() ? "narrow" : "wide"}</p>;

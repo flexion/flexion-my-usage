@@ -18,14 +18,14 @@ import {
 import {
 	DESKTOP,
 	PHONE,
-	restoreScreenWidth,
+	restoreScreenWidthAfterEach,
 	setScreenWidth,
 } from "../screenWidth.fixtures.js";
 import { pressKey } from "../sortPress.fixtures.js";
 import { ProjectsSection } from "./ProjectsSection";
 
 afterEach(cleanup);
-afterEach(restoreScreenWidth);
+restoreScreenWidthAfterEach();
 
 const total = (
 	project: string,

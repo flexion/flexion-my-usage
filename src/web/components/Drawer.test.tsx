@@ -5,7 +5,7 @@ import { expectNoAxeViolations } from "../a11y.fixtures.js";
 import {
 	DESKTOP,
 	PHONE,
-	restoreScreenWidth,
+	restoreScreenWidthAfterEach,
 	setScreenWidth,
 } from "../screenWidth.fixtures.js";
 import { Drawer } from "./Drawer";
@@ -18,7 +18,7 @@ beforeEach(() => {
 	document.body.style.paddingRight = PAGE_PADDING;
 });
 afterEach(cleanup);
-afterEach(restoreScreenWidth);
+restoreScreenWidthAfterEach();
 afterEach(() => {
 	document.body.style.paddingRight = "";
 });

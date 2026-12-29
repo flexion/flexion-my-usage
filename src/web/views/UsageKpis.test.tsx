@@ -2,6 +2,9 @@
 import { cleanup, render, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
 import type { PeriodTotals } from "../../usage-payload";
+import { expectNoAxeViolations } from "../a11y.fixtures.js";
+import { type MonthProjection, monthProjection } from "../lib/projection";
+import { evenCosts, monthDays } from "../lib/projection.fixtures.js";
 import { UsageKpis } from "./UsageKpis";
 
 afterEach(cleanup);
@@ -13,6 +16,7 @@ function renderKpis(
 	previous: PeriodTotals,
 	planMonthlyPrice: number | null = null,
 	days = 30,
+	projection: MonthProjection | null = null,
 ) {
 	render(
 		<UsageKpis
@@ -21,6 +25,7 @@ function renderKpis(
 			previousDays={days}
 			planMonthlyPrice={planMonthlyPrice}
 			windowLabel="Last 30 days"
+			projection={projection}
 		/>,
 	);
 }
@@ -159,5 +164,132 @@ describe("plan value", () => {
 		const plan = tile("Plan Value");
 		expect(within(plan).getByText("2.0x")).toBeTruthy();
 		expect(within(plan).getByText(/against \$7\.00 of plan/)).toBeTruthy();
+	});
+});
+
+describe("month-to-date projection", () => {
+	const projectionOf = (year: number, month: number, costs: number[]) =>
+		monthProjection("mtd", monthDays(year, month, costs));
+	const line = () => screen.getByText(/on pace for/);
+
+	it("reads like '$412.10 so far (18 of 31 days, today included) - on pace for $709.73 this month, 13 days left'", () => {
+		// July 2026, 31 days: seventeen days at $20 and one at $72.10 make $412.10 so far.
+		// 412.10 / 18 x 31 = 709.73 (to the cent).
+		renderKpis(
+			{ notionalCost: 412.1, tokens: 1, responses: 1 },
+			NOTHING,
+			null,
+			18,
+			projectionOf(2026, 7, [...evenCosts(17, 20), 72.1]),
+		);
+		expect(line().textContent).toBe(
+			"$412.10 so far (18 of 31 days, today included) - on pace for $709.73 this month, 13 days left",
+		);
+	});
+
+	it("sits under the KPI row, after every tile", () => {
+		renderKpis(
+			{ notionalCost: 100, tokens: 1, responses: 1 },
+			NOTHING,
+			null,
+			10,
+			projectionOf(2026, 9, evenCosts(10, 10)),
+		);
+		const lastTile = tile("Total Tokens");
+		expect(
+			lastTile.compareDocumentPosition(line()) &
+				Node.DOCUMENT_POSITION_FOLLOWING,
+		).toBeTruthy();
+		expect(lastTile.contains(line())).toBe(false);
+		// Not a flex item beside the tiles either: it sits outside the row of tiles.
+		const row = lastTile.parentElement as HTMLElement;
+		expect(row.style.display).toBe("flex");
+		expect(row.contains(line())).toBe(false);
+	});
+
+	it("is plain text: no live region announces it, and it is not a tile", () => {
+		renderKpis(
+			{ notionalCost: 100, tokens: 1, responses: 1 },
+			NOTHING,
+			null,
+			10,
+			projectionOf(2026, 9, evenCosts(10, 10)),
+		);
+		expect(line().closest("[aria-live]")).toBeNull();
+		expect(
+			line().closest("[role=status], [role=alert], [role=log]"),
+		).toBeNull();
+		const withLine = screen.getAllByRole("region").length;
+		cleanup();
+		renderKpis({ notionalCost: 100, tokens: 1, responses: 1 }, NOTHING);
+		expect(screen.getAllByRole("region")).toHaveLength(withLine);
+	});
+
+	it("says 0 days left, with the projection equal to the cost so far, on the last day of the month", () => {
+		// September, 30 days at $4 = $120 so far; 120 / 30 x 30 = 120.
+		renderKpis(
+			{ notionalCost: 120, tokens: 1, responses: 1 },
+			NOTHING,
+			null,
+			30,
+			projectionOf(2026, 9, evenCosts(30, 4)),
+		);
+		expect(line().textContent).toBe(
+			"$120.00 so far (30 of 30 days, today included) - on pace for $120.00 this month, 0 days left",
+		);
+	});
+
+	it("says 1 day left, not 1 days, the day before the month ends", () => {
+		// September, 29 days at $2 = $58 so far; 58 / 29 x 30 = 60.
+		renderKpis(
+			{ notionalCost: 58, tokens: 1, responses: 1 },
+			NOTHING,
+			null,
+			29,
+			projectionOf(2026, 9, evenCosts(29, 2)),
+		);
+		expect(line().textContent).toBe(
+			"$58.00 so far (29 of 30 days, today included) - on pace for $60.00 this month, 1 day left",
+		);
+	});
+
+	it("shows no line for a 30-day window, which has no projection", () => {
+		renderKpis(
+			{ notionalCost: 100, tokens: 1, responses: 1 },
+			NOTHING,
+			null,
+			30,
+			monthProjection("30d", monthDays(2026, 9, evenCosts(10, 10))),
+		);
+		expect(screen.queryByText(/on pace for/)).toBeNull();
+		expect(screen.queryByText(/so far/)).toBeNull();
+	});
+
+	it("reads $62.63 on the last day of a month costing $62.625, not a cent short", () => {
+		renderKpis(
+			{ notionalCost: 62.625, tokens: 1, responses: 1 },
+			NOTHING,
+			null,
+			31,
+			projectionOf(2026, 12, [...evenCosts(30, 2), 2.625]),
+		);
+		expect(line().textContent).toBe(
+			"$62.63 so far (31 of 31 days, today included) - on pace for $62.63 this month, 0 days left",
+		);
+	});
+
+	it("has no axe violation with the line on the page", async () => {
+		const view = render(
+			<UsageKpis
+				totals={{ notionalCost: 100, tokens: 1, responses: 1 }}
+				previous={NOTHING}
+				previousDays={10}
+				planMonthlyPrice={null}
+				windowLabel="Month to date"
+				projection={projectionOf(2026, 9, evenCosts(10, 10))}
+			/>,
+		);
+		expect(screen.getByText(/on pace for/)).toBeTruthy();
+		await expectNoAxeViolations(view.container);
 	});
 });

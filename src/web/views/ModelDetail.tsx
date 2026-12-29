@@ -35,6 +35,7 @@ import {
 } from "../lib/chartTheme";
 import { dateAxis } from "../lib/dateAxis";
 import { formatCurrency, formatInt, formatTokens } from "../lib/formatters";
+import type { ModelFamily } from "../lib/modelFamily";
 import { sharePct } from "../lib/modelRanking";
 import {
 	daysUsed,
@@ -78,6 +79,10 @@ export function ModelDetail({
 	/** The data route's rate cards: the rates each model was priced with. */
 	rates: RateCard[];
 	labelFor: (key: string) => string;
+	/** The window's models grouped as the By Model table has them: the search lists from these. */
+	families: ModelFamily[];
+	/** A search match was pressed: the model's key, or the family's name. */
+	onSwitch: (id: string) => void;
 	onClose: () => void;
 }) {
 	const [metric, setMetric] = useState<Metric>("cost");

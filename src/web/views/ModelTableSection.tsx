@@ -549,6 +549,8 @@ export function ModelTableSection({
 					days={days}
 					rates={rates}
 					labelFor={labelFor}
+					families={families}
+					onSwitch={setOpen}
 					onClose={() => setOpen(null)}
 				/>
 			)}

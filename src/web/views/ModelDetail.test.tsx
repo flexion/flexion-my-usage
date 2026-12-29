@@ -16,6 +16,7 @@ import {
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { DayBucket, RateCard } from "../../usage-payload";
 import { expectNoAxeViolations } from "../a11y.fixtures.js";
+import { groupModelFamilies } from "../lib/modelFamily";
 import { bucket, totals, WINDOW } from "../lib/modelSeries.fixtures.js";
 import { type ModelRow, modelLabeler, rankModels } from "../lib/modelStacks";
 import { ModelDetail } from "./ModelDetail";
@@ -27,6 +28,9 @@ afterEach(() => {
 });
 
 const labelFor = modelLabeler(WINDOW);
+/** The window's models grouped as the By Model table has them, ranked by cost. */
+const familiesOf = (days: DayBucket[]) =>
+	groupModelFamilies(rankModels(days), "cost");
 const rowsOf = (days: DayBucket[], ...keys: string[]): ModelRow[] =>
 	rankModels(days).filter((row) => keys.includes(row.key));
 
@@ -89,6 +93,7 @@ function open(
 	days: DayBucket[] = WINDOW,
 	onClose: () => void = () => {},
 	rates: RateCard[] = RATES,
+	onSwitch: (id: string) => void = () => {},
 ) {
 	return render(
 		<ModelDetail
@@ -97,6 +102,8 @@ function open(
 			days={days}
 			rates={rates}
 			labelFor={modelLabeler(days)}
+			families={familiesOf(days)}
+			onSwitch={onSwitch}
 			onClose={onClose}
 		/>,
 	);
@@ -284,6 +291,8 @@ describe("ModelDetail", () => {
 					days={WINDOW}
 					rates={RATES}
 					labelFor={labelFor}
+					families={familiesOf(WINDOW)}
+					onSwitch={() => {}}
 					onClose={() => {}}
 				/>,
 			);
@@ -770,6 +779,8 @@ describe("ModelDetail", () => {
 					days={WINDOW}
 					rates={[card("claude-opus-4-1", { overridden: true })]}
 					labelFor={labelFor}
+					families={familiesOf(WINDOW)}
+					onSwitch={() => {}}
 					onClose={() => {}}
 				/>,
 			);
@@ -833,6 +844,8 @@ describe("ModelDetail", () => {
 						days={two}
 						rates={rates}
 						labelFor={modelLabeler(two)}
+						families={familiesOf(two)}
+						onSwitch={() => {}}
 						onClose={() => {}}
 					/>,
 				);
@@ -846,6 +859,279 @@ describe("ModelDetail", () => {
 				expect(
 					within(dialog()).queryByRole("table", { name: /^Rates for m,/ }),
 				).toBeNull();
+			});
+		});
+	});
+
+	describe("Find a model (myusage-gow.57)", () => {
+		const field = () =>
+			within(dialog()).getByLabelText("Find a model") as HTMLInputElement;
+		const type = (text: string) =>
+			fireEvent.change(field(), { target: { value: text } });
+		const list = () =>
+			within(dialog()).queryByRole("list", { name: "Matching models" });
+		/** The buttons of the match list, by name, in the order they are listed. */
+		const matches = () =>
+			list()
+				? within(list() as HTMLElement)
+						.getAllByRole("button")
+						.map((button) => button.textContent)
+				: [];
+		const match = (name: string) =>
+			within(list() as HTMLElement).getByRole("button", { name });
+		// A native button is activated by Enter on keydown and Space on keyup, which jsdom does not
+		// do for us: do what a browser does unless the page cancelled the key.
+		function pressKey(element: HTMLElement, key: "Enter" | " ") {
+			element.focus();
+			const down = fireEvent.keyDown(element, { key });
+			const up = fireEvent.keyUp(element, { key });
+			if (key === "Enter" && down) fireEvent.click(element);
+			if (key === " " && up) fireEvent.click(element);
+		}
+		const noMatchMessage = () =>
+			within(dialog()).queryByText("No model matches");
+
+		it("has a field with a visible label 'Find a model', under the heading", () => {
+			open("claude-opus-4-1", [OPUS]);
+			const label = within(dialog()).getByText("Find a model");
+			expect(label.tagName).toBe("LABEL");
+			expect(field().tagName).toBe("INPUT");
+			expect(field().value).toBe("");
+			const heading = within(dialog()).getByRole("heading", { level: 3 });
+			expect(
+				heading.compareDocumentPosition(field()) &
+					Node.DOCUMENT_POSITION_FOLLOWING,
+			).toBeTruthy();
+		});
+
+		it("is in a family's drawer too", () => {
+			open("Claude Sonnet", SONNETS);
+			expect(field().value).toBe("");
+		});
+
+		it("lists nothing, and says nothing, while the field is empty", () => {
+			open("claude-opus-4-1", [OPUS]);
+			expect(field().value).toBe("");
+			expect(list()).toBeNull();
+			expect(matches()).toEqual([]);
+			expect(noMatchMessage()).toBeNull();
+		});
+
+		it("lists the matches as buttons, in the table's order: by cost, a family ahead of its versions", () => {
+			open("claude-opus-4-1", [OPUS]);
+			type("claude");
+			expect(matches()).toEqual([
+				"claude-opus-4-1",
+				"claude-haiku-4-5",
+				"Claude Sonnet",
+				"claude-sonnet-4",
+				"claude-sonnet-4-5",
+			]);
+		});
+
+		it("names the list, for assistive technology", () => {
+			open("claude-opus-4-1", [OPUS]);
+			type("claude");
+			expect(
+				within(dialog()).getByRole("list", { name: "Matching models" }),
+			).toBeTruthy();
+			expect(
+				within(list() as HTMLElement).getAllByRole("listitem"),
+			).toHaveLength(5);
+		});
+
+		it("narrows as more is typed, and empties when the field is cleared", () => {
+			open("claude-opus-4-1", [OPUS]);
+			type("claude");
+			expect(matches()).toHaveLength(5);
+			type("sonnet");
+			expect(matches()).toEqual([
+				"Claude Sonnet",
+				"claude-sonnet-4",
+				"claude-sonnet-4-5",
+			]);
+			type("sonnet 4 5");
+			expect(matches()).toEqual(["claude-sonnet-4-5"]);
+			type("");
+			expect(matches()).toEqual([]);
+			expect(noMatchMessage()).toBeNull();
+		});
+
+		it("lists the model that is open among the matches", () => {
+			open("claude-opus-4-1", [OPUS]);
+			type("opus");
+			expect(matches()).toEqual(["claude-opus-4-1"]);
+		});
+
+		it("finds in any order, case and separators: 'HAIKU 4.5' and '4-5 haiku'", () => {
+			open("claude-opus-4-1", [OPUS]);
+			type("HAIKU 4.5");
+			expect(matches()).toEqual(["claude-haiku-4-5"]);
+			type("4-5 haiku");
+			expect(matches()).toEqual(["claude-haiku-4-5"]);
+		});
+
+		it("finds a model by its provider/model key", () => {
+			open("claude-opus-4-1", [OPUS]);
+			type("p/claude-haiku");
+			expect(matches()).toEqual(["claude-haiku-4-5"]);
+			// The provider is in the key and not in the label.
+			type("p haiku");
+			expect(matches()).toEqual(["claude-haiku-4-5"]);
+		});
+
+		it("finds a family by its name, and a version of it by a word its name lacks", () => {
+			open("claude-opus-4-1", [OPUS]);
+			type("sonnet");
+			expect(matches()).toContain("Claude Sonnet");
+			type("sonnet 4");
+			expect(matches()).toEqual(["claude-sonnet-4", "claude-sonnet-4-5"]);
+		});
+
+		it("reads 'No model matches' when nothing does, and not otherwise", () => {
+			open("claude-opus-4-1", [OPUS]);
+			type("llama");
+			expect(noMatchMessage()).toBeTruthy();
+			expect(matches()).toEqual([]);
+			type("opus llama");
+			expect(noMatchMessage()).toBeTruthy();
+			type("opus");
+			expect(noMatchMessage()).toBeNull();
+			type("");
+			expect(noMatchMessage()).toBeNull();
+		});
+
+		it("searches only model ids and family names: not a cost, a date or a rate", () => {
+			open("claude-opus-4-1", [OPUS]);
+			for (const text of ["7.00", "2026-08-30", "Input", "Cost", "responses"]) {
+				type(text);
+				expect(matches(), text).toEqual([]);
+				expect(noMatchMessage(), text).toBeTruthy();
+			}
+		});
+
+		it("typing does not close the drawer or change what it shows", () => {
+			const onClose = vi.fn();
+			open("claude-opus-4-1", [OPUS], WINDOW, onClose);
+			type("haiku");
+			expect(onClose).not.toHaveBeenCalled();
+			expect(dialog().getAttribute("aria-label")).toBe("Model claude-opus-4-1");
+			expect(stat("Cost")).toBe("$7.00");
+		});
+
+		describe("pressing a match", () => {
+			const press: [string, (el: HTMLElement) => void][] = [
+				["a click", (el) => fireEvent.click(el)],
+				["Enter", (el) => pressKey(el, "Enter")],
+				["Space", (el) => pressKey(el, " ")],
+			];
+
+			it.each(press)(
+				"%s asks for that model, by its key, once, and clears the field",
+				(_name, activate) => {
+					const onSwitch = vi.fn();
+					open("claude-opus-4-1", [OPUS], WINDOW, () => {}, RATES, onSwitch);
+					type("haiku");
+					activate(match("claude-haiku-4-5"));
+					expect(onSwitch).toHaveBeenCalledTimes(1);
+					expect(onSwitch).toHaveBeenCalledWith("p/claude-haiku-4-5");
+					expect(field().value).toBe("");
+					expect(matches()).toEqual([]);
+					expect(noMatchMessage()).toBeNull();
+				},
+			);
+
+			it.each(press)(
+				"%s on a family asks for it by its name",
+				(_name, activate) => {
+					const onSwitch = vi.fn();
+					open("claude-opus-4-1", [OPUS], WINDOW, () => {}, RATES, onSwitch);
+					type("sonnet");
+					activate(match("Claude Sonnet"));
+					expect(onSwitch).toHaveBeenCalledTimes(1);
+					expect(onSwitch).toHaveBeenCalledWith("Claude Sonnet");
+					expect(field().value).toBe("");
+				},
+			);
+
+			it("asks for a version of a family by its own key", () => {
+				const onSwitch = vi.fn();
+				open("claude-opus-4-1", [OPUS], WINDOW, () => {}, RATES, onSwitch);
+				type("sonnet 4 5");
+				fireEvent.click(match("claude-sonnet-4-5"));
+				expect(onSwitch).toHaveBeenCalledWith("p/claude-sonnet-4-5");
+			});
+
+			it("clears the field when the match is the model already open, which has nothing to switch to", () => {
+				const onSwitch = vi.fn();
+				open("claude-opus-4-1", [OPUS], WINDOW, () => {}, RATES, onSwitch);
+				type("opus");
+				fireEvent.click(match("claude-opus-4-1"));
+				expect(field().value).toBe("");
+				expect(matches()).toEqual([]);
+			});
+
+			it("does not ask for anything before a match is pressed", () => {
+				const onSwitch = vi.fn();
+				open("claude-opus-4-1", [OPUS], WINDOW, () => {}, RATES, onSwitch);
+				type("haiku");
+				fireEvent.keyDown(field(), { key: "Enter" });
+				expect(onSwitch).not.toHaveBeenCalled();
+			});
+		});
+
+		describe("would fail if faked: the window has claude-opus-4-8, claude-opus-4-7 and gpt-5.1", () => {
+			const SEARCH_WINDOW = [
+				bucket("2026-09-01", [
+					totals("claude-opus-4-8", [4, 400, 2]),
+					totals("claude-opus-4-7", [2, 200, 1]),
+					totals("gpt-5.1", [1, 50, 3]),
+				]),
+				bucket("2026-09-02", [
+					totals("claude-opus-4-8", [1, 100, 1]),
+					totals("gpt-5.1", [0.5, 25, 1]),
+				]),
+			];
+			const openIn = (onSwitch: (id: string) => void = () => {}) =>
+				open(
+					"gpt-5.1",
+					["p/gpt-5.1"],
+					SEARCH_WINDOW,
+					() => {},
+					RATES,
+					onSwitch,
+				);
+
+			it("'opus 4.8' lists only claude-opus-4-8, and '4-8 opus' too", () => {
+				openIn();
+				type("opus 4.8");
+				expect(matches()).toEqual(["claude-opus-4-8"]);
+				type("4-8 opus");
+				expect(matches()).toEqual(["claude-opus-4-8"]);
+			});
+
+			it("'5 1' lists gpt-5.1", () => {
+				openIn();
+				type("5 1");
+				expect(matches()).toEqual(["gpt-5.1"]);
+			});
+
+			it("'opus' lists the family and both versions, in cost order", () => {
+				openIn();
+				type("opus");
+				expect(matches()).toEqual([
+					"Claude Opus",
+					"claude-opus-4-8",
+					"claude-opus-4-7",
+				]);
+			});
+
+			it("asks for claude-opus-4-8 by its own key when it is pressed", () => {
+				const onSwitch = vi.fn();
+				openIn(onSwitch);
+				type("opus 4.8");
+				fireEvent.click(match("claude-opus-4-8"));
+				expect(onSwitch).toHaveBeenCalledWith("p/claude-opus-4-8");
 			});
 		});
 	});
@@ -878,6 +1164,30 @@ describe("ModelDetail", () => {
 				within(dialog()).getByRole("table", {
 					name: /^Rates for claude-sonnet-4-5/,
 				}),
+			).toBeTruthy();
+			await expectNoAxeViolations(document.body);
+		});
+
+		it("axe finds no violation with matches listed, with a family among them, and with 'No model matches'", async () => {
+			open("claude-opus-4-1", [OPUS]);
+			const field = within(dialog()).getByLabelText("Find a model");
+			fireEvent.change(field, { target: { value: "claude" } });
+			expect(
+				within(dialog()).getByRole("list", { name: "Matching models" }),
+			).toBeTruthy();
+			await expectNoAxeViolations(document.body);
+			fireEvent.change(field, { target: { value: "llama" } });
+			expect(within(dialog()).getByText("No model matches")).toBeTruthy();
+			await expectNoAxeViolations(document.body);
+		});
+
+		it("axe finds no violation with matches listed in a family's drawer, versions listed", async () => {
+			open("Claude Sonnet", SONNETS);
+			fireEvent.change(within(dialog()).getByLabelText("Find a model"), {
+				target: { value: "sonnet" },
+			});
+			expect(
+				within(dialog()).getByRole("list", { name: "Matching models" }),
 			).toBeTruthy();
 			await expectNoAxeViolations(document.body);
 		});

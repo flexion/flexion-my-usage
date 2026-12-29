@@ -562,7 +562,7 @@ describe("App", () => {
 				.getAllByRole("row")
 				.map((row) => row.textContent),
 		).toEqual(["ModelResponsesp50p95p99", "alpha22.5 s3.8 s4.0 s"]);
-		expect(section.textContent).toContain("claude: 2 of 2 responses");
+		expect(section.textContent).toContain("Claude Code: 2 of 2 responses");
 		expect(section.textContent).toContain("other: not reported");
 	});
 

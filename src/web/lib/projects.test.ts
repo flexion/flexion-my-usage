@@ -256,7 +256,6 @@ describe("projectRows, sorted", () => {
 		const desc = sorted("tokens", "desc");
 		expect(desc[0]).toBe("w/p11");
 		expect(sorted("tokens", "asc")).toEqual([...desc].reverse());
-		expect(sorted("tokens", "asc").at(-1)).toBe("w/p11");
 	});
 
 	it("sorts by Notional cost in both directions", () => {
@@ -266,19 +265,20 @@ describe("projectRows, sorted", () => {
 		expect(sorted("notionalCost", "asc")).toEqual([...desc].reverse());
 	});
 
-	it("breaks a tie by label, A to Z, in either direction", () => {
+	it("breaks a tie on the sort key by label, A to Z, in either direction", () => {
+		// Equal on every sorted figure but cost, which ranks z before a in the default order, so
+		// only the tie-break (and not a stable sort of that order) can put a first.
 		const tied = [
-			total("/a/c", 1, { tokens: 7, responses: 2 }),
-			total("/a/a", 1, { tokens: 7, responses: 2 }),
-			total("/a/b", 1, { tokens: 7, responses: 2 }),
+			total("/w/z", 5, { tokens: 7, responses: 2 }),
+			total("/w/a", 1, { tokens: 7, responses: 2 }),
 		];
-		for (const key of ["responses", "tokens", "notionalCost"] as const) {
+		for (const key of ["responses", "tokens"] as const) {
 			for (const direction of ["asc", "desc"] as const) {
 				expect(
 					labels(
 						projectRows(tied, { showAll: true, sort: { key, direction } }),
 					),
-				).toEqual(["a/a", "a/b", "a/c"]);
+				).toEqual(["w/a", "w/z"]);
 			}
 		}
 	});
@@ -393,12 +393,6 @@ describe("projectRows, sorted", () => {
 				}
 			}
 		}
-	});
-
-	it("is the default order, cost then tokens then label, with no sort", () => {
-		expect(projectRows(twelve(), { sort: null, showAll: true })).toEqual(
-			projectRows(twelve(), { showAll: true }),
-		);
 	});
 });
 

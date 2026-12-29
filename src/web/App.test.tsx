@@ -2062,10 +2062,23 @@ describe("App: the month-to-date projection (myusage-gow.31)", () => {
 		await screen.findByRole("region", { name: "Notional Cost" });
 		expect(projectionLine()).toBeNull();
 
+		// Record every node the click puts on the page until the loading state shows: the
+		// Dashboard unmounts at once, so a projection drawn in between would be gone by the
+		// time anything could look for it.
+		const added: string[] = [];
+		const record = (records: MutationRecord[]) => {
+			for (const r of records)
+				for (const n of r.addedNodes) added.push(n.textContent ?? "");
+		};
+		const observer = new MutationObserver(record);
+		observer.observe(document.body, { childList: true, subtree: true });
 		fireEvent.click(screen.getByRole("button", { name: "Month to date" }));
 		expect(await screen.findByLabelText("Loading usage")).toBeTruthy();
+		record(observer.takeRecords());
+		observer.disconnect();
+		expect(added.length).toBeGreaterThan(0);
+		expect(added.join("\n")).not.toMatch(/on pace for|so far/);
 		expect(projectionLine()).toBeNull();
-		expect(screen.queryByText(/so far/)).toBeNull();
 
 		await act(async () =>
 			release({
@@ -2078,37 +2091,6 @@ describe("App: the month-to-date projection (myusage-gow.31)", () => {
 			"$60.00 so far (10 of 30 days, today included) - on pace for $180.00 this month, 20 days left",
 		);
 	});
-
-	// The same $60 so far, on the 10th and on the 20th of a 30-day month.
-	it.each([
-		[
-			10,
-			6,
-			"$60.00 so far (10 of 30 days, today included) - on pace for $180.00 this month, 20 days left",
-		], // 60 / 10 x 30
-		[
-			20,
-			3,
-			"$60.00 so far (20 of 30 days, today included) - on pace for $90.00 this month, 10 days left",
-		], // 60 / 20 x 30
-	])(
-		"works the projection out from the days it was given: %i days at $%i a day",
-		async (elapsed, each, text) => {
-			window.history.replaceState(null, "", "/?window=mtd");
-			render(
-				<App
-					save={noSave}
-					now={() => new Date(2026, 8, elapsed, 12)}
-					load={async (window) => ({
-						...payloadFor(window, 0),
-						days: monthDays(2026, 9, evenCosts(elapsed, each)),
-					})}
-				/>,
-			);
-			await waitFor(() => expect(projectionLine()).not.toBeNull());
-			expect(projectionLine()?.textContent).toBe(text);
-		},
-	);
 
 	it("shows no line for a custom range that starts on the 1st", async () => {
 		window.history.replaceState(

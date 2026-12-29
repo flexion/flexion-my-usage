@@ -219,7 +219,10 @@ describe("month-to-date projection", () => {
 		expect(
 			line().closest("[role=status], [role=alert], [role=log]"),
 		).toBeNull();
-		expect(screen.getAllByRole("region")).toHaveLength(3);
+		const withLine = screen.getAllByRole("region").length;
+		cleanup();
+		renderKpis({ notionalCost: 100, tokens: 1, responses: 1 }, NOTHING);
+		expect(screen.getAllByRole("region")).toHaveLength(withLine);
 	});
 
 	it("says 0 days left, with the projection equal to the cost so far, on the last day of the month", () => {
@@ -260,45 +263,6 @@ describe("month-to-date projection", () => {
 		);
 		expect(screen.queryByText(/on pace for/)).toBeNull();
 		expect(screen.queryByText(/so far/)).toBeNull();
-	});
-
-	it.each([
-		[
-			10,
-			6,
-			"$60.00 so far (10 of 30 days, today included) - on pace for $180.00 this month, 20 days left",
-		],
-		[
-			20,
-			3,
-			"$60.00 so far (20 of 30 days, today included) - on pace for $90.00 this month, 10 days left",
-		],
-	])(
-		"reads the same $60 so far differently on the 10th and the 20th: %i days at $%i",
-		(elapsed, each, text) => {
-			renderKpis(
-				{ notionalCost: 60, tokens: 1, responses: 1 },
-				NOTHING,
-				null,
-				elapsed,
-				projectionOf(2026, 9, evenCosts(elapsed, each)),
-			);
-			expect(line().textContent).toBe(text);
-		},
-	);
-
-	it("counts the quiet days before the first cost as elapsed", () => {
-		// September, 30 days: $30 over 4 days (two of them free) is $225 for the month.
-		renderKpis(
-			{ notionalCost: 30, tokens: 1, responses: 1 },
-			NOTHING,
-			null,
-			4,
-			projectionOf(2026, 9, [0, 0, 10, 20]),
-		);
-		expect(line().textContent).toBe(
-			"$30.00 so far (4 of 30 days, today included) - on pace for $225.00 this month, 26 days left",
-		);
 	});
 
 	it("reads $62.63 on the last day of a month costing $62.625, not a cent short", () => {

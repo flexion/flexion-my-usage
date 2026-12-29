@@ -1,7 +1,14 @@
 // The page: fetch the usage payload for the chosen time window and usage source (both kept in the
 // URL, see useWindowParam and useSourceParam), then lay out the ported sections - KPI row, daily chart, per-model table - in
 // the forked dashboard's per-person page order.
-import { type CSSProperties, useEffect, useRef, useState } from "react";
+import {
+	type CSSProperties,
+	useCallback,
+	useEffect,
+	useRef,
+	useState,
+} from "react";
+import type { DayResponses } from "../usage-day";
 import {
 	periodTotals,
 	type SkippedDatabases,
@@ -125,12 +132,15 @@ function Dashboard({
 	window,
 	source,
 	save,
+	loadDay,
 }: {
 	payload: UsagePayload;
 	window: WindowSelection;
 	/** The source the payload is filtered to, or null for all of them. */
 	source: string | null;
 	save: (filename: string, text: string) => void;
+	/** One day's responses for a source (null: all of them). */
+	loadDay: LoadDay;
 }) {
 	const {
 		days,
@@ -144,6 +154,12 @@ function Dashboard({
 		skipped,
 	} = payload;
 	const labelFor = modelLabeler(days);
+	// The day drawer's list is for the source these days were made for, and stays the same function
+	// until that changes, so a refresh of the payload does not by itself ask again.
+	const loadDayOfSource = useCallback(
+		(day: string) => loadDay(day, source),
+		[loadDay, source],
+	);
 	return (
 		<>
 			<SectionNav />
@@ -166,6 +182,7 @@ function Dashboard({
 				labelFor={labelFor}
 				windowLabel={selectionLabel(window)}
 				sources={payload.sources}
+				loadDay={loadDayOfSource}
 			/>
 			<DistributionSection days={days} windowLabel={selectionLabel(window)} />
 			<ModelTableSection
@@ -248,12 +265,14 @@ function Body({
 	selection,
 	source,
 	save,
+	loadDay,
 }: {
 	state: State;
 	/** The window or range the page is on now, which the ready payload must answer. */
 	selection: WindowSelection;
 	source: string | null;
 	save: (filename: string, text: string) => void;
+	loadDay: LoadDay;
 }) {
 	// An answer for a window or source the reader has just left (Back or Forward moved the URL, and
 	// the load for the new one starts only after this render) is not shown: the sections would
@@ -296,6 +315,7 @@ function Body({
 			window={state.window}
 			source={source}
 			save={save}
+			loadDay={loadDay}
 		/>
 	);
 }
@@ -310,8 +330,12 @@ const WINDOW_PICKER_OPTIONS: ToggleOption<
 
 const NO_RANGE: DateRange = { from: "", to: "" };
 
+/** One day's individual responses, for one source (null: all of them). */
+type LoadDay = (day: string, source: string | null) => Promise<DayResponses>;
+
 export function App({
 	load,
+	loadDay,
 	save,
 	now = realNow,
 	live,
@@ -321,6 +345,11 @@ export function App({
 		window: WindowSelection,
 		source: string | null,
 	) => Promise<UsagePayload>;
+	/**
+	 * One day's individual responses for one source (null: all of them), for the Daily Cost
+	 * drawer's list.
+	 */
+	loadDay: LoadDay;
 	/** Hands a file to the browser to save (see saveFile.ts); the CSV export's one way out. */
 	save: (filename: string, text: string) => void;
 	/** Today, for checking a custom range's end; the real clock unless a test passes one. */
@@ -554,7 +583,13 @@ export function App({
 			<div aria-live="polite" style={VISUALLY_HIDDEN}>
 				{announcement(state)}
 			</div>
-			<Body state={state} selection={selection} source={source} save={save} />
+			<Body
+				state={state}
+				selection={selection}
+				source={source}
+				save={save}
+				loadDay={loadDay}
+			/>
 		</main>
 	);
 }

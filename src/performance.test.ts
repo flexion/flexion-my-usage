@@ -98,6 +98,15 @@ interface Answer {
 	breakdown: number;
 }
 
+interface DayAnswer {
+	ms: number;
+	status: number;
+	total: number;
+	listed: number;
+	newestFirst: boolean;
+	sources: string[];
+}
+
 // The figures below are written out, not read from the fixture that made the rows: a fixture that
 // drifted would otherwise move the expectation with it, and the budget would be held to a lighter
 // year without anyone seeing it. The year is 730,000 rows: 2,000 responses a day for 365 days,
@@ -155,6 +164,24 @@ describe("the data route on a year of heavy usage", () => {
 		expect(recent.sessions).toBe(10);
 		expect(recent.breakdown).toBe(570);
 		expect(recent.ms).toBeLessThan(SERVER_BUDGET_MS);
+	});
+
+	it(`answers one day's responses in under ${SERVER_BUDGET_MS} ms, all sources and one`, () => {
+		// A day of the year holds 2,000 responses; the newest 500 are listed, with the day's full count.
+		const day = run.requests.day as unknown as DayAnswer;
+		expect(day.status).toBe(200);
+		expect(day.total).toBe(2_000);
+		expect(day.listed).toBe(500);
+		expect(day.newestFirst).toBe(true);
+		expect(day.sources).toEqual(["claude", "codex", "opencode"]);
+		expect(day.ms).toBeLessThan(SERVER_BUDGET_MS);
+		const source = run.requests.daySource as unknown as DayAnswer;
+		expect(source.status).toBe(200);
+		expect(source.total).toBe(800);
+		expect(source.listed).toBe(500);
+		expect(source.newestFirst).toBe(true);
+		expect(source.sources).toEqual(["claude"]);
+		expect(source.ms).toBeLessThan(SERVER_BUDGET_MS);
 	});
 
 	it(`answers the next request in under ${SERVER_BUDGET_MS} ms after a live-refresh look`, () => {

@@ -1,8 +1,14 @@
 // Drives loadUsage with real Response objects - the same type a real fetch resolves to.
 import { describe, expect, it } from "vitest";
+import { DAY_PATH, type DayResponses } from "../usage-day";
 import { DATA_PATH, type UsagePayload } from "../usage-payload";
 import { VERSION_PATH } from "../usage-version";
-import { loadUsage, loadVersion, UsageRequestError } from "./api";
+import {
+	loadDayResponses,
+	loadUsage,
+	loadVersion,
+	UsageRequestError,
+} from "./api";
 
 const PAYLOAD: UsagePayload = {
 	days: [],
@@ -149,5 +155,41 @@ describe("loadVersion", () => {
 		await expect(
 			loadVersion(async () => new Response("Not found\n", { status: 404 })),
 		).rejects.toBeInstanceOf(UsageRequestError);
+	});
+});
+
+describe("loadDayResponses", () => {
+	const ANSWER: DayResponses = { day: "2026-03-15", total: 0, responses: [] };
+
+	it("asks the day route for the day, with the source when there is one, and returns the parsed answer", async () => {
+		const requested: string[] = [];
+		const ask = (day: string, source: string | null) =>
+			loadDayResponses(
+				async (url) => {
+					requested.push(url);
+					return new Response(JSON.stringify(ANSWER));
+				},
+				day,
+				source,
+			);
+		expect(await ask("2026-03-15", null)).toEqual(ANSWER);
+		await ask("2026-03-15", "claude");
+		await ask("2026-03-15", "a b&c");
+		expect(requested).toEqual([
+			`${DAY_PATH}?day=2026-03-15`,
+			`${DAY_PATH}?day=2026-03-15&source=claude`,
+			`${DAY_PATH}?day=2026-03-15&source=a%20b%26c`,
+		]);
+	});
+
+	it("rejects on a non-2xx status, naming it, rather than parsing an error page", async () => {
+		const failure = await loadDayResponses(
+			async () => new Response("Not found\n", { status: 404 }),
+			"2026-03-15",
+			null,
+		).catch((error: unknown) => error);
+		expect(failure).toBeInstanceOf(UsageRequestError);
+		expect((failure as UsageRequestError).status).toBe(404);
+		expect((failure as UsageRequestError).message).toContain("HTTP 404");
 	});
 });

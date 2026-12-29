@@ -3,6 +3,9 @@
 import { readFile } from "node:fs/promises";
 import { describe, expect, it } from "vitest";
 import { parseCliArgs, parsePlan, parsePort, USAGE } from "./cli-args.js";
+import { DAY_PATH } from "./usage-day.js";
+import { DATA_PATH } from "./usage-payload.js";
+import { VERSION_PATH } from "./usage-version.js";
 
 const DEFAULTS = {
 	help: false,
@@ -334,5 +337,15 @@ describe("USAGE", () => {
 			"utf8",
 		);
 		expect(readme).toContain(`\`\`\`\n${USAGE}\`\`\``);
+	});
+
+	it("names every route the server serves in README.md, the day route among them", async () => {
+		const readme = await readFile(
+			new URL("../README.md", import.meta.url),
+			"utf8",
+		);
+		for (const path of [DATA_PATH, DAY_PATH, VERSION_PATH]) {
+			expect(readme, path).toContain(`\`${path}`);
+		}
 	});
 });

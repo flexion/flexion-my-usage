@@ -20,6 +20,7 @@ import type {
 } from "../../usage-payload";
 import { OTHER_COLOR, STACK_COLORS } from "../lib/chartTheme";
 import { modelKey, modelLabeler } from "../lib/modelStacks";
+import { neverLoadDay } from "../loadDay.fixtures.js";
 import { DailyCostSection, MAX_BAR_DAYS, RoundedBar } from "./DailyCostSection";
 
 // The card's choices live in the page URL, which outlasts a test: every test starts at the bare one.
@@ -94,6 +95,7 @@ function renderSection(
 			sources={sources}
 			labelFor={modelLabeler(days)}
 			windowLabel={windowLabel}
+			loadDay={neverLoadDay}
 		/>,
 	);
 }
@@ -1309,6 +1311,7 @@ describe("DailyCostSection: its choices in the page URL", () => {
 					sources={ALL_SOURCES}
 					labelFor={modelLabeler(days)}
 					windowLabel="Another window"
+					loadDay={neverLoadDay}
 				/>,
 			);
 		show(next);

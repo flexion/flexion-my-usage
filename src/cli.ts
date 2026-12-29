@@ -15,6 +15,7 @@ import {
 	tabulate,
 } from "./aggregate.js";
 import { parseCliArgs, USAGE } from "./cli-args.js";
+import { dayResponsesJson } from "./day-responses.js";
 import { NODE_FLOOR, nodeUpgradeMessage } from "./node-version.js";
 import { parsePackageVersion } from "./package-version.js";
 import type { PricedRow } from "./pricing.js";
@@ -200,7 +201,7 @@ function everyReadFailed(scan: Scan): boolean {
 	);
 }
 
-/** What the data and version routes answer from: the priced rows and what is said about them. */
+/** What the data, day and version routes answer from: the priced rows and what is said about them. */
 interface Snapshot {
 	priced: PricedRow[];
 	/**
@@ -344,6 +345,11 @@ export async function runCli(
 			});
 		};
 
+		// One local day's responses (myusage-gow.32), from the same look's rows as `data`: the page
+		// asks for them when a day is opened, and a look finishing in between is the next request's.
+		const day = (date: string, source: string | null) =>
+			dayResponsesJson(snapshot.table, date, source);
+
 		// Live refresh (myusage-gow.28): nothing is watched and nothing runs on a timer here. The
 		// page polls the version route; each poll looks at the sources again (every poll in flight
 		// at once shares the one scan) and answers with what that found, and by then `data` already
@@ -407,7 +413,7 @@ export async function runCli(
 		};
 
 		const server = await deps.serve(
-			{ files, data, version, now: deps.now },
+			{ files, data, day, version, now: deps.now },
 			options.port,
 		);
 		// Report what the page shows (the window's responses), and separately how many rows were

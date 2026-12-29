@@ -12,6 +12,10 @@
 // - VERSION_PATH - the change check the page polls (see usage-version.ts): the newest usage
 //   timestamp per source and the unreadable-database counts, as a small JSON object, from
 //   `Site.version` (which looks at the sources again, so the answer is fresh). It builds no payload.
+// - DAY_PATH - one local calendar day's individual responses as JSON (see usage-day.ts and
+//   day-responses.ts), for the `day` query parameter (YYYY-MM-DD; a missing or unreal one is a
+//   400 with the reason) and, with a `source` parameter, for one source only. Answered from the
+//   rows the last look found, like the data route.
 //
 // Two halves, like browser.ts: `reply` is the pure routing decision (method, path and Host header
 // in; status, headers and body out), specified with plain values, and `startServer` is the
@@ -37,6 +41,8 @@
 //   browser enforces rather than something the bundle merely happens not to do.
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
+import { dayFromSearch } from "./day-responses.js";
+import { DAY_PATH } from "./usage-day.js";
 import { DATA_PATH } from "./usage-payload.js";
 import { sourceFromSearch } from "./usage-source.js";
 import { VERSION_PATH } from "./usage-version.js";
@@ -67,6 +73,11 @@ export interface Site {
 	 * source, or all of them when null (see usage-payload.ts, usage-window.ts, usage-source.ts).
 	 */
 	data(window: WindowSelection, source: string | null): string;
+	/**
+	 * The day route's body for one local calendar day (already checked as a real YYYY-MM-DD) and
+	 * one source, or all of them when null (see day-responses.ts).
+	 */
+	day(day: string, source: string | null): string;
 	/**
 	 * The version route's body (see usage-version.ts): the newest usage timestamp per source and
 	 * the unreadable-database counts, as JSON, after looking at the sources again, so `data`
@@ -139,9 +150,10 @@ function withoutBodyForHead(method: string, r: Reply): Reply {
  * The response for one request. Checks run in the order a client would want to hear about
  * them: an off-origin Host is refused outright (403) before anything else is looked at, then
  * the method (405, with the allowed ones named), then the path (404 for anything that isn't
- * DATA_PATH, VERSION_PATH or a built file; "/" means INDEX_PATH; the query string is ignored,
- * except that DATA_PATH reads its `window` (with `from` and `to` for a custom range, 400 when
- * they can't be read) and `source` parameters). A HEAD carries
+ * DATA_PATH, DAY_PATH, VERSION_PATH or a built file; "/" means INDEX_PATH; the query string is
+ * ignored, except that DATA_PATH reads its `window` (with `from` and `to` for a custom range, 400
+ * when they can't be read) and `source` parameters, and DAY_PATH its `day` (400 when it isn't a
+ * real day) and `source`). A HEAD carries
  * the same headers as the GET - including the full content-length - and an empty body.
  *
  * Everything is `no-store`: the data changes every run, and the whole site is a few hundred
@@ -181,6 +193,18 @@ export async function reply(
 		file = {
 			contentType: JSON_CONTENT_TYPE,
 			body: Buffer.from(site.data(read.selection, sourceFromSearch(search))),
+		};
+	} else if (path === DAY_PATH) {
+		const read = dayFromSearch(search);
+		if (!read.ok) {
+			return withoutBodyForHead(
+				method,
+				textReply(400, `${read.message}\n`, {}),
+			);
+		}
+		file = {
+			contentType: JSON_CONTENT_TYPE,
+			body: Buffer.from(site.day(read.day, sourceFromSearch(search))),
 		};
 	} else if (path === VERSION_PATH) {
 		// Looks at the sources again before answering, so this waits on a scan.

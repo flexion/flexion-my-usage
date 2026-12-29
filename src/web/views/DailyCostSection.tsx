@@ -39,6 +39,7 @@ import {
 	XAxis,
 	YAxis,
 } from "recharts";
+import type { DayResponses } from "../../usage-day";
 import type { DayBucket } from "../../usage-payload";
 import { sourceLabel } from "../../usage-source";
 import { Card, CardHeader } from "../components/Card";
@@ -259,6 +260,7 @@ export function DailyCostSection({
 	labelFor,
 	windowLabel,
 	sources,
+	loadDay,
 }: {
 	/** The window, oldest first - never empty (aggregateDaily always returns the full window). */
 	days: DayBucket[];
@@ -270,6 +272,11 @@ export function DailyCostSection({
 	 * source's color is its place in this list, so it keeps it from one window to the next.
 	 */
 	sources: string[];
+	/**
+	 * One day's individual responses, for the source the days were made for (the open day's
+	 * drawer lists them). The same function from one render to the next, or the list asks again.
+	 */
+	loadDay: (day: string) => Promise<DayResponses>;
 }) {
 	// The card's choices live in the page URL, so a reload or a shared link lands on the same view.
 	// A toggle redraws the same place and replaces the current history entry; opening a day adds
@@ -648,6 +655,7 @@ export function DailyCostSection({
 				<DayDetail
 					day={detail}
 					labelFor={labelFor}
+					loadResponses={loadDay}
 					onClose={closeDetail}
 					fallbackFocus={dayInput}
 					keepFocusOnFallback

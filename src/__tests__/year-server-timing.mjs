@@ -17,6 +17,7 @@
 import { pathToFileURL } from "node:url";
 import { runCli } from "../cli.ts";
 import { DATA_PATH, reply } from "../server.ts";
+import { DAY_PATH } from "../usage-day.ts";
 
 // The rows' fixture is named by the test that runs this, so the test is what vouches for it.
 const { heavyYearRows } = await import(pathToFileURL(process.argv[2]).href);
@@ -78,6 +79,31 @@ for (const [name, search] of [
 			.size,
 		sessions: payload.sessions.length,
 		breakdown: payload.breakdown.length,
+	};
+}
+
+// One day's responses (the Daily Cost drawer's list, myusage-gow.32), asked of the same year the
+// same way: first of its kind, for every source and then for one. A day holds 2,000 responses,
+// of which the newest 500 are listed.
+for (const [name, search] of [
+	["day", "day=2026-03-10"],
+	["daySource", "day=2026-03-10&source=claude"],
+]) {
+	const started = performance.now();
+	const answer = await reply("GET", `${DAY_PATH}?${search}`, "127.0.0.1", site);
+	const ms = performance.now() - started;
+	const body = JSON.parse(answer.body.toString());
+	requests[name] = {
+		ms,
+		status: answer.status,
+		total: body.total,
+		listed: body.responses.length,
+		newestFirst: body.responses.every(
+			(response, i) => i === 0 || body.responses[i - 1].time >= response.time,
+		),
+		sources: [
+			...new Set(body.responses.map((response) => response.source)),
+		].sort(),
 	};
 }
 

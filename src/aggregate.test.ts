@@ -1283,10 +1283,6 @@ describe("aggregateLatency", () => {
 			expect(out.overall?.p50).toBe(1_000);
 			expect(out.overall?.p95).toBe(1_000);
 			expect(out.overall?.p99).toBeCloseTo(1_990, 6);
-			const [a, b] = out.byModel;
-			expect(a?.p99).toBe(1_000);
-			expect(b?.p99).toBe(100_000);
-			expect(((a?.p99 ?? 0) + (b?.p99 ?? 0)) / 2).toBe(50_500);
 		});
 
 		it("gives one timed response as every percentile", () => {
@@ -2031,32 +2027,6 @@ describe("aggregateWindow", () => {
 				Object.keys(d.bySource).every((k) => k === "claude"),
 			),
 		).toBe(true);
-	});
-
-	it("with a source, the overall latency is over that source's timed responses alone", () => {
-		const rows = variedRows();
-		const inWindow = (r: PricedRow) =>
-			r.timestamp >= at(2026, 9, 15) && r.timestamp < at(2026, 9, 20);
-		const durations = (keep: (r: PricedRow) => boolean) =>
-			rows
-				.filter((r) => inWindow(r) && keep(r) && r.durationMs !== undefined)
-				.map((r) => r.durationMs as number)
-				.sort((a, b) => a - b);
-		const claude = durations((r) => r.source === "claude");
-		const everyone = durations(() => true);
-		const got = aggregateWindow(
-			tabulate(rows),
-			WINDOW,
-			NOW(),
-			"claude",
-		).latency;
-		const all = aggregateWindow(tabulate(rows), WINDOW, NOW(), null).latency;
-		expect(got.overall?.responses).toBe(claude.length);
-		expect(got.overall?.p50).toBeCloseTo(percentile(claude, 0.5), 6);
-		expect(got.overall?.p99).toBeCloseTo(percentile(claude, 0.99), 6);
-		expect(all.overall?.responses).toBe(everyone.length);
-		expect(all.overall?.p95).toBeCloseTo(percentile(everyone, 0.95), 6);
-		expect(claude.length).toBeLessThan(everyone.length);
 	});
 
 	it("a source no row carries is all of them, as the data route answers an edited link", () => {

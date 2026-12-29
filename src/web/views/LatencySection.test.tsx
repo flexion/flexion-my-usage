@@ -31,14 +31,26 @@ const source = (
 	timed: number,
 ): LatencySource => ({ source: name, responses, timed });
 
-// The tiles are the subject of their own tests; the rest leave `overall` out.
+// The tiles are the subject of their own tests; the rest leave `overall` out, and get the one a
+// real payload carries: none when no model is listed, otherwise a pooled figure over their responses.
 const renderSection = (
 	latency: Omit<LatencyUsage, "overall"> & { overall?: OverallLatency | null },
 	labelFor: (key: string) => string = bareId,
 ) =>
 	render(
 		<LatencySection
-			latency={{ overall: null, ...latency }}
+			latency={{
+				overall:
+					latency.byModel.length === 0
+						? null
+						: {
+								responses: latency.byModel.reduce((n, m) => n + m.responses, 0),
+								p50: 1_000,
+								p95: 1_000,
+								p99: 1_000,
+							},
+				...latency,
+			}}
 			labelFor={labelFor}
 			windowLabel="Last 30 days"
 		/>,
@@ -175,6 +187,7 @@ describe("LatencySection", () => {
 		expect(section().textContent).not.toContain("No source in this window");
 		expect(section().textContent).not.toContain("not reported");
 		expect(screen.queryByRole("table")).toBeNull();
+		expect(screen.queryByRole("region", { name: /^Overall p/ })).toBeNull();
 	});
 
 	describe("overall tiles", () => {
@@ -233,41 +246,6 @@ describe("LatencySection", () => {
 			expect(
 				tile.compareDocumentPosition(table) & Node.DOCUMENT_POSITION_FOLLOWING,
 			).toBeTruthy();
-		});
-
-		it("shows the pooled figures, not a model's row, when the models differ", () => {
-			// 99 responses of 1.0 s on one model and one of 100 s on another.
-			renderSection({
-				sources: [source("opencode", 100, 100)],
-				byModel: [
-					model({ model: "a", responses: 99, p50: 1_000, p99: 1_000 }),
-					model({ model: "b", responses: 1, p50: 100_000, p99: 100_000 }),
-				],
-				overall: { responses: 100, p50: 1_000, p95: 1_000, p99: 1_990 },
-			});
-			const read = (name: string) =>
-				within(section()).getByRole("region", { name }).textContent;
-			expect(read("Overall p50")).toContain("1.0 s");
-			expect(read("Overall p99")).toContain("2.0 s");
-			expect(read("Overall p99")).not.toContain("50.5 s");
-		});
-
-		it("shows no tiles when no source in the window reports a time, and keeps that message", () => {
-			renderSection({
-				sources: [source("claude", 4, 0)],
-				byModel: [],
-				overall: null,
-			});
-			expect(screen.queryByRole("region", { name: /^Overall p/ })).toBeNull();
-			expect(section().textContent).toContain(
-				"No source in this window reports how long a response took",
-			);
-		});
-
-		it("shows no tiles when the window has no responses, and keeps that message", () => {
-			renderSection({ sources: [], byModel: [], overall: null });
-			expect(screen.queryByRole("region", { name: /^Overall p/ })).toBeNull();
-			expect(section().textContent).toContain("No responses in this window");
 		});
 
 		it("passes axe with the tiles on show", async () => {

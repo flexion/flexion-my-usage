@@ -70,7 +70,7 @@ export function LatencySection({
 			<SectionHeader title="Response latency" />
 			{sources.length === 0 ? (
 				<p style={NOTE}>No responses in this window.</p>
-			) : byModel.length === 0 ? (
+			) : overall === null ? (
 				<>
 					<p style={NOTE}>
 						No source in this window reports how long a response took, so there
@@ -91,31 +91,29 @@ export function LatencySection({
 						line.
 					</p>
 					{sourceList}
-					{overall !== null && (
-						<div
-							style={{
-								display: "flex",
-								flexWrap: "wrap",
-								gap: "1.25rem",
-								marginTop: "1rem",
-							}}
-						>
-							{(
-								[
-									["Overall p50", overall.p50],
-									["Overall p95", overall.p95],
-									["Overall p99", overall.p99],
-								] as const
-							).map(([label, ms]) => (
-								<KpiCard
-									key={label}
-									label={label}
-									value={formatDuration(ms)}
-									sub={`over ${formatInt(overall.responses)} timed ${overall.responses === 1 ? "response" : "responses"}`}
-								/>
-							))}
-						</div>
-					)}
+					<div
+						style={{
+							display: "flex",
+							flexWrap: "wrap",
+							gap: "1.25rem",
+							marginTop: "1rem",
+						}}
+					>
+						{(
+							[
+								["Overall p50", overall.p50],
+								["Overall p95", overall.p95],
+								["Overall p99", overall.p99],
+							] as const
+						).map(([label, ms]) => (
+							<KpiCard
+								key={label}
+								label={label}
+								value={formatDuration(ms)}
+								sub={`over ${formatInt(overall.responses)} timed ${overall.responses === 1 ? "response" : "responses"}`}
+							/>
+						))}
+					</div>
 					<table
 						style={{
 							width: "100%",

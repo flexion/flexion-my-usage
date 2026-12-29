@@ -1,11 +1,13 @@
 // Response latency for the window: how long a model took to answer, as p50, p95 and p99 per
-// model. A source that does not record response times is listed as "not reported" beside the
+// model, then the same three over every timed response of the window with the models pooled, as
+// tiles above the table. A source that does not record response times is listed as "not reported" beside the
 // ones that do, never as a zero, and a window where none does says so instead of drawing an
 // empty table. Sources time a response differently (see the caption), so the figures pool them
 // and say that they do.
 import type { CSSProperties } from "react";
 import type { LatencyUsage } from "../../usage-payload";
 import { Card } from "../components/Card";
+import { KpiCard } from "../components/KpiCard";
 import { SectionHeader } from "../components/SectionHeader";
 import { formatDuration, formatInt } from "../lib/formatters";
 import { modelKey } from "../lib/modelStacks";
@@ -50,7 +52,7 @@ export function LatencySection({
 	labelFor: (key: string) => string;
 	windowLabel: string;
 }) {
-	const { sources, byModel } = latency;
+	const { sources, byModel, overall } = latency;
 	const sourceList = (
 		<ul style={SOURCES}>
 			{sources.map((entry) => (
@@ -68,7 +70,7 @@ export function LatencySection({
 			<SectionHeader title="Response latency" />
 			{sources.length === 0 ? (
 				<p style={NOTE}>No responses in this window.</p>
-			) : byModel.length === 0 ? (
+			) : overall === null ? (
 				<>
 					<p style={NOTE}>
 						No source in this window reports how long a response took, so there
@@ -89,6 +91,29 @@ export function LatencySection({
 						line.
 					</p>
 					{sourceList}
+					<div
+						style={{
+							display: "flex",
+							flexWrap: "wrap",
+							gap: "1.25rem",
+							marginTop: "1rem",
+						}}
+					>
+						{(
+							[
+								["Overall p50", overall.p50],
+								["Overall p95", overall.p95],
+								["Overall p99", overall.p99],
+							] as const
+						).map(([label, ms]) => (
+							<KpiCard
+								key={label}
+								label={label}
+								value={formatDuration(ms)}
+								sub={`over ${formatInt(overall.responses)} timed ${overall.responses === 1 ? "response" : "responses"}`}
+							/>
+						))}
+					</div>
 					<table
 						style={{
 							width: "100%",

@@ -751,10 +751,13 @@ describe("runCli: the happy path", () => {
 		// Interpolated between the 1s and the 3s response.
 		expect(model?.p95).toBeCloseTo(2_900, 6);
 		expect(model?.p99).toBeCloseTo(2_980, 6);
+		expect(week.overall?.responses).toBe(2);
+		expect(week.overall?.p50).toBe(2_000);
 		const thirty = servedPayload(r, "30d").latency;
 		expect(thirty.byModel.map((m) => [m.responses, m.p50])).toEqual([
 			[3, 3_000],
 		]);
+		expect(thirty.overall).toMatchObject({ responses: 3, p50: 3_000 });
 		expect(thirty.sources.map((s) => [s.source, s.responses, s.timed])).toEqual(
 			[
 				["opencode", 4, 3],
@@ -885,7 +888,11 @@ describe("runCli: the happy path", () => {
 			read: async () => [],
 		});
 		expect(await runCli([], r.deps)).toBe(EXIT_OK);
-		expect(servedPayload(r).latency).toEqual({ sources: [], byModel: [] });
+		expect(servedPayload(r).latency).toEqual({
+			sources: [],
+			byModel: [],
+			overall: null,
+		});
 	});
 
 	it("serves the totals of the previous window of the same length beside each window", async () => {

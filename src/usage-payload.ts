@@ -284,12 +284,24 @@ export interface ModelLatency {
 	p99: number;
 }
 
+/** Response times over every timed response in the window, all models pooled (myusage-gow.48). */
+export interface OverallLatency {
+	/** Responses with a known duration; the ones the percentiles are over. */
+	responses: number;
+	/** Milliseconds. */
+	p50: number;
+	p95: number;
+	p99: number;
+}
+
 /** The Response latency section's data for a window. */
 export interface LatencyUsage {
 	/** Every source with a response in the window, by name. */
 	sources: LatencySource[];
 	/** Models with at least one timed response, the most timed responses first. */
 	byModel: ModelLatency[];
+	/** Over every timed response in the window; null when none has a recorded time. */
+	overall: OverallLatency | null;
 }
 
 /** The project a response with no known folder is filed under. */

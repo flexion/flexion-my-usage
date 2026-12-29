@@ -84,6 +84,7 @@ describe("usagePayloadJson", () => {
 						p99: 1_990,
 					},
 				],
+				overall: { responses: 2, p50: 1_500, p95: 1_950, p99: 1_990 },
 			},
 			projects: [
 				{ project: "/work/a", responses: 2, tokens: 30, notionalCost: 0.5 },

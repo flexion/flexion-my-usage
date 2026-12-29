@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { markedSection } from "./sectionInView";
+import { markedSection, sectionFromHash } from "./sectionInView";
 
 const ORDER = ["overview", "daily-cost", "by-model", "export"];
 
@@ -39,5 +39,43 @@ describe("markedSection", () => {
 		expect(
 			markedSection(ORDER, new Set(["footer", "export"]), "overview"),
 		).toBe("export");
+	});
+
+	it("marks the chosen section whatever is in view, and whichever is marked", () => {
+		expect(
+			markedSection(
+				ORDER,
+				new Set(["overview", "daily-cost"]),
+				"overview",
+				"export",
+			),
+		).toBe("export");
+		expect(markedSection(ORDER, new Set(), "by-model", "export")).toBe(
+			"export",
+		);
+		expect(
+			markedSection(ORDER, new Set(["export"]), "overview", "by-model"),
+		).toBe("by-model");
+	});
+
+	it("follows what is in view when nothing is chosen", () => {
+		expect(markedSection(ORDER, new Set(["by-model"]), "export", null)).toBe(
+			"by-model",
+		);
+	});
+});
+
+describe("sectionFromHash", () => {
+	it("names the section a #hash points at", () => {
+		expect(sectionFromHash(ORDER, "#export")).toBe("export");
+		expect(sectionFromHash(ORDER, "#daily-cost")).toBe("daily-cost");
+	});
+
+	it("names none for no hash, an unknown one, or one that only looks like a section", () => {
+		expect(sectionFromHash(ORDER, "")).toBeNull();
+		expect(sectionFromHash(ORDER, "#")).toBeNull();
+		expect(sectionFromHash(ORDER, "#footer")).toBeNull();
+		expect(sectionFromHash(ORDER, "#expor")).toBeNull();
+		expect(sectionFromHash(ORDER, "export")).toBeNull();
 	});
 });

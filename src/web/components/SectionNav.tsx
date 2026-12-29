@@ -6,17 +6,24 @@
 //
 // The link of the section nearest the top of the screen, under the bar, is marked (myusage-gow.42):
 // aria-current, plus weight and an underline so the mark is not colour alone. The links stay plain
-// #hash anchors, so a click, a new tab and the hash landing work as they did; a click moves the
-// mark only through the scroll it causes, which the observer reports like any other scroll.
-import { useEffect, useState } from "react";
+// #hash anchors, so a click, a new tab and the hash landing work as they did. A click marks its
+// section at once, and so does the #hash the page opened on: the last sections can't be scrolled up
+// into the observer's strip, so the scroll alone would never mark them. That choice holds, whatever
+// the observer reports while the scroll settles, until the reader scrolls or presses a key
+// themselves; from then on the mark follows the observer again.
+import { useEffect, useRef, useState } from "react";
 import {
 	IN_VIEW_MARGIN,
 	markedSection,
 	type SectionObserverFactory,
+	sectionFromHash,
 } from "../lib/sectionInView";
 import { SECTIONS } from "../sections";
 
 const ORDER = SECTIONS.map(({ id }) => id);
+
+/** The reader's own input, which ends a chosen section's hold on the mark. */
+const READER_INPUT = ["wheel", "touchstart", "keydown", "pointerdown"] as const;
 
 export function SectionNav({
 	observer: Observer = globalThis.IntersectionObserver,
@@ -27,24 +34,41 @@ export function SectionNav({
 	 */
 	observer?: SectionObserverFactory | undefined;
 }) {
-	const [marked, setMarked] = useState(ORDER[0] as string);
+	const [landedOn] = useState(() =>
+		sectionFromHash(ORDER, window.location.hash),
+	);
+	const [marked, setMarked] = useState(landedOn ?? (ORDER[0] as string));
+	const chosen = useRef(landedOn);
+	const inView = useRef(new Set<string>());
+	useEffect(() => {
+		const release = () => {
+			chosen.current = null;
+		};
+		for (const type of READER_INPUT) {
+			window.addEventListener(type, release, { passive: true });
+		}
+		return () => {
+			for (const type of READER_INPUT)
+				window.removeEventListener(type, release);
+		};
+	}, []);
 	useEffect(() => {
 		if (!Observer) return;
-		const inView = new Set<string>();
+		inView.current.clear();
 		const watcher = new Observer(
 			(entries) => {
 				for (const { target, isIntersecting } of entries) {
-					if (isIntersecting) inView.add(target.id);
-					else inView.delete(target.id);
+					if (isIntersecting) inView.current.add(target.id);
+					else inView.current.delete(target.id);
 				}
-				setMarked((current) => markedSection(ORDER, inView, current));
+				setMarked((current) =>
+					markedSection(ORDER, inView.current, current, chosen.current),
+				);
 			},
 			{ rootMargin: IN_VIEW_MARGIN },
 		);
-		for (const id of ORDER) {
-			const section = document.getElementById(id);
-			if (section) watcher.observe(section);
-		}
+		for (const id of ORDER)
+			watcher.observe(document.getElementById(id) as Element);
 		return () => watcher.disconnect();
 	}, [Observer]);
 	return (
@@ -70,6 +94,10 @@ export function SectionNav({
 					<a
 						key={id}
 						href={`#${id}`}
+						onClick={() => {
+							chosen.current = id;
+							setMarked(id);
+						}}
 						aria-current={here ? "location" : undefined}
 						style={{
 							padding: "0.25rem 0.75rem",

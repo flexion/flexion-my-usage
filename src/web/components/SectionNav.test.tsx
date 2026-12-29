@@ -1,5 +1,12 @@
 // @vitest-environment jsdom
-import { act, cleanup, render, screen, within } from "@testing-library/react";
+import {
+	act,
+	cleanup,
+	fireEvent,
+	render,
+	screen,
+	within,
+} from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { expectNoAxeViolations } from "../a11y.fixtures.js";
 import type {
@@ -43,8 +50,8 @@ class FakeObserver implements SectionObserver {
 
 const ids = SECTIONS.map(({ id }) => id);
 
-function addSections(these: readonly string[] = ids) {
-	for (const id of these) {
+function addSections() {
+	for (const id of ids) {
 		const el = document.createElement("section");
 		el.id = id;
 		document.body.append(el);
@@ -57,6 +64,7 @@ beforeEach(() => {
 });
 afterEach(() => {
 	cleanup();
+	window.location.hash = "";
 	vi.unstubAllGlobals();
 	document.body.replaceChildren();
 });
@@ -154,30 +162,79 @@ describe("SectionNav: the section in view", () => {
 		expect(plain.style.color).toBe("var(--color-text-muted)");
 	});
 
-	it("leaves the links as plain anchors: a click is not intercepted and moves no mark itself", () => {
+	it("leaves the links as plain anchors: a click is not intercepted and keeps its href", () => {
 		render(<SectionNav observer={FakeObserver} />);
 		const link = screen.getByRole("link", { name: "Skills" });
-		const notPrevented = link.dispatchEvent(
-			new MouseEvent("click", { bubbles: true, cancelable: true }),
-		);
+		const notPrevented = fireEvent.click(link);
 		expect(notPrevented).toBe(true);
 		expect(link.getAttribute("href")).toBe("#skills");
-		expect(current()).toEqual(["Overview"]);
-		// What the browser's scroll to the anchor then reports is what moves it.
-		observer().report(["skills", true]);
-		expect(current()).toEqual(["Skills"]);
 	});
 
-	it("watches only the sections that are on the page", () => {
-		document.body.replaceChildren();
-		addSections(["overview", "export"]);
+	it("marks the section whose link is clicked at once, though the observer reports an earlier one", () => {
 		render(<SectionNav observer={FakeObserver} />);
-		expect(observer().observed.map((el) => el.id)).toEqual([
-			"overview",
-			"export",
-		]);
-		observer().report(["export", true]);
+		observer().report(["skills", true]);
+		fireEvent.click(screen.getByRole("link", { name: "Export" }));
 		expect(current()).toEqual(["Export"]);
+		// The scroll to the end of the page settles with Export short of the strip.
+		observer().report(["skills", false], ["latency", true]);
+		expect(current()).toEqual(["Export"]);
+		observer().report(["latency", false], ["skills", true]);
+		expect(current()).toEqual(["Export"]);
+	});
+
+	it("marks the clicked link even when the scroll reports nothing at all", () => {
+		render(<SectionNav observer={FakeObserver} />);
+		fireEvent.click(screen.getByRole("link", { name: "Response latency" }));
+		expect(current()).toEqual(["Response latency"]);
+	});
+
+	it.each(["wheel", "touchstart", "keydown", "pointerdown"])(
+		"follows the observer again once the reader's own %s follows a click",
+		(type) => {
+			render(<SectionNav observer={FakeObserver} />);
+			fireEvent.click(screen.getByRole("link", { name: "Export" }));
+			observer().report(["skills", true]);
+			expect(current()).toEqual(["Export"]);
+			fireEvent(window, new Event(type, { bubbles: true }));
+			// Marked still, until the browser reports a change; then it follows the strip.
+			expect(current()).toEqual(["Export"]);
+			observer().report(["projects", true]);
+			expect(current()).toEqual(["Projects"]);
+		},
+	);
+
+	it("marks another clicked link in turn, and the reader's input between two clicks does not undo the second", () => {
+		render(<SectionNav observer={FakeObserver} />);
+		fireEvent.click(screen.getByRole("link", { name: "Export" }));
+		fireEvent(window, new Event("wheel"));
+		fireEvent.click(screen.getByRole("link", { name: "By model" }));
+		observer().report(["overview", true]);
+		expect(current()).toEqual(["By model"]);
+	});
+
+	it("marks the section the page opened on by its #hash, and holds it against the observer until the reader scrolls", () => {
+		window.location.hash = "#export";
+		render(<SectionNav observer={FakeObserver} />);
+		expect(current()).toEqual(["Export"]);
+		observer().report(["skills", true]);
+		expect(current()).toEqual(["Export"]);
+		fireEvent.wheel(window);
+		observer().report(["projects", true]);
+		expect(current()).toEqual(["Projects"]);
+	});
+
+	it("marks the hash's section even where there is no observer", () => {
+		window.location.hash = "#latency";
+		render(<SectionNav />);
+		expect(current()).toEqual(["Response latency"]);
+	});
+
+	it("marks the first link for a #hash that is not a section", () => {
+		window.location.hash = "#somewhere-else";
+		render(<SectionNav observer={FakeObserver} />);
+		expect(current()).toEqual(["Overview"]);
+		observer().report(["sessions", true]);
+		expect(current()).toEqual(["Sessions"]);
 	});
 
 	it("stops watching when it unmounts", () => {

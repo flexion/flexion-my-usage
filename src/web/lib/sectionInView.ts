@@ -22,20 +22,36 @@ export type SectionObserverFactory = new (
 ) => SectionObserver;
 
 /**
- * The strip of the viewport a section counts as in view in: from just under the sticky bar (4rem,
- * as SECTION_SCROLL_MARGIN, which the browser also leaves above a section it scrolls to) down to
- * 40% of the way. A section that a link click scrolls to lands at the top of the strip.
+ * The strip of the viewport a section counts as in view in: from 64px down (a root margin takes px
+ * or %, not rem) to 40% of the way. The browser lands a section it scrolls to at
+ * SECTION_SCROLL_MARGIN, 4rem, which is 56px at the page's 14px root font size, so the section's top
+ * sits 8px above the strip and its body runs into it. A section near the end of the page can
+ * never be scrolled up into the strip (the page runs out first), so a click or a #hash landing
+ * marks it directly: see markedSection's `chosen`.
  */
 export const IN_VIEW_MARGIN = "-64px 0px -60% 0px";
 
 /**
- * The section to mark: of those in view, the one nearest the top (the first in page order, as
- * sections stack down the page). When none is in view, the one already marked stays.
+ * The section to mark. A section the reader chose (a click on its link, or the #hash the page
+ * opened on) wins while `chosen` holds it, because the scroll to it may stop short of the strip
+ * (the last sections) or pass through others on the way. Otherwise, of those in view, the one
+ * nearest the top (the first in page order, as sections stack down the page); when none is in
+ * view, the one already marked stays.
  */
 export function markedSection(
 	order: readonly string[],
 	inView: ReadonlySet<string>,
 	current: string,
+	chosen: string | null = null,
 ): string {
-	return order.find((id) => inView.has(id)) ?? current;
+	return chosen ?? order.find((id) => inView.has(id)) ?? current;
+}
+
+/** The section a location's #hash names, or null when it names none (or nothing). */
+export function sectionFromHash(
+	order: readonly string[],
+	hash: string,
+): string | null {
+	const id = hash.slice(1);
+	return order.find((section) => section === id) ?? null;
 }

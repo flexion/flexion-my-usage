@@ -1,13 +1,13 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { expectNoAxeViolations } from "../a11y.fixtures.js";
 import {
 	DESKTOP,
 	PHONE,
 	restoreScreenWidth,
 	setScreenWidth,
 } from "../screenWidth.fixtures.js";
-import { expectNoAxeViolations } from "../a11y.fixtures.js";
 import { Drawer } from "./Drawer";
 
 // What the page already had on its right edge before any drawer: the drawer must hand it back.

@@ -178,14 +178,11 @@ describe("UnpricedSection, narrow screens", () => {
 	it.each([
 		["a phone's", "0", PHONE],
 		["a desktop's", null, DESKTOP],
-	])(
-		"%s width makes the scroller's tab stop %s",
-		(_screen, width, tabindex) => {
-			setScreenWidth(width);
-			renderSection([{ provider: "gw", model: "m", tokens: 10 }]);
-			expect(scroller().getAttribute("tabindex")).toBe(tabindex);
-		},
-	);
+	])("%s width gives the scroller tabindex %s", (_screen, tabindex, width) => {
+		setScreenWidth(width);
+		renderSection([{ provider: "gw", model: "m", tokens: 10 }]);
+		expect(scroller().getAttribute("tabindex")).toBe(tabindex);
+	});
 
 	it("has no axe violation on a phone, with the scroller a tab stop", async () => {
 		setScreenWidth(PHONE);

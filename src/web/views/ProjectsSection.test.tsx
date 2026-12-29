@@ -15,13 +15,13 @@ import {
 	unlikeOrders,
 	unlikeRankings,
 } from "../lib/projects.fixtures.js";
-import { pressKey } from "../sortPress.fixtures.js";
 import {
 	DESKTOP,
 	PHONE,
 	restoreScreenWidth,
 	setScreenWidth,
 } from "../screenWidth.fixtures.js";
+import { pressKey } from "../sortPress.fixtures.js";
 import { ProjectsSection } from "./ProjectsSection";
 
 afterEach(cleanup);
@@ -485,14 +485,11 @@ describe("ProjectsSection, narrow screens", () => {
 	it.each([
 		["a phone's", "0", PHONE],
 		["a desktop's", null, DESKTOP],
-	])(
-		"%s width makes the scroller's tab stop %s",
-		(_screen, width, tabindex) => {
-			setScreenWidth(width);
-			renderSection(twelve());
-			expect(scroller().getAttribute("tabindex")).toBe(tabindex);
-		},
-	);
+	])("%s width gives the scroller tabindex %s", (_screen, tabindex, width) => {
+		setScreenWidth(width);
+		renderSection(twelve());
+		expect(scroller().getAttribute("tabindex")).toBe(tabindex);
+	});
 
 	it("has no axe violation on a phone, with the scroller a tab stop", async () => {
 		setScreenWidth(PHONE);

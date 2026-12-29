@@ -19,12 +19,12 @@ import { loadDayResponses, loadUsage } from "./api";
 import { holdCaughtErrorReports } from "./caughtErrors.fixtures.js";
 import { evenCosts, monthDays } from "./lib/projection.fixtures.js";
 import { neverLoadDay } from "./loadDay.fixtures.js";
-import { SECTION_IDS } from "./sections";
 import {
 	PHONE,
 	restoreScreenWidth,
 	setScreenWidth,
 } from "./screenWidth.fixtures.js";
+import { SECTION_IDS } from "./sections";
 
 beforeEach(() => {
 	window.history.replaceState(null, "", "/");

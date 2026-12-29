@@ -11,6 +11,7 @@ import { Card } from "../components/Card";
 import { KpiCard } from "../components/KpiCard";
 import { SectionHeader } from "../components/SectionHeader";
 import { SortHeader } from "../components/SortHeader";
+import { TableScroller } from "../components/TableScroller";
 import { formatDuration, formatInt } from "../lib/formatters";
 import {
 	type LatencySort,
@@ -120,40 +121,42 @@ export function LatencySection({
 							/>
 						))}
 					</div>
-					<table
-						style={{
-							width: "100%",
-							borderCollapse: "collapse",
-							marginTop: "0.75rem",
-						}}
-					>
-						<thead>
-							<tr>
-								{COLUMNS.map(({ key, title, left }) => (
-									<SortHeader
-										key={key}
-										title={title}
-										left={left}
-										direction={sort?.key === key ? sort.direction : null}
-										onSort={() => setSort(nextLatencySort(sort, key))}
-									/>
-								))}
-							</tr>
-						</thead>
-						<tbody>
-							{sortModelLatency(byModel, sort, labelFor).map((entry) => (
-								<tr key={modelKey(entry)}>
-									<td style={{ ...TD, textAlign: "left" }}>
-										{labelFor(modelKey(entry))}
-									</td>
-									<td style={TD}>{formatInt(entry.responses)}</td>
-									<td style={TD}>{formatDuration(entry.p50)}</td>
-									<td style={TD}>{formatDuration(entry.p95)}</td>
-									<td style={TD}>{formatDuration(entry.p99)}</td>
+					<TableScroller name="Response latency by model">
+						<table
+							aria-label="Response latency by model"
+							style={{
+								width: "100%",
+								borderCollapse: "collapse",
+							}}
+						>
+							<thead>
+								<tr>
+									{COLUMNS.map(({ key, title, left }) => (
+										<SortHeader
+											key={key}
+											title={title}
+											left={left}
+											direction={sort?.key === key ? sort.direction : null}
+											onSort={() => setSort(nextLatencySort(sort, key))}
+										/>
+									))}
 								</tr>
-							))}
-						</tbody>
-					</table>
+							</thead>
+							<tbody>
+								{sortModelLatency(byModel, sort, labelFor).map((entry) => (
+									<tr key={modelKey(entry)}>
+										<td style={{ ...TD, textAlign: "left" }}>
+											{labelFor(modelKey(entry))}
+										</td>
+										<td style={TD}>{formatInt(entry.responses)}</td>
+										<td style={TD}>{formatDuration(entry.p50)}</td>
+										<td style={TD}>{formatDuration(entry.p95)}</td>
+										<td style={TD}>{formatDuration(entry.p99)}</td>
+									</tr>
+								))}
+							</tbody>
+						</table>
+					</TableScroller>
 				</>
 			)}
 		</Card>

@@ -17,6 +17,7 @@ import { Drawer } from "../components/Drawer";
 import { ModelList } from "../components/ModelList";
 import { SectionHeader } from "../components/SectionHeader";
 import { SortHeader } from "../components/SortHeader";
+import { TableScroller } from "../components/TableScroller";
 import { formatCurrency, formatInt, formatTokens } from "../lib/formatters";
 import { modelKey } from "../lib/modelStacks";
 import { projectLabel } from "../lib/projects";
@@ -166,64 +167,66 @@ export function SessionsSection({
 						text. A model with no published price counts as $0 (see Needs
 						pricing).
 					</p>
-					<table
-						ref={table}
-						tabIndex={-1}
-						style={{
-							outline: "none",
-							width: "100%",
-							borderCollapse: "collapse",
-							marginTop: "0.75rem",
-						}}
-					>
-						<thead>
-							<tr>
-								{COLUMNS.slice(0, 3).map(sortHeader)}
-								<th style={{ ...TH, ...LEFT }}>Models</th>
-								{COLUMNS.slice(3).map(sortHeader)}
-							</tr>
-						</thead>
-						<tbody>
-							{sortSessions(sessions, sort).map((session) => {
-								const key = sessionKey(session);
-								return (
-									<tr
-										key={key}
-										onClick={() =>
-											setSelected((current) => (current === key ? null : key))
-										}
-										style={{ cursor: "pointer" }}
-									>
-										<td style={{ ...TD, ...LEFT }}>
-											<button
-												type="button"
-												aria-haspopup="dialog"
-												aria-label={`${formatStart(session.start)}, show session details`}
-												aria-expanded={key === selected}
-												style={OPEN_BUTTON}
-											>
-												{formatStart(session.start)}
-											</button>
-										</td>
-										<td style={{ ...TD, ...LEFT }}>
-											{sourceLabel(session.source)}
-										</td>
-										<td title={session.project} style={{ ...TD, ...LEFT }}>
-											{projectLabel(session.project)}
-										</td>
-										<td style={{ ...TD, ...LEFT }}>
-											{session.models
-												.map((model) => labelFor(modelKey(model)))
-												.join(", ")}
-										</td>
-										<td style={TD}>{formatInt(session.responses)}</td>
-										<td style={TD}>{formatTokens(session.tokens)}</td>
-										<td style={TD}>{formatCurrency(session.notionalCost)}</td>
-									</tr>
-								);
-							})}
-						</tbody>
-					</table>
+					<TableScroller name="Costliest sessions">
+						<table
+							aria-label="Costliest sessions"
+							ref={table}
+							tabIndex={-1}
+							style={{
+								outline: "none",
+								width: "100%",
+								borderCollapse: "collapse",
+							}}
+						>
+							<thead>
+								<tr>
+									{COLUMNS.slice(0, 3).map(sortHeader)}
+									<th style={{ ...TH, ...LEFT }}>Models</th>
+									{COLUMNS.slice(3).map(sortHeader)}
+								</tr>
+							</thead>
+							<tbody>
+								{sortSessions(sessions, sort).map((session) => {
+									const key = sessionKey(session);
+									return (
+										<tr
+											key={key}
+											onClick={() =>
+												setSelected((current) => (current === key ? null : key))
+											}
+											style={{ cursor: "pointer" }}
+										>
+											<td style={{ ...TD, ...LEFT }}>
+												<button
+													type="button"
+													aria-haspopup="dialog"
+													aria-label={`${formatStart(session.start)}, show session details`}
+													aria-expanded={key === selected}
+													style={OPEN_BUTTON}
+												>
+													{formatStart(session.start)}
+												</button>
+											</td>
+											<td style={{ ...TD, ...LEFT }}>
+												{sourceLabel(session.source)}
+											</td>
+											<td title={session.project} style={{ ...TD, ...LEFT }}>
+												{projectLabel(session.project)}
+											</td>
+											<td style={{ ...TD, ...LEFT }}>
+												{session.models
+													.map((model) => labelFor(modelKey(model)))
+													.join(", ")}
+											</td>
+											<td style={TD}>{formatInt(session.responses)}</td>
+											<td style={TD}>{formatTokens(session.tokens)}</td>
+											<td style={TD}>{formatCurrency(session.notionalCost)}</td>
+										</tr>
+									);
+								})}
+							</tbody>
+						</table>
+					</TableScroller>
 				</>
 			)}
 			{detail && (

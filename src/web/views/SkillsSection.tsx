@@ -8,6 +8,7 @@ import { type SkillsUsage, skillCoverage } from "../../usage-payload";
 import { Card } from "../components/Card";
 import { SectionHeader } from "../components/SectionHeader";
 import { SortHeader } from "../components/SortHeader";
+import { TableScroller } from "../components/TableScroller";
 import { formatCurrency, formatInt, formatPercent } from "../lib/formatters";
 import {
 	nextSkillSort,
@@ -93,78 +94,83 @@ export function SkillsSection({
 						same turn; its cost is theirs. A model with no published price
 						counts as $0 (see Needs pricing).
 					</p>
-					<table
-						style={{
-							width: "100%",
-							borderCollapse: "collapse",
-							marginTop: "0.75rem",
-						}}
-					>
-						<thead>
-							<tr>
-								{COLUMNS.map(({ key, title, left }) => (
-									<SortHeader
-										key={key}
-										title={title}
-										left={left}
-										direction={sort?.key === key ? sort.direction : null}
-										onSort={() => setSort(nextSkillSort(sort, key))}
-									/>
-								))}
-							</tr>
-						</thead>
-						<tbody>
-							{sortSkillRows(skillRows(skills.bySkill), sort).flatMap((row) =>
-								row.kind === "skill"
-									? [
-											<tr key={`skill:${row.skill}`}>
-												<td style={{ ...TD, textAlign: "left" }}>
-													{row.skill}
-												</td>
-												<Figures {...row} />
-											</tr>,
-										]
-									: [
-											<tr key={`group:${row.prefix}`}>
-												<td style={{ ...TD, textAlign: "left" }}>
-													<button
-														type="button"
-														style={GROUP_BUTTON}
-														aria-expanded={open.has(row.prefix)}
-														onClick={() => toggle(row.prefix)}
-													>
-														<span aria-hidden="true">
-															{open.has(row.prefix) ? "\u25be " : "\u25b8 "}
-														</span>
-														{row.prefix}:*
-													</button>{" "}
-													<span style={{ color: "var(--color-text-subtle)" }}>
-														{row.skills.length} skills
-													</span>
-												</td>
-												<Figures {...row} />
-											</tr>,
-											...(open.has(row.prefix) ? row.skills : []).map(
-												(member) => (
-													<tr key={`member:${member.skill}`}>
-														<td
-															aria-label={member.skill}
-															style={{
-																...TD,
-																textAlign: "left",
-																paddingLeft: "2rem",
-															}}
-														>
-															{member.name}
+					<TableScroller name="Skill usage">
+						<table
+							aria-label="Skill usage"
+							style={{
+								width: "100%",
+								borderCollapse: "collapse",
+							}}
+						>
+							<thead>
+								<tr>
+									{COLUMNS.map(({ key, title, left }) => (
+										<SortHeader
+											key={key}
+											title={title}
+											left={left}
+											direction={sort?.key === key ? sort.direction : null}
+											onSort={() => setSort(nextSkillSort(sort, key))}
+										/>
+									))}
+								</tr>
+							</thead>
+							<tbody>
+								{sortSkillRows(skillRows(skills.bySkill), sort).flatMap(
+									(row) =>
+										row.kind === "skill"
+											? [
+													<tr key={`skill:${row.skill}`}>
+														<td style={{ ...TD, textAlign: "left" }}>
+															{row.skill}
 														</td>
-														<Figures {...member} />
-													</tr>
-												),
-											),
-										],
-							)}
-						</tbody>
-					</table>
+														<Figures {...row} />
+													</tr>,
+												]
+											: [
+													<tr key={`group:${row.prefix}`}>
+														<td style={{ ...TD, textAlign: "left" }}>
+															<button
+																type="button"
+																style={GROUP_BUTTON}
+																aria-expanded={open.has(row.prefix)}
+																onClick={() => toggle(row.prefix)}
+															>
+																<span aria-hidden="true">
+																	{open.has(row.prefix) ? "\u25be " : "\u25b8 "}
+																</span>
+																{row.prefix}:*
+															</button>{" "}
+															<span
+																style={{ color: "var(--color-text-subtle)" }}
+															>
+																{row.skills.length} skills
+															</span>
+														</td>
+														<Figures {...row} />
+													</tr>,
+													...(open.has(row.prefix) ? row.skills : []).map(
+														(member) => (
+															<tr key={`member:${member.skill}`}>
+																<td
+																	aria-label={member.skill}
+																	style={{
+																		...TD,
+																		textAlign: "left",
+																		paddingLeft: "2rem",
+																	}}
+																>
+																	{member.name}
+																</td>
+																<Figures {...member} />
+															</tr>
+														),
+													),
+												],
+								)}
+							</tbody>
+						</table>
+					</TableScroller>
 				</>
 			)}
 		</Card>

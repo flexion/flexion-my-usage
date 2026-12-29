@@ -6,7 +6,7 @@ import {
 	screen,
 	within,
 } from "@testing-library/react";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import type { SkillsUsage, SkillTotals } from "../../usage-payload";
 import { expectNoAxeViolations } from "../a11y.fixtures.js";
 import { SkillsSection } from "./SkillsSection";
@@ -34,7 +34,7 @@ const renderSection = (skills: SkillsUsage, totalResponses?: number) =>
 const section = () => screen.getByRole("region", { name: "Skills" });
 
 describe("SkillsSection", () => {
-	it("lists each skill with its invocations, responses and notional cost, in the order given", () => {
+	it("lists each skill with its invocations, responses and notional cost, largest cost first", () => {
 		renderSection({
 			reportingResponses: 100,
 			bySkill: [
@@ -246,6 +246,9 @@ describe("SkillsSection, grouped by namespace", () => {
 			expect(button.tagName).toBe("BUTTON");
 			expect(button.getAttribute("type")).toBe("button");
 			expect(button.getAttribute("aria-expanded")).toBe("false");
+			expect(button.hasAttribute("disabled")).toBe(false);
+			button.focus();
+			expect(document.activeElement).toBe(button);
 		}
 		expect(screen.getAllByRole("button")).toHaveLength(2);
 	});
@@ -424,20 +427,98 @@ describe("SkillsSection, grouped by namespace", () => {
 		]);
 	});
 
-	it("orders members like the table: two that tie on cost put the more-invoked first", () => {
-		renderSection({
-			reportingResponses: 10,
-			bySkill: [
-				skill({ skill: "g:busy", invocations: 3, notionalCost: 1 }),
-				skill({ skill: "g:alpha", invocations: 1, notionalCost: 1 }),
-			],
-		});
-		fireEvent.click(groupButton("g"));
-		expect(bodyRows().map((cells) => cells[0])).toEqual([
-			expect.stringContaining("g:*"),
-			"busy",
-			"alpha",
-		]);
+	it("keeps its rows straight when a member shares a name with an ordinary skill or another group's key, across re-renders", () => {
+		const errors = vi.spyOn(console, "error").mockImplementation(() => {});
+		try {
+			const before: SkillsUsage = {
+				reportingResponses: 10,
+				bySkill: [
+					skill({ skill: "x", invocations: 1, notionalCost: 5 }),
+					skill({ skill: "skill:x", invocations: 2, notionalCost: 2 }),
+					skill({ skill: "skill:y", invocations: 3, notionalCost: 1 }),
+				],
+			};
+			const after: SkillsUsage = {
+				reportingResponses: 10,
+				bySkill: [
+					skill({ skill: "skill:x", invocations: 2, notionalCost: 9 }),
+					skill({ skill: "skill:y", invocations: 3, notionalCost: 8 }),
+					skill({ skill: "x", invocations: 1, notionalCost: 1 }),
+				],
+			};
+			const view = renderSection(before);
+			fireEvent.click(groupButton("skill"));
+			// Ordinary x ranks first at $5; the group row ($3) follows, then its members.
+			const expandedBefore = [
+				["x", "1", "0", "$5.00"],
+				[expect.stringContaining("skill:*"), "5", "0", "$3.00"],
+				["x", "2", "0", "$2.00"],
+				["y", "3", "0", "$1.00"],
+			];
+			expect(bodyRows()).toEqual(expandedBefore);
+			const rerender = (skills: SkillsUsage) =>
+				view.rerender(
+					<SkillsSection
+						skills={skills}
+						totalResponses={skills.reportingResponses}
+						windowLabel="Last 30 days"
+					/>,
+				);
+			rerender(after);
+			expect(bodyRows()).toEqual([
+				[expect.stringContaining("skill:*"), "5", "0", "$17.00"],
+				["x", "2", "0", "$9.00"],
+				["y", "3", "0", "$8.00"],
+				["x", "1", "0", "$1.00"],
+			]);
+			rerender(before);
+			expect(bodyRows()).toEqual(expandedBefore);
+			expect(errors).not.toHaveBeenCalled();
+		} finally {
+			errors.mockRestore();
+		}
+	});
+
+	it("keeps a group and a skill whose names would make the same key apart", () => {
+		const errors = vi.spyOn(console, "error").mockImplementation(() => {});
+		try {
+			const before: SkillsUsage = {
+				reportingResponses: 10,
+				bySkill: [
+					skill({ skill: "group:foo", invocations: 1, notionalCost: 4 }),
+					skill({ skill: "group:bar", invocations: 1, notionalCost: 3 }),
+					skill({ skill: "foo:a", invocations: 1, notionalCost: 2 }),
+					skill({ skill: "foo:b", invocations: 1, notionalCost: 1 }),
+				],
+			};
+			const view = renderSection(before);
+			fireEvent.click(groupButton("group"));
+			fireEvent.click(groupButton("foo"));
+			view.rerender(
+				<SkillsSection
+					skills={{
+						...before,
+						bySkill: before.bySkill.map((s) => ({
+							...s,
+							notionalCost: 5 - s.notionalCost,
+						})),
+					}}
+					totalResponses={10}
+					windowLabel="Last 30 days"
+				/>,
+			);
+			expect(bodyRows().map((cells) => cells[0])).toEqual([
+				expect.stringContaining("foo:*"),
+				"b",
+				"a",
+				expect.stringContaining("group:*"),
+				"bar",
+				"foo",
+			]);
+			expect(errors).not.toHaveBeenCalled();
+		} finally {
+			errors.mockRestore();
+		}
 	});
 
 	it("has no axe violation with a group collapsed", async () => {

@@ -137,7 +137,7 @@ export function SkillsSection({
 											</tr>,
 											...(open.has(row.prefix) ? row.skills : []).map(
 												(member) => (
-													<tr key={member.skill}>
+													<tr key={`member:${member.skill}`}>
 														<td
 															aria-label={member.skill}
 															style={{

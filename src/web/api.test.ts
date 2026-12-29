@@ -12,6 +12,7 @@ import {
 
 const PAYLOAD: UsagePayload = {
 	days: [],
+	toolDays: [],
 	previous: { notionalCost: 0, tokens: 0, responses: 0 },
 	previousByModel: [],
 	rates: [],

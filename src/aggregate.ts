@@ -2,6 +2,7 @@ import { percentile } from "./percentile.js";
 import type { PricedRow } from "./pricing.js";
 import {
 	type DayBucket,
+	type DayToolCounts,
 	type LatencySource,
 	type LatencyUsage,
 	type ModelLatency,
@@ -1041,6 +1042,19 @@ export function aggregateTokenMix(
 }
 
 /**
+ * Per day over the same rolling window `aggregateDaily` covers, how many responses came from
+ * sources that record tool calls and how many of those called one, for the Efficiency chart
+ * (myusage-gow.46). One entry per day, oldest first, zero-filled for quiet days.
+ */
+export function aggregateToolDays(
+	_rows: readonly PricedRow[] | RowTable,
+	_windowDays = 30,
+	_now: Date = new Date(),
+): DayToolCounts[] {
+	return [];
+}
+
+/**
  * Per-skill invocations, following responses and notional cost over the same rolling window
  * `aggregateDaily` covers, for the Skills section (myusage-gow.14). Only rows from sources that
  * record skills (`skillsReported`) can show one or form the coverage basis. Ordered by cost, then
@@ -1117,6 +1131,7 @@ export function aggregateBreakdown(
 export type WindowAggregates = Pick<
 	UsagePayload,
 	| "days"
+	| "toolDays"
 	| "previous"
 	| "previousByModel"
 	| "rates"
@@ -1163,6 +1178,7 @@ export function aggregateWindow(
 	const earlier = previous.finish();
 	return {
 		days: days.finish(),
+		toolDays: [],
 		previous: earlier.total,
 		previousByModel: earlier.byModel,
 		rates: rates.finish(),

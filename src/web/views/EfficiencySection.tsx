@@ -4,6 +4,8 @@
 // tools (by name only, never what was sent to them). A window with no responses gets an honest empty
 // state rather than a row of zeros, which would read as "measured, and nothing happened".
 import {
+	type DayBucket,
+	type DayToolCounts,
 	type Efficiency,
 	efficiencyOf,
 	type TokenMix,
@@ -175,9 +177,15 @@ function TopTools({ tools }: { tools: Efficiency["topTools"] }) {
 
 export function EfficiencySection({
 	mix,
+	days,
+	toolDays,
 	windowLabel,
 }: {
 	mix: TokenMix;
+	/** The window's days, for the Efficiency over time chart. */
+	days: DayBucket[];
+	/** The window's per-day tool counts, in the order of `days`. */
+	toolDays: DayToolCounts[];
 	windowLabel: string;
 }) {
 	const efficiency = efficiencyOf(mix);

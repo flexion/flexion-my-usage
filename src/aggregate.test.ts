@@ -7,6 +7,7 @@ import {
 	aggregateSessions,
 	aggregateSkills,
 	aggregateTokenMix,
+	aggregateToolDays,
 	aggregateWindow,
 	type DayBucket,
 	type ModelTotals,
@@ -1031,6 +1032,137 @@ describe("aggregateTokenMix", () => {
 	});
 });
 
+describe("aggregateToolDays", () => {
+	const toolDays = (rows: PricedRow[], windowDays = 3) =>
+		aggregateToolDays(rows, windowDays, now());
+	/** A response from a source that records tool calls. */
+	const claude = (over: Partial<PricedRow> = {}) =>
+		pricedRow({
+			source: "claude",
+			toolsReported: true,
+			timestamp: at(2026, 9, 18),
+			...over,
+		});
+
+	it("has one entry per day of the window, oldest first, the same days as the daily buckets, zero for a window with no responses", () => {
+		expect(toolDays([])).toEqual([
+			{ day: "2026-09-17", toolReportingResponses: 0, toolUsingResponses: 0 },
+			{ day: "2026-09-18", toolReportingResponses: 0, toolUsingResponses: 0 },
+			{ day: "2026-09-19", toolReportingResponses: 0, toolUsingResponses: 0 },
+		]);
+		expect(toolDays([]).map((d) => d.day)).toEqual(
+			aggregateDaily([], 3, now()).map((d) => d.day),
+		);
+	});
+
+	it("counts, per day, the responses of sources that record tools and those of them that called one", () => {
+		expect(
+			toolDays([
+				claude({ timestamp: at(2026, 9, 17), toolCalls: ["Read"] }),
+				claude({ timestamp: at(2026, 9, 17), toolCalls: ["Read", "Bash"] }),
+				claude({ timestamp: at(2026, 9, 17) }),
+				claude({ timestamp: at(2026, 9, 19), toolCalls: ["Edit"] }),
+			]),
+		).toEqual([
+			{ day: "2026-09-17", toolReportingResponses: 3, toolUsingResponses: 2 },
+			{ day: "2026-09-18", toolReportingResponses: 0, toolUsingResponses: 0 },
+			{ day: "2026-09-19", toolReportingResponses: 1, toolUsingResponses: 1 },
+		]);
+	});
+
+	it("counts a response by the many tools it called once, and a response that reports tools but called none as reporting only", () => {
+		const [first] = toolDays([
+			claude({ timestamp: at(2026, 9, 17), toolCalls: ["a", "a", "b", "c"] }),
+			claude({ timestamp: at(2026, 9, 17), toolCalls: [] }),
+		]);
+		expect(first).toEqual({
+			day: "2026-09-17",
+			toolReportingResponses: 2,
+			toolUsingResponses: 1,
+		});
+	});
+
+	it("leaves a source that records no tool calls out of both counts, so its day is not a day of no tool use", () => {
+		const got = toolDays([
+			pricedRow({ timestamp: at(2026, 9, 17) }),
+			pricedRow({ timestamp: at(2026, 9, 17), toolCalls: ["Read"] }),
+			claude({ timestamp: at(2026, 9, 18), toolCalls: ["Read"] }),
+		]);
+		expect(
+			got.map((d) => [d.toolReportingResponses, d.toolUsingResponses]),
+		).toEqual([
+			[0, 0],
+			[1, 1],
+			[0, 0],
+		]);
+	});
+
+	it("leaves out responses outside the window and rows whose time is not a time", () => {
+		const got = toolDays([
+			claude({ timestamp: endOfDay(2026, 9, 16), toolCalls: ["old"] }),
+			claude({ timestamp: at(2026, 9, 20, 0, 0), toolCalls: ["future"] }),
+			claude({ timestamp: new Date(Number.NaN), toolCalls: ["never"] }),
+			claude({ timestamp: at(2026, 9, 17, 0, 0), toolCalls: ["first"] }),
+		]);
+		expect(
+			got.map((d) => [d.toolReportingResponses, d.toolUsingResponses]),
+		).toEqual([
+			[1, 1],
+			[0, 0],
+			[0, 0],
+		]);
+	});
+
+	it("adds up over the window to the token mix's tool-reporting and tool-using responses", () => {
+		const rows = [
+			claude({ timestamp: at(2026, 9, 17), toolCalls: ["Read"] }),
+			claude({ timestamp: at(2026, 9, 17) }),
+			claude({ timestamp: at(2026, 9, 18), toolCalls: ["Bash", "Read"] }),
+			pricedRow({ timestamp: at(2026, 9, 18), toolCalls: ["Read"] }),
+			claude({ timestamp: at(2026, 9, 19) }),
+			claude({ timestamp: at(2026, 9, 10), toolCalls: ["old"] }),
+		];
+		const days = toolDays(rows);
+		const total = aggregateTokenMix(rows, 3, now());
+		expect(total.toolReportingResponses).toBe(4);
+		expect(days.reduce((n, d) => n + d.toolReportingResponses, 0)).toBe(
+			total.toolReportingResponses,
+		);
+		expect(days.reduce((n, d) => n + d.toolUsingResponses, 0)).toBe(
+			total.toolUsingResponses,
+		);
+	});
+
+	it("buckets by local calendar day, not UTC day", () => {
+		// 23:30 local on the 18th is already the 19th in UTC; 00:30 local on the 19th is the same day.
+		const got = toolDays([
+			claude({ timestamp: at(2026, 9, 18, 23, 30), toolCalls: ["Read"] }),
+			claude({ timestamp: at(2026, 9, 19, 0, 30) }),
+		]);
+		expect(got.map((d) => [d.day, d.toolReportingResponses])).toEqual([
+			["2026-09-17", 0],
+			["2026-09-18", 1],
+			["2026-09-19", 1],
+		]);
+	});
+
+	it("defaults to the 30 days ending today", () => {
+		const recent = new Date();
+		const old = new Date(
+			recent.getFullYear(),
+			recent.getMonth(),
+			recent.getDate() - 40,
+			12,
+		);
+		const got = aggregateToolDays([
+			claude({ timestamp: old, toolCalls: ["Read"] }),
+			claude({ timestamp: recent, toolCalls: ["Read"] }),
+		]);
+		expect(got).toHaveLength(30);
+		expect(got.reduce((n, d) => n + d.toolReportingResponses, 0)).toBe(1);
+	});
+});
+
 describe("aggregateSkills", () => {
 	const skills = (rows: PricedRow[], windowDays = 3) =>
 		aggregateSkills(rows, windowDays, now());
@@ -2030,6 +2162,49 @@ describe("aggregateWindow", () => {
 		expect(got.projects.length).toBeGreaterThan(1);
 		expect(got.sessions).toHaveLength(TOP_SESSIONS);
 		expect(got.breakdown.length).toBeGreaterThan(WINDOW);
+	});
+
+	it("sends each day's tool counts beside the days, the same as aggregateToolDays alone, and they add up to the window's tool counts", () => {
+		const rows = variedRows();
+		const got = aggregateWindow(tabulate(rows), WINDOW, NOW(), null);
+		expect(got.toolDays).toEqual(aggregateToolDays(rows, WINDOW, NOW()));
+		expect(got.toolDays.map((d) => d.day)).toEqual(got.days.map((d) => d.day));
+		// Something to compare: some day had a source that records tools, and some did not call one.
+		expect(got.efficiency.toolReportingResponses).toBeGreaterThan(0);
+		expect(got.efficiency.toolUsingResponses).toBeLessThan(
+			got.efficiency.toolReportingResponses,
+		);
+		expect(got.toolDays.reduce((n, d) => n + d.toolReportingResponses, 0)).toBe(
+			got.efficiency.toolReportingResponses,
+		);
+		expect(got.toolDays.reduce((n, d) => n + d.toolUsingResponses, 0)).toBe(
+			got.efficiency.toolUsingResponses,
+		);
+	});
+
+	it("with a source, counts only that source's responses in each day's tool counts, and none for a source that records no tools", () => {
+		const rows = variedRows();
+		const all = aggregateWindow(tabulate(rows), WINDOW, NOW(), null);
+		const claude = aggregateWindow(tabulate(rows), WINDOW, NOW(), "claude");
+		expect(claude.toolDays).toEqual(
+			aggregateToolDays(
+				rows.filter((r) => r.source === "claude"),
+				WINDOW,
+				NOW(),
+			),
+		);
+		const sum = (days: { toolReportingResponses: number }[]) =>
+			days.reduce((n, d) => n + d.toolReportingResponses, 0);
+		expect(sum(claude.toolDays)).toBeGreaterThan(0);
+		expect(sum(claude.toolDays)).toBeLessThan(sum(all.toolDays));
+		// opencode records no tool calls: its days stay, with zeros.
+		const opencode = aggregateWindow(tabulate(rows), WINDOW, NOW(), "opencode");
+		expect(opencode.toolDays).toHaveLength(WINDOW);
+		expect(
+			opencode.toolDays.every(
+				(d) => d.toolReportingResponses === 0 && d.toolUsingResponses === 0,
+			),
+		).toBe(true);
 	});
 
 	it("totals the window just before it, exactly as summing that window's own days does", () => {

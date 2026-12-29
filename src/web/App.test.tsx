@@ -74,6 +74,10 @@ const PAYLOAD: UsagePayload = {
 			},
 		},
 	],
+	toolDays: [
+		{ day: "2026-09-01", toolReportingResponses: 0, toolUsingResponses: 0 },
+		{ day: "2026-09-02", toolReportingResponses: 0, toolUsingResponses: 0 },
+	],
 	previous: { notionalCost: 1, tokens: 400, responses: 2 },
 	previousByModel: [],
 	rates: [],
@@ -1350,6 +1354,9 @@ function payloadFor(window: WindowSelection, cost: number): UsagePayload {
 				},
 			},
 		],
+		toolDays: [
+			{ day: "2026-09-01", toolReportingResponses: 0, toolUsingResponses: 0 },
+		],
 		previous: { notionalCost: cost / 2, tokens: 10, responses: 1 },
 		previousByModel: [],
 		rates: [],
@@ -1752,6 +1759,83 @@ function sourceButtons(): string[] {
 		.getAllByRole("button")
 		.map((b) => b.textContent ?? "");
 }
+
+describe("App: Efficiency over time", () => {
+	/** A payload whose one day has `responses` responses and `input` fresh input tokens. */
+	function efficiencyPayload(
+		window: WindowSelection,
+		source: string | null,
+		input: number,
+		toolCounts: [number, number],
+	): UsagePayload {
+		const base = payloadForSource(window, source);
+		const [first] = base.days as [DayBucket];
+		return {
+			...base,
+			days: [
+				{
+					...first,
+					responses: 2,
+					tokenBuckets: { ...first.tokenBuckets, input, cacheRead: 0 },
+				},
+			],
+			toolDays: [
+				{
+					day: first.day,
+					toolReportingResponses: toolCounts[0],
+					toolUsingResponses: toolCounts[1],
+				},
+			],
+		};
+	}
+
+	/** The Efficiency card's chart table, opened: each day's row as cell text. */
+	async function efficiencyRows(): Promise<string[][]> {
+		const card = await screen.findByRole("region", { name: "Efficiency" });
+		const summary = await within(card).findByText(
+			"Efficiency over time data table",
+		);
+		const details = summary.closest("details") as HTMLDetailsElement;
+		if (!details.open) fireEvent.click(summary);
+		await waitFor(() => expect(details.querySelector("table")).not.toBeNull());
+		return [...details.querySelectorAll("tr")].map((row) =>
+			[...row.querySelectorAll("th, td")].map((cell) => cell.textContent ?? ""),
+		);
+	}
+
+	it("draws each answer's own days and tool counts, so another window or source redraws it", async () => {
+		const asked: [WindowSelection, string | null][] = [];
+		const load = async (window: WindowSelection, source: string | null) => {
+			asked.push([window, source]);
+			if (source === "claude")
+				return efficiencyPayload(window, source, 2_000, [2, 2]);
+			if (window === "7d")
+				return efficiencyPayload(window, source, 6_000, [0, 0]);
+			return efficiencyPayload(window, source, 4_000, [2, 1]);
+		};
+		render(<App loadDay={neverLoadDay} save={noSave} load={load} />);
+		expect(await efficiencyRows()).toEqual([
+			["Day", "Avg input per response", "Cache hit rate", "Tool-use rate"],
+			["2026-09-01", "2.0k", "0.0%", "50.0%"],
+		]);
+		fireEvent.click(screen.getByRole("button", { name: "7 days" }));
+		await waitFor(() => expect(asked.at(-1)).toEqual(["7d", null]));
+		await waitFor(async () =>
+			expect(await efficiencyRows()).toEqual([
+				["Day", "Avg input per response", "Cache hit rate"],
+				["2026-09-01", "3.0k", "0.0%"],
+			]),
+		);
+		fireEvent.click(screen.getByRole("button", { name: "Claude Code" }));
+		await waitFor(() => expect(asked.at(-1)).toEqual(["7d", "claude"]));
+		await waitFor(async () =>
+			expect(await efficiencyRows()).toEqual([
+				["Day", "Avg input per response", "Cache hit rate", "Tool-use rate"],
+				["2026-09-01", "1.0k", "0.0%", "100.0%"],
+			]),
+		);
+	});
+});
 
 describe("App: the source filter", () => {
 	it("offers All and each source present, in the page's order, with All selected by default", async () => {

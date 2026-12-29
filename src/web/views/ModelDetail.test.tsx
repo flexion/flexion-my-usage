@@ -16,7 +16,7 @@ import {
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { DayBucket } from "../../usage-payload";
 import { expectNoAxeViolations } from "../a11y.fixtures.js";
-import { bucket, DAYS, totals, WINDOW } from "../lib/modelSeries.fixtures.js";
+import { bucket, totals, WINDOW } from "../lib/modelSeries.fixtures.js";
 import { type ModelRow, modelLabeler, rankModels } from "../lib/modelStacks";
 import { ModelDetail } from "./ModelDetail";
 import { ModelTableSection } from "./ModelTableSection";
@@ -135,10 +135,11 @@ describe("ModelDetail", () => {
 		expect(stat("Tokens")).toBe("850");
 	});
 
-	it("draws a bar for each day of the window, labeled on the calendar-aware axis with the month's name where it begins", () => {
+	it("draws a bar for each day the model was used, and labels the axis on the calendar, with the month's name where it begins", () => {
 		const { container } = open("claude-opus-4-1", [OPUS]);
+		// Three of the five days: a day with no usage has no bar, but has its place on the axis.
 		expect(container.querySelectorAll(".recharts-bar-rectangle")).toHaveLength(
-			DAYS.length,
+			3,
 		);
 		expect(
 			[

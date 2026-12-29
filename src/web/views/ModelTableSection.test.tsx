@@ -55,9 +55,12 @@ function section(models: ModelRow[], labelFor = label, days: DayBucket[] = []) {
 	);
 }
 
+/** The By Model table: the first, ahead of the data table an open model drawer carries. */
+const modelTable = () => screen.getAllByRole("table")[0] as HTMLElement;
+
 /** Each row's cells' text, header row first: [Model, Responses, Tokens, Notional cost, Share]. */
 const table = () =>
-	within(screen.getByRole("table"))
+	within(modelTable())
 		.getAllByRole("row")
 		.map((r) =>
 			within(r)
@@ -71,7 +74,7 @@ const bodyLabels = () =>
 		.map((cells) => cells[0]);
 
 const rowTexts = () =>
-	within(screen.getByRole("table"))
+	within(modelTable())
 		.getAllByRole("row")
 		.map((r) => r.textContent ?? "");
 
@@ -82,7 +85,7 @@ const rankBy = (name: "Cost" | "Tokens" | "Responses") =>
 	fireEvent.click(screen.getByRole("button", { name }));
 
 const sortedColumn = () =>
-	within(screen.getByRole("table"))
+	within(modelTable())
 		.getAllByRole("columnheader")
 		.filter((th) => th.getAttribute("aria-sort") !== null)
 		.map((th) => [th.textContent, th.getAttribute("aria-sort")]);
@@ -443,7 +446,7 @@ describe("ModelTableSection", () => {
 		);
 		expect(collapsed.closest("tr")?.textContent).toContain("Claude Sonnet");
 		fireEvent.click(familyButton("Claude Sonnet"));
-		const rows = within(screen.getByRole("table")).getAllByRole("row");
+		const rows = within(modelTable()).getAllByRole("row");
 		expect(within(rows[1] as HTMLElement).getByText("no rate")).toBeTruthy();
 		expect(table()[2]).toEqual([
 			"claude-sonnet-4-5",
@@ -482,7 +485,7 @@ describe("ModelTableSection", () => {
 			"Claude Sonnet",
 		);
 		fireEvent.click(familyButton("Claude Sonnet"));
-		const rows = within(screen.getByRole("table")).getAllByRole("row");
+		const rows = within(modelTable()).getAllByRole("row");
 		expect(within(rows[1] as HTMLElement).getByText("override")).toBeTruthy();
 		expect(within(rows[2] as HTMLElement).queryByText("override")).toBeNull();
 		expect(within(rows[3] as HTMLElement).getByText("override")).toBeTruthy();
@@ -606,7 +609,7 @@ describe("the model drawer", () => {
 
 	it("gives each model row and each family row a button whose accessible name starts with the row's visible label", () => {
 		drawerSection();
-		const rows = within(screen.getByRole("table")).getAllByRole("row").slice(1);
+		const rows = within(modelTable()).getAllByRole("row").slice(1);
 		expect(bodyLabels()).toEqual([OPUS, HAIKU, FAMILY]);
 		for (const row of rows) {
 			const visible = row.querySelector("td")?.textContent as string;
@@ -772,7 +775,7 @@ describe("the model drawer", () => {
 				...(FIVE_DAYS[4] as DayBucket),
 				byModel: {
 					...(FIVE_DAYS[4] as DayBucket).byModel,
-					"p/claude-haiku-4-5": {
+					"p\u0000claude-haiku-4-5": {
 						provider: "p",
 						model: "claude-haiku-4-5",
 						notionalCost: 0,
@@ -844,7 +847,7 @@ describe("the model drawer", () => {
 			...day,
 			byModel: Object.fromEntries(
 				Object.entries(day.byModel).filter(
-					([key]) => key !== "p/claude-opus-4-1",
+					([, totals]) => totals.model !== OPUS,
 				),
 			),
 		}));

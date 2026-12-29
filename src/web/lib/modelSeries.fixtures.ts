@@ -5,7 +5,6 @@
 // window's totals are $17.25, 1,870 tokens and 15 responses. Shared by the series helper's, the
 // drawer's and the section's tests.
 import type { DayBucket, ModelTotals } from "../../usage-payload";
-import { modelKey } from "./modelStacks";
 
 /** The window's days, oldest first. */
 export const DAYS = [
@@ -39,7 +38,10 @@ export function totals(
 export function bucket(date: string, models: ModelTotals[]): DayBucket {
 	return {
 		day: date,
-		byModel: Object.fromEntries(models.map((m) => [modelKey(m), m])),
+		// Keyed as the data route keys it (provider, NUL, model), which is not modelKey's text.
+		byModel: Object.fromEntries(
+			models.map((m) => [`${m.provider}\u0000${m.model}`, m]),
+		),
 		bySource: {},
 		notionalCost: models.reduce((sum, m) => sum + m.notionalCost, 0),
 		tokens: models.reduce((sum, m) => sum + m.tokens, 0),

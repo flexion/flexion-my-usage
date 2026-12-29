@@ -8,16 +8,16 @@ export function ModelList({
 	models,
 	labelFor,
 	showResponses = false,
+	label = "Models",
 }: {
 	models: ModelRow[];
 	labelFor: (key: string) => string;
 	showResponses?: boolean;
+	/** The list's accessible name. */
+	label?: string;
 }) {
 	return (
-		<ul
-			aria-label="Models"
-			style={{ listStyle: "none", margin: 0, padding: 0 }}
-		>
+		<ul aria-label={label} style={{ listStyle: "none", margin: 0, padding: 0 }}>
 			{models.map((row) => (
 				<li
 					key={row.key}

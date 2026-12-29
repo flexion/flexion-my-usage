@@ -2,7 +2,7 @@
 
 A local, offline dashboard for your own AI coding-agent usage - the tokens you're burning over time, and what it'd notionally cost - built from the session data already on your machine.
 
-> **Status:** early. The first slice works end to end: scan opencode, price, chart, serve, open.
+> **Status:** early. The first slice works end to end: scan opencode, Claude Code and Codex CLI, price, chart, serve, open.
 
 ## Why
 
@@ -89,8 +89,9 @@ While the page is open it also keeps itself current: once a minute, and only whi
 ```
 Usage: my-usage [options]
 
-Scans your local opencode usage, works out a notional cost, and serves a dashboard from a
-local server (bound to 127.0.0.1 only), opened in your default browser. Press Ctrl+C to stop.
+Scans your local opencode, Claude Code and Codex CLI usage, works out a notional
+cost, and serves a dashboard from a local server (bound to 127.0.0.1 only), opened in
+your default browser. Press Ctrl+C to stop.
 
 Options:
   --port <n>          Listen on this port (default: a free port chosen by the OS)
@@ -116,7 +117,7 @@ If no usage data is found at all, you get a hint on stderr and an empty dashboar
 
 ## Exit codes
 
-- `0` - ran fine. Covers no opencode database being found at all, every discovered database reading successfully, and a partial failure where some databases read fine while others were skipped with a warning.
+- `0` - ran fine. Covers no usage data being found for any source, every discovered database reading successfully, and a partial failure where some databases read fine while others were skipped with a warning.
 - `1` - failed, for one of three reasons: a genuine error before any database was even read (a broken `OPENCODE_DB` override, an unsupported Node version, a checkout that skipped `yarn build` so there's no page to serve, ...); every discovered database failing to read, leaving nothing to render; or a failure late in the run, after the databases were already read and priced - most commonly the chosen `--port` already being in use.
 - `2` - called wrong: an unrecognized flag or similar command-line mistake; see `--help`.
 

@@ -414,9 +414,14 @@ export async function runCli(
 		// scanned: aggregateDaily always returns one bucket per window day and drops rows outside
 		// it, so `rows.length` alone would overcount and `days.length` alone is just the window.
 		const inWindow = days.reduce((n, day) => n + day.responses, 0);
+		// The note is about opencode rows this run cannot tell apart (old ones look like new), so the
+		// honest condition is one opencode response read; no attempt is made to spot old rows.
+		const note = rows.some((r) => r.source === "opencode")
+			? PRE_1_3_16_NOTE
+			: "";
 		deps.stdout(
 			`my-usage: ${inWindow} responses in the last ${days.length} days ` +
-				`(${rows.length} scanned in total)\n${PRE_1_3_16_NOTE}`,
+				`(${rows.length} scanned in total)\n${note}`,
 		);
 		deps.stdout(`Serving at ${server.url} - press Ctrl+C to stop.\n`);
 

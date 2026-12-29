@@ -80,7 +80,7 @@ yarn build
 node dist/index.js        # or `yarn dev`, which builds and runs in one step
 ```
 
-`yarn build` compiles the Node side with `tsc` and bundles the page (React + recharts, under `src/web/`) with vite into `dist/web/`. The server serves that bundle plus a JSON data route and a small change-check route; nothing is fetched from anywhere else.
+`yarn build` compiles the Node side with `tsc` and bundles the page (React + recharts, under `src/web/`) with vite into `dist/web/`. The server serves that bundle plus three read-only JSON routes - the data route (`/api/usage.json`), a route that lists one day's individual responses (`/api/usage/day?day=YYYY-MM-DD`, for the drawer a day on the Daily Cost chart opens) and a small change-check route (`/api/usage/version`); nothing is fetched from anywhere else.
 
 That scans your local usage data from each supported agent, works out the notional cost, starts a local server on a free port, prints the URL, and opens it in your default browser. The server binds to `127.0.0.1` only and keeps serving until you press Ctrl+C - reload or reopen the page as often as you like in the meantime.
 

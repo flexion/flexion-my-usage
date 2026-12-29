@@ -1,4 +1,5 @@
 // The page's one request: the usage payload from the data route (see server.ts).
+import { DAY_PARAM, DAY_PATH, type DayResponses } from "../usage-day";
 import { DATA_PATH, type UsagePayload } from "../usage-payload";
 import { SOURCE_PARAM } from "../usage-source";
 import { type UsageVersion, VERSION_PATH } from "../usage-version";
@@ -65,4 +66,28 @@ export async function loadVersion(
 		);
 	}
 	return (await res.json()) as UsageVersion;
+}
+
+/**
+ * One local calendar day's individual responses (the Daily Cost drawer's list), newest first,
+ * for one source (null for all of them). Rejects on a non-2xx status rather than parsing an
+ * error page.
+ */
+export async function loadDayResponses(
+	fetchImpl: (url: string) => Promise<Response>,
+	day: string,
+	source: string | null = null,
+): Promise<DayResponses> {
+	const filter =
+		source === null ? "" : `&${SOURCE_PARAM}=${encodeURIComponent(source)}`;
+	const res = await fetchImpl(
+		`${DAY_PATH}?${DAY_PARAM}=${encodeURIComponent(day)}${filter}`,
+	);
+	if (!res.ok) {
+		throw new UsageRequestError(
+			`couldn't load that day's responses (HTTP ${res.status})`,
+			res.status,
+		);
+	}
+	return (await res.json()) as DayResponses;
 }

@@ -10,6 +10,7 @@ import {
 } from "@testing-library/react";
 import { StrictMode } from "react";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import type { DayResponses } from "../usage-day";
 import type { DayBucket, SessionTotals, UsagePayload } from "../usage-payload";
 import type { UsageWindow, WindowSelection } from "../usage-window";
 import { App, errorText } from "./App";
@@ -1301,6 +1302,35 @@ describe("App: the source filter", () => {
 		expect(requested).toEqual([["30d", "claude"]]);
 		expect(pressed("Claude Code")).toBe("true");
 		expect(pressed("All")).toBe("false");
+	});
+
+	it("lists a day's responses for the source on show: the day is asked for with it", async () => {
+		window.history.replaceState(null, "", "/?source=claude&day=2026-09-01");
+		const { load } = sourceLoad();
+		const asked: [string, string | null][] = [];
+		render(
+			<App
+				save={noSave}
+				load={load}
+				loadDay={async (day, source): Promise<DayResponses> => {
+					asked.push([day, source]);
+					return { day, total: 0, responses: [] };
+				}}
+			/>,
+		);
+		await screen.findByText("No responses on this day.");
+		expect(asked).toEqual([["2026-09-01", "claude"]]);
+	});
+
+	it("says in the drawer that the day's responses could not be loaded when the page has no way to ask", async () => {
+		window.history.replaceState(null, "", "/?day=2026-09-01");
+		render(<App save={noSave} load={async () => PAYLOAD} />);
+		expect((await screen.findByRole("alert")).textContent).toContain(
+			"Couldn't load this day's responses",
+		);
+		expect(
+			screen.getByRole("dialog", { name: "Usage on 2026-09-01" }),
+		).toBeTruthy();
 	});
 
 	it("a source that isn't there falls back to All in the picker", async () => {

@@ -12,6 +12,7 @@ import {
 	within,
 } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import type { DayResponses } from "../../usage-day";
 import type {
 	DayBucket,
 	ModelTotals,
@@ -21,6 +22,10 @@ import type {
 import { OTHER_COLOR, STACK_COLORS } from "../lib/chartTheme";
 import { modelKey, modelLabeler } from "../lib/modelStacks";
 import { DailyCostSection, MAX_BAR_DAYS, RoundedBar } from "./DailyCostSection";
+
+// The day drawer's list is the day drawer's own test (DayDetail.test.tsx): here it never answers,
+// so no state moves after a test has finished with it.
+const loadDay = () => new Promise<DayResponses>(() => {});
 
 // The card's choices live in the page URL, which outlasts a test: every test starts at the bare one.
 beforeEach(() => {
@@ -94,6 +99,7 @@ function renderSection(
 			sources={sources}
 			labelFor={modelLabeler(days)}
 			windowLabel={windowLabel}
+			loadDay={loadDay}
 		/>,
 	);
 }
@@ -1309,6 +1315,7 @@ describe("DailyCostSection: its choices in the page URL", () => {
 					sources={ALL_SOURCES}
 					labelFor={modelLabeler(days)}
 					windowLabel="Another window"
+					loadDay={loadDay}
 				/>,
 			);
 		show(next);

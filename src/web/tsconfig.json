@@ -7,7 +7,7 @@
 	//
 	// The files outside this directory the page imports are src/usage-payload.ts (the data
 	// route's wire contract), src/usage-window.ts (the time-window choice), src/usage-source.ts
-	// (the source choice) and src/price-overrides-starter.ts (an unpriced model's override key and
+	// (the source choice), src/usage-day.ts and src/usage-version.ts (the day and change-check routes' wire types) and src/price-overrides-starter.ts (an unpriced model's override key and
 	// the starter price-overrides.json) - all deliberately import-free so pulling them in drags nothing Node-only into this program.
 	"extends": "../../tsconfig.json",
 	"compilerOptions": {

@@ -18,6 +18,7 @@ import {
 	type Site,
 	startServer,
 } from "./server.js";
+import { DAY_PATH } from "./usage-day.js";
 import { VERSION_PATH } from "./usage-version.js";
 import type { DateRange, UsageWindow } from "./usage-window.js";
 
@@ -38,6 +39,11 @@ const DATA = dataFor("30d");
 // (see usage-version.ts).
 const VERSION =
 	'{"newest":{"claude":"2026-03-15T10:00:00.000Z"},"skipped":0,"total":1}';
+// The day route's body: names the day and the source it was asked for, so a test can tell what the
+// route passed on (see usage-day.ts).
+function dayFor(day: string, source: string | null = null): string {
+	return JSON.stringify({ day, source, total: 0, responses: [] });
+}
 const SITE: Site = {
 	files: new Map([
 		[
@@ -53,6 +59,7 @@ const SITE: Site = {
 		],
 	]),
 	data: dataFor,
+	day: dayFor,
 	version: async () => VERSION,
 	// A fixed clock: a range is checked against today, and today must not move under a test.
 	now: () => new Date(2026, 2, 15, 22, 30),
@@ -412,6 +419,53 @@ describe("startServer", () => {
 		expect(await version.text()).toBe(VERSION);
 	});
 
+	it("answers one day over the wire: JSON for a real day, a 400 with the reason for a day that is not one", async () => {
+		const server = await start();
+		const day = await fetch(new URL(`${DAY_PATH}?day=2026-03-14`, server.url));
+		expect(day.status).toBe(200);
+		expect(day.headers.get("content-type")).toBe(
+			"application/json; charset=utf-8",
+		);
+		expect(await day.json()).toEqual(JSON.parse(dayFor("2026-03-14")));
+		const claude = await fetch(
+			new URL(`${DAY_PATH}?day=2026-03-14&source=claude`, server.url),
+		);
+		expect(await claude.json()).toEqual(
+			JSON.parse(dayFor("2026-03-14", "claude")),
+		);
+		for (const query of ["?day=2026-02-30", ""]) {
+			const refused = await fetch(new URL(`${DAY_PATH}${query}`, server.url));
+			expect(refused.status, query).toBe(400);
+			expect(await refused.text(), query).toBe(
+				"The day must be a real day, written YYYY-MM-DD.\n",
+			);
+		}
+	});
+
+	it("refuses the day route to a forged Host with 403, and answers its HEAD with no body", async () => {
+		const server = await start();
+		const path = `${DAY_PATH}?day=2026-03-14`;
+		const forged = await rawRequest(server, {
+			path,
+			host: `evil.example:${server.port}`,
+		});
+		expect(forged.status).toBe(403);
+		const head = await rawRequest(server, { path, method: "HEAD" });
+		expect(head.status).toBe(200);
+		expect(head.headers["content-length"]).toBe(
+			String(Buffer.byteLength(dayFor("2026-03-14"))),
+		);
+		expect(head.body).toBe("");
+		const refused = await rawRequest(server, {
+			path: `${DAY_PATH}?day=nope`,
+			method: "HEAD",
+		});
+		expect(refused.status).toBe(400);
+		expect(refused.body).toBe("");
+		const post = await rawRequest(server, { path, method: "POST" });
+		expect(post.status).toBe(405);
+	});
+
 	it("answers HEAD with the headers and no body", async () => {
 		const server = await start();
 		const res = await fetch(server.url, { method: "HEAD" });
@@ -607,6 +661,7 @@ describe("reply: custom date range", () => {
 				asked.push([window, source]);
 				return JSON.stringify({ window, source });
 			},
+			day: SITE.day,
 			version: SITE.version,
 			now: SITE.now,
 		};
@@ -697,6 +752,64 @@ describe("reply: custom date range", () => {
 
 // The change check (myusage-gow.28): a route the page polls to learn whether new usage landed,
 // answering with the newest timestamp per source and none of the aggregation the data route does.
+describe("reply: day route", () => {
+	it("passes the checked day and the source on, and answers JSON, no-store", async () => {
+		const r = await reply(
+			"GET",
+			`${DAY_PATH}?day=2026-03-14&source=claude`,
+			OK_HOST,
+			SITE,
+		);
+		expect(r.status).toBe(200);
+		expect(text(r)).toBe(dayFor("2026-03-14", "claude"));
+		expect(r.headers["content-type"]).toBe("application/json; charset=utf-8");
+		expect(r.headers["cache-control"]).toBe("no-store");
+		expect(r.headers["x-content-type-options"]).toBe("nosniff");
+		expect(
+			text(await reply("GET", `${DAY_PATH}?day=2026-03-14`, OK_HOST, SITE)),
+		).toBe(dayFor("2026-03-14"));
+	});
+
+	it.each([
+		"",
+		"?day=",
+		"?day=2026-02-30",
+		"?day=2026-13-01",
+		"?day=2026-3-14",
+		"?day=2026-03-14T10:00",
+		"?window=30d",
+	])(
+		"refuses %j with a 400 and the reason, never asking the site",
+		async (query) => {
+			const site: Site = {
+				...SITE,
+				day: () => {
+					throw new Error("an unreal day must not reach the site");
+				},
+			};
+			const r = await reply("GET", `${DAY_PATH}${query}`, OK_HOST, site);
+			expect(r.status).toBe(400);
+			expect(text(r)).toBe("The day must be a real day, written YYYY-MM-DD.\n");
+			expect(r.headers["content-type"]).toBe("text/plain; charset=utf-8");
+		},
+	);
+
+	it("a path under the day route is not the day route", async () => {
+		expect((await reply("GET", `${DAY_PATH}/`, OK_HOST, SITE)).status).toBe(
+			404,
+		);
+	});
+
+	it("keeps the Host and method checks: 403 off-origin, 405 for a POST", async () => {
+		expect((await reply("GET", DAY_PATH, "evil.example", SITE)).status).toBe(
+			403,
+		);
+		const post = await reply("POST", DAY_PATH, OK_HOST, SITE);
+		expect(post.status).toBe(405);
+		expect(post.headers.allow).toBe("GET, HEAD");
+	});
+});
+
 describe("reply: version route", () => {
 	// A site whose data route must never be reached: the check is meant to be cheap.
 	const cheapSite: Site = {

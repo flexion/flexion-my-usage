@@ -619,6 +619,7 @@ describe("ModelDetail", () => {
 			]);
 			const text = sourceNote();
 			expect(text).toContain("bedrock_mantle/openai.gpt-5.5");
+			expect(text).toMatch(/this provider's own price/);
 			expect(text).not.toMatch(/list price/);
 			expect(text).not.toMatch(/price-overrides/);
 		});
@@ -756,7 +757,33 @@ describe("ModelDetail", () => {
 				const rows = rateRows("m");
 				expect(rows[0]).toEqual(["Input", "$3.00"]);
 				expect(rows[3]).toEqual(["Output", "$15.00"]);
-				expect(1_000_000 * 3e-6 + 100_000 * 15e-6).toBeCloseTo(4.5, 9);
+			});
+
+			it("one model id under two providers shows only the opened provider's rates", () => {
+				const both = [
+					bucket("2026-09-01", [
+						totals("m", [4.5, 1_100_000, 1]),
+						totals("m", [10, 1_100_000, 1], { provider: "q" }),
+					]),
+				];
+				const rates = [
+					card("m"),
+					card("m", {
+						provider: "q",
+						rates: {
+							input: 7,
+							output: 27,
+							cacheRead: 0.7,
+							cacheWrite: 8.75,
+							reasoning: null,
+						},
+					}),
+				];
+				open("m", ["p/m"], both, () => {}, rates);
+				// The window has two models called m, so the label names the provider.
+				expect(rateRows("p/m")[0]).toEqual(["Input", "$3.00"]);
+				expect(within(dialog()).getAllByRole("table")).toHaveLength(1);
+				expect(ratesBlock().textContent).not.toContain("$7.00");
 			});
 
 			it("two models in one window show different blocks, each its own", () => {

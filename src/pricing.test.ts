@@ -53,6 +53,18 @@ describe("price: cost model", () => {
 		expect(row?.notionalCost).toBeCloseTo(3 + 1.5 + 0.6 + 1.875, 9);
 	});
 
+	it("puts the rates a row was priced at beside its cost, on the same row", async () => {
+		const [row] = await priceWith([
+			usageRow({
+				provider: "anthropic",
+				model: "claude-sonnet-4-5",
+				tokens: { input: 1 * M, output: 0.1 * M },
+			}),
+		]);
+		expect(row?.rateCard.rates).toMatchObject({ input: 3, output: 15 });
+		expect(row?.notionalCost).toBeCloseTo(4.5, 9);
+	});
+
 	it("keeps the source row's fields and order", async () => {
 		const a = usageRow({ messageId: "a", tokens: { input: 10 } });
 		const b = usageRow({ messageId: "b", model: "no-such-model" });
@@ -817,7 +829,7 @@ describe("createPricer: a later pass never goes to the network", () => {
 		expect(fetch).toHaveBeenCalledTimes(1);
 	});
 
-	it("reports the rates of an overrides file edited since the first pass,", async () => {
+	it("reports the rates of an overrides file edited since the first pass", async () => {
 		const cacheDir = await newCacheDir();
 		const pricer = createPricer({
 			cacheDir,

@@ -1894,9 +1894,7 @@ describe("aggregateBreakdown", () => {
 	});
 });
 
-// aggregateWindow is what the data route calls: every section from one pass over the rows
-// (myusage-gow.29). Each of its figures must be the one the section's own function gives, and the
-// previous window's totals what summing that window's own daily buckets gives.
+// The rate cards aggregateWindow hands the Rates block (myusage-gow.51).
 describe("aggregateWindow: rate cards (myusage-gow.51)", () => {
 	const card = (model: string, input: number): PricedRow["rateCard"] => ({
 		provider: "anthropic",
@@ -1949,6 +1947,9 @@ describe("aggregateWindow: rate cards (myusage-gow.51)", () => {
 	});
 });
 
+// aggregateWindow is what the data route calls: every section from one pass over the rows
+// (myusage-gow.29). Each of its figures must be the one the section's own function gives, and the
+// previous window's totals what summing that window's own daily buckets gives.
 describe("aggregateWindow", () => {
 	/** A few hundred rows of every kind the sections tell apart, over 12 days around "now". */
 	function variedRows(): PricedRow[] {

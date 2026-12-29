@@ -1,6 +1,7 @@
 // The rates a model, or each version of a family, was priced with (myusage-gow.51): a small table
 // in USD per million tokens and one line on where they came from, so a person can check a cost by
-// hand. The rate cards are the data route's, from the server's last look at the sources.
+// hand. The rate cards are the data route's, as of the page's last load of its numbers; an edited
+// overrides file shows after a reload or a change of window or source.
 import type { CSSProperties, ReactNode } from "react";
 import { overrideKeyText } from "../../price-overrides-starter";
 import type { RateCard, RatesPerMillion } from "../../usage-payload";

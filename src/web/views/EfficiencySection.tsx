@@ -11,6 +11,7 @@ import {
 import { Card } from "../components/Card";
 import { KpiCard } from "../components/KpiCard";
 import { SectionHeader } from "../components/SectionHeader";
+import { TONE_COLOR } from "../components/TrendBadge";
 import {
 	cacheHitReading,
 	inputReading,
@@ -18,14 +19,7 @@ import {
 } from "../lib/efficiencyReading";
 import { formatInt, formatPercent, formatTokens } from "../lib/formatters";
 import { tokenTotalsOf } from "../lib/tokenTotals";
-import type { TrendTone } from "../lib/trend";
 import { SECTION_IDS } from "../sections";
-
-const TONE_COLOR: Record<TrendTone, string> = {
-	alert: "var(--color-warning)",
-	good: "var(--color-success)",
-	neutral: "var(--color-text-muted)",
-};
 
 /** A tile's sub-line: what it measures, then (when there is one) the reading in words. */
 function withReading(sub: string, reading: Reading | null) {

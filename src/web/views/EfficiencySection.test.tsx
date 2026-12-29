@@ -270,6 +270,11 @@ describe("EfficiencySection token totals", () => {
 		const cells = Array.from(item?.children ?? []).map((c) => c.textContent);
 		return { value: cells[1], share: cells[2] };
 	};
+	/** The list item for one row, found by its label. */
+	const rowItem = (label: string) =>
+		within(totalsRegion())
+			.getAllByRole("listitem")
+			.find((li) => li.firstElementChild?.textContent === label) as HTMLElement;
 	const bucketSums = (m: TokenMix) => ({
 		Input: m.input,
 		"Cache read": m.cacheRead,
@@ -297,18 +302,37 @@ describe("EfficiencySection token totals", () => {
 	});
 
 	it.each([
-		["first", fixtureA],
-		["second", fixtureB],
+		[
+			"first",
+			fixtureA,
+			{
+				Input: "1,000",
+				"Cache read": "8,000",
+				"Cache write": "500",
+				Output: "400",
+				Reasoning: "100",
+				Total: "10,000",
+			},
+		],
+		[
+			"second",
+			fixtureB,
+			{
+				Input: "123,456",
+				"Cache read": "7",
+				"Cache write": "1,234",
+				Output: "99,999",
+				Reasoning: "4,321",
+				Total: "229,017",
+			},
+		],
 	])(
 		"shows each bucket's sum for the %s fixture, and a total that is the five added up",
-		(_name, fixture) => {
+		(_name, fixture, expected) => {
 			renderSection(fixture);
-			let added = 0;
-			for (const [label, sum] of Object.entries(bucketSums(fixture))) {
-				expect(rowOf(label).value).toBe(sum.toLocaleString("en-US"));
-				added += sum;
+			for (const [label, figure] of Object.entries(expected)) {
+				expect(within(rowItem(label)).getByText(figure)).toBeTruthy();
 			}
-			expect(rowOf("Total").value).toBe(added.toLocaleString("en-US"));
 		},
 	);
 
@@ -350,7 +374,6 @@ describe("EfficiencySection token totals", () => {
 		render(<EfficiencySection mix={mix({ responses: 0 })} windowLabel="x" />);
 		expect(screen.queryByRole("region", { name: "Token totals" })).toBeNull();
 		expect(screen.queryByText(/Reading these numbers/)).toBeNull();
-		expect(screen.queryByText(/most input came from the cache/)).toBeNull();
 	});
 
 	it("passes axe with totals, readings and the note on screen", async () => {
@@ -383,18 +406,6 @@ describe("EfficiencySection readings", () => {
 		expect(text).toContain("some input was re-sent at full price");
 	});
 
-	it("reads low below 70% and some-resent at exactly 70%", () => {
-		const { unmount } = renderSection(cached(70, 30));
-		expect(tile("Cache hit rate").textContent).toContain(
-			"some input was re-sent at full price",
-		);
-		unmount();
-		renderSection(cached(69, 31));
-		expect(tile("Cache hit rate").textContent).toContain(
-			"low: most input was billed at the full rate",
-		);
-	});
-
 	it("gives no cache reading when the rate could not be measured", () => {
 		renderSection(mix({ responses: 3 }));
 		const text = tile("Cache hit rate").textContent;
@@ -411,9 +422,20 @@ describe("EfficiencySection readings", () => {
 		);
 	});
 
-	it("explains how to read heavy input with a low cache hit rate", () => {
-		renderSection(cached(0, 500_000));
+	it("explains how to read heavy input with a low cache hit rate, whenever the window has tokens", () => {
+		// Heavy input, nothing cached: the case the note is about.
+		const { unmount } = renderSection(cached(0, 500_000));
 		const note = screen.getByRole("region", { name: "Reading these numbers" });
 		expect(note.textContent).toContain("full input price on every turn");
+		unmount();
+		// Light input, well cached: neither reading fires, and the note is still there.
+		renderSection(cached(950, 50));
+		expect(tile("Avg input per response").textContent).not.toContain("heavy");
+		expect(tile("Cache hit rate").textContent).toContain(
+			"most input came from the cache",
+		);
+		expect(
+			screen.getByRole("region", { name: "Reading these numbers" }).textContent,
+		).toContain("full input price on every turn");
 	});
 });

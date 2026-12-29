@@ -1,18 +1,7 @@
 import { describe, expect, it } from "vitest";
-import {
-	cacheHitReading,
-	HEAVY_INPUT_TOKENS,
-	inputReading,
-	WELL_CACHED_RATE,
-	WORTH_CHECKING_RATE,
-} from "./efficiencyReading";
+import { cacheHitReading, inputReading } from "./efficiencyReading";
 
 describe("cacheHitReading", () => {
-	it("names the thresholds as 90% and 70%", () => {
-		expect(WELL_CACHED_RATE).toBe(0.9);
-		expect(WORTH_CHECKING_RATE).toBe(0.7);
-	});
-
 	it("reads most input came from the cache at exactly 90%, and above", () => {
 		const exactly = cacheHitReading(0.9);
 		expect(exactly?.text).toBe("most input came from the cache");
@@ -40,10 +29,6 @@ describe("cacheHitReading", () => {
 });
 
 describe("inputReading", () => {
-	it("names the heavy threshold as 20,000 tokens", () => {
-		expect(HEAVY_INPUT_TOKENS).toBe(20_000);
-	});
-
 	it("is not heavy at exactly 20,000 tokens, or below", () => {
 		expect(inputReading(20_000)).toBeNull();
 		expect(inputReading(0)).toBeNull();

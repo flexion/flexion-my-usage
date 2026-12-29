@@ -526,6 +526,30 @@ const MIX_TOOL_REPORTING = 8;
 const MIX_TOOL_USING = 9;
 const MIX_FIGURES = 10;
 
+/** Each day's tool counts: the responses of sources that record tool calls, and those that called one. */
+function toolDaysCollector(
+	t: RowTable,
+	{ dayCount, firstDay }: Span,
+): Collector<DayToolCounts[]> {
+	const reporting = new Float64Array(dayCount);
+	const using = new Float64Array(dayCount);
+	return {
+		add(i, index) {
+			const flags = t.flags[i] as number;
+			if (!(flags & TOOLS_REPORTED)) return;
+			reporting[index] = (reporting[index] as number) + 1;
+			if (flags & CALLED_TOOLS) using[index] = (using[index] as number) + 1;
+		},
+		finish() {
+			return Array.from({ length: dayCount }, (_, index) => ({
+				day: dayLabel(firstDay + index),
+				toolReportingResponses: reporting[index] as number,
+				toolUsingResponses: using[index] as number,
+			}));
+		},
+	};
+}
+
 function tokenMixCollector(t: RowTable): Collector<TokenMix> {
 	const sums = new Float64Array(MIX_FIGURES);
 	const calls = new Float64Array(t.toolNames.length);
@@ -1047,11 +1071,12 @@ export function aggregateTokenMix(
  * (myusage-gow.46). One entry per day, oldest first, zero-filled for quiet days.
  */
 export function aggregateToolDays(
-	_rows: readonly PricedRow[] | RowTable,
-	_windowDays = 30,
-	_now: Date = new Date(),
+	rows: readonly PricedRow[] | RowTable,
+	windowDays = 30,
+	now: Date = new Date(),
 ): DayToolCounts[] {
-	return [];
+	const span = spanOf(windowDays, now);
+	return collectOne(rows, span, (t) => toolDaysCollector(t, span));
 }
 
 /**
@@ -1162,6 +1187,7 @@ export function aggregateWindow(
 	const days = dailyCollector(table, span);
 	const previous = previousCollector(table, windowDays);
 	const efficiency = tokenMixCollector(table);
+	const toolDays = toolDaysCollector(table, span);
 	const skills = skillsCollector(table);
 	const latency = latencyCollector(table);
 	const projects = projectsCollector(table);
@@ -1172,13 +1198,23 @@ export function aggregateWindow(
 		table,
 		span,
 		sourceId,
-		[days, efficiency, skills, latency, projects, sessions, breakdown, rates],
+		[
+			days,
+			toolDays,
+			efficiency,
+			skills,
+			latency,
+			projects,
+			sessions,
+			breakdown,
+			rates,
+		],
 		previous.add,
 	);
 	const earlier = previous.finish();
 	return {
 		days: days.finish(),
-		toolDays: [],
+		toolDays: toolDays.finish(),
 		previous: earlier.total,
 		previousByModel: earlier.byModel,
 		rates: rates.finish(),

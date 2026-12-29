@@ -835,9 +835,9 @@ describe("EfficiencySection over time", () => {
 			container.querySelector(".recharts-tooltip-wrapper") as HTMLElement;
 		/** One of the tooltip's figures by its name. */
 		const figure = (name: string) =>
-			[...tooltip().querySelectorAll("[data-figure]")]
-				.find((row) => row.firstElementChild?.textContent === name)
-				?.lastElementChild?.textContent;
+			[...tooltip().querySelectorAll("[data-figure]")].find(
+				(row) => row.firstElementChild?.textContent === name,
+			)?.lastElementChild?.textContent;
 		fireEvent.mouseMove(wrapper, { clientX: 640, clientY: 100 });
 		await waitFor(() => expect(figure("Avg input per response")).toBe("40.0k"));
 		expect(figure("Cache hit rate")).toBe("0.0%");

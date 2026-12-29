@@ -15,6 +15,7 @@ import type {
 	TokenMix,
 } from "../../usage-payload";
 import { expectNoAxeViolations } from "../a11y.fixtures.js";
+import { ErrorBoundary } from "../components/ErrorBoundary";
 import { CHART_COLORS, STACK_COLORS } from "../lib/chartTheme";
 import { EfficiencySection } from "./EfficiencySection";
 
@@ -946,6 +947,55 @@ describe("EfficiencySection over time", () => {
 		await waitFor(() => expect(figure("Avg input per response")).toBe("40.0k"));
 		expect(figure("Cache hit rate")).toBe("0.0%");
 		expect(figure("Tool-use rate")).toBe("-");
+	});
+
+	it("keeps the card drawn when a refresh shifts the days under a pointer resting on the chart", async () => {
+		const sectionFor = (days: DayBucket[], toolDays: DayToolCounts[]) => (
+			<ErrorBoundary title="Efficiency" resetKey={days}>
+				<EfficiencySection
+					mix={mixOf(days, toolDays)}
+					days={days}
+					toolDays={toolDays}
+					windowLabel="Last 30 days"
+				/>
+			</ErrorBoundary>
+		);
+		const { container, rerender } = render(
+			sectionFor(TWO_DAYS, TWO_DAYS_TOOLS),
+		);
+		const wrapper = container.querySelector(".recharts-wrapper") as Element;
+		const tooltip = () =>
+			container.querySelector(".recharts-tooltip-wrapper")?.textContent ?? "";
+		fireEvent.mouseMove(wrapper, { clientX: 150, clientY: 100 });
+		await waitFor(() => expect(tooltip()).toContain("2026-09-01"));
+		// The window rolls a day: the first day is gone, a new one is last.
+		const shifted = [
+			TWO_DAYS[1] as DayBucket,
+			day("2026-09-03", 4, { input: 20_000, cacheRead: 20_000 }),
+		];
+		rerender(
+			sectionFor(shifted, [
+				tools("2026-09-02", 0, 0),
+				tools("2026-09-03", 4, 2),
+			]),
+		);
+		expect(screen.queryByRole("alert")).toBeNull();
+		expect(
+			screen.getByRole("img", { name: new RegExp(`^${TITLE}`) }),
+		).toBeTruthy();
+		expect(screen.getByText(TITLE)).toBeTruthy();
+	});
+
+	it("shows only the other two figures in the tooltip when no source records tool calls", async () => {
+		const toolDays = TWO_DAYS.map((d) => tools(d.day, 0, 0));
+		const { container } = renderChart(TWO_DAYS, toolDays);
+		const wrapper = container.querySelector(".recharts-wrapper") as Element;
+		const tooltip = () =>
+			container.querySelector(".recharts-tooltip-wrapper")?.textContent ?? "";
+		fireEvent.mouseMove(wrapper, { clientX: 150, clientY: 100 });
+		await waitFor(() => expect(tooltip()).toContain("90.0%"));
+		expect(tooltip()).toContain("10.0k");
+		expect(tooltip()).not.toMatch(/tool/i);
 	});
 
 	it("draws no tool line, no tool legend entry and no tool column when no source records tool calls, and the tile still reads not read", async () => {

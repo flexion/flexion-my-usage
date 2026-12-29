@@ -755,14 +755,89 @@ describe("App", () => {
 			expect(document.body.style.paddingRight).toBe("");
 		});
 
-		it("an open day drawer goes away, with its padding, when another window is picked", async () => {
+		it("an open day drawer stays open when the window picked still holds its day", async () => {
 			await renderApp(async (window) => payloadFor(window, costFor(window)));
+			jumpTo("2026-09-01");
+			expect(document.body.style.paddingRight).toBe(reserved);
+			fireEvent.click(screen.getByRole("button", { name: "7 days" }));
+			await kpiCost("$7.00");
+			expect(dialogNames()).toEqual([DAY_DIALOG]);
+			expect(document.body.style.paddingRight).toBe(reserved);
+			expect(new URLSearchParams(window.location.search).get("day")).toBe(
+				"2026-09-01",
+			);
+		});
+
+		it("an open day drawer goes away, with its padding and its place in the address, when the window picked does not hold its day", async () => {
+			await renderApp(async (selection) => {
+				const payload = payloadFor(selection, costFor(selection));
+				return selection === "7d"
+					? {
+							...payload,
+							days: payload.days.map((d) => ({ ...d, day: "2026-09-02" })),
+						}
+					: payload;
+			});
 			jumpTo("2026-09-01");
 			expect(document.body.style.paddingRight).toBe(reserved);
 			fireEvent.click(screen.getByRole("button", { name: "7 days" }));
 			await kpiCost("$7.00");
 			expect(dialogNames()).toEqual([]);
 			expect(document.body.style.paddingRight).toBe("");
+			expect(window.location.search).toBe("?window=7d");
+		});
+
+		// 7 days holds only 2026-09-02, every other window only 2026-09-01.
+		const onlyDay = (selection: WindowSelection) => {
+			const payload = payloadFor(selection, costFor(selection));
+			return {
+				...payload,
+				days: payload.days.map((d) => ({
+					...d,
+					day: selection === "7d" ? "2026-09-02" : "2026-09-01",
+				})),
+			};
+		};
+
+		it("Back from a window that lacks the open day lands on the day's entry with its drawer open, and Forward leaves it out", async () => {
+			await renderApp(async (selection) => onlyDay(selection));
+			jumpTo("2026-09-01");
+			expect(window.location.search).toBe("?day=2026-09-01");
+			fireEvent.click(screen.getByRole("button", { name: "7 days" }));
+			await kpiCost("$7.00");
+			expect(dialogNames()).toEqual([]);
+			expect(window.location.search).toBe("?window=7d");
+
+			await act(async () => {
+				window.history.back();
+			});
+			await kpiCost("$30.00");
+			expect(window.location.search).toBe("?day=2026-09-01");
+			expect(dialogNames()).toEqual([DAY_DIALOG]);
+
+			await act(async () => {
+				window.history.forward();
+			});
+			await kpiCost("$7.00");
+			expect(window.location.search).toBe("?window=7d");
+			expect(dialogNames()).toEqual([]);
+		});
+
+		it("Back to a window that has the day, from one that lacks it, keeps the day in the entry", async () => {
+			window.history.replaceState(null, "", "/?window=7d");
+			await renderApp(async (selection) => onlyDay(selection));
+			jumpTo("2026-09-02");
+			expect(window.location.search).toBe("?window=7d&day=2026-09-02");
+			fireEvent.click(screen.getByRole("button", { name: "30 days" }));
+			await kpiCost("$30.00");
+			expect(dialogNames()).toEqual([]);
+
+			await act(async () => {
+				window.history.back();
+			});
+			await kpiCost("$7.00");
+			expect(window.location.search).toBe("?window=7d&day=2026-09-02");
+			expect(dialogNames()).toEqual(["Usage on 2026-09-02"]);
 		});
 
 		it("returns focus to the opener under StrictMode, which runs each effect twice, and still restores the padding", async () => {
@@ -1369,7 +1444,7 @@ describe("App: the source filter", () => {
 		]);
 	});
 
-	it("an open day drawer goes away when another source is picked", async () => {
+	it("an open day drawer stays open when the source picked still has its day", async () => {
 		const { load } = sourceLoad();
 		render(<App save={noSave} load={load} />);
 		await kpiCost("$10.00");
@@ -1381,8 +1456,41 @@ describe("App: the source filter", () => {
 		).toBeTruthy();
 		fireEvent.click(screen.getByRole("button", { name: "Codex" }));
 		await kpiCost("$3.00");
+		expect(
+			screen.getByRole("dialog", { name: "Usage on 2026-09-01" }),
+		).toBeTruthy();
+	});
+
+	it("Back from a source that lacks the open day lands on the day's entry with its drawer open", async () => {
+		// All sources have 2026-09-01, Codex only 2026-09-02.
+		const load = async (selection: WindowSelection, source: string | null) => {
+			const payload = payloadForSource(selection, source);
+			return source === "codex"
+				? {
+						...payload,
+						days: payload.days.map((d) => ({ ...d, day: "2026-09-02" })),
+					}
+				: payload;
+		};
+		render(<App save={noSave} load={load} />);
+		await kpiCost("$10.00");
+		fireEvent.change(screen.getByLabelText("Jump to day"), {
+			target: { value: "2026-09-01" },
+		});
+		expect(window.location.search).toBe("?day=2026-09-01");
+		fireEvent.click(screen.getByRole("button", { name: "Codex" }));
+		await kpiCost("$3.00");
 		expect(screen.queryByRole("dialog")).toBeNull();
-		expect(document.body.style.paddingRight).toBe("");
+		expect(window.location.search).toBe("?source=codex");
+
+		await act(async () => {
+			window.history.back();
+		});
+		await kpiCost("$10.00");
+		expect(window.location.search).toBe("?day=2026-09-01");
+		expect(
+			screen.getByRole("dialog", { name: "Usage on 2026-09-01" }),
+		).toBeTruthy();
 	});
 
 	it("By source on the Daily Cost chart stacks the payload's sources", async () => {

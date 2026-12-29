@@ -22,6 +22,7 @@ import {
 	type ReactElement,
 	type RefObject,
 	useCallback,
+	useEffect,
 	useMemo,
 	useRef,
 	useState,
@@ -57,6 +58,18 @@ import {
 	GRID_STYLE,
 	TOOLTIP_CURSOR,
 } from "../lib/chartTheme";
+import {
+	type ChartShape,
+	dayFromSearch,
+	daySearch,
+	metricFromSearch,
+	metricSearch,
+	type StackBy,
+	shapeFromSearch,
+	shapeSearch,
+	stackFromSearch,
+	stackSearch,
+} from "../lib/dailyCostParams";
 import { dateAxis } from "../lib/dateAxis";
 import {
 	buildModelStacks,
@@ -78,11 +91,9 @@ import {
 	tokenBucketLabel,
 	tokenBucketRows,
 } from "../lib/tokenBucketSeries";
+import { useUrlParam } from "../lib/useUrlParam";
 import { SECTION_IDS } from "../sections";
 import { DayDetail } from "./DayDetail";
-
-type StackBy = "none" | "model" | "source";
-type ChartShape = "bars" | "pie";
 
 const STACK_OPTIONS: ToggleOption<StackBy>[] = [
 	{ value: "none", label: "Total" },
@@ -160,6 +171,17 @@ function DayJumpInput({
 	first: string;
 	last: string;
 }) {
+	// What the input shows while it holds a value the window does not: a browser can report a
+	// date year-digit by year-digit (0002-.., 0020-.., 0202-.., 2026-..), and an intermediate one
+	// is no day to open. It stays here, out of the address, so the typing is not undone and adds no
+	// history entry; only a day inside the window (or a cleared input) is passed on.
+	const [draft, setDraft] = useState<string | null>(null);
+	// A day chosen elsewhere (a bar, Back, a window change) takes over the input from the draft.
+	const [draftFor, setDraftFor] = useState(selectedDay);
+	if (draftFor !== selectedDay) {
+		setDraftFor(selectedDay);
+		setDraft(null);
+	}
 	return (
 		<label
 			style={{
@@ -174,10 +196,17 @@ function DayJumpInput({
 			<input
 				ref={inputRef}
 				type="date"
-				value={selectedDay ?? ""}
+				value={draft ?? selectedDay ?? ""}
 				min={first}
 				max={last}
-				onChange={(e) => onDaySelect(e.target.value || null)}
+				onChange={(e) => {
+					const typed = e.target.value;
+					if (typed !== "" && (typed < first || typed > last)) setDraft(typed);
+					else {
+						setDraft(null);
+						onDaySelect(typed || null);
+					}
+				}}
 				style={{
 					padding: "0.25rem 0.4rem",
 					fontSize: "0.72rem",
@@ -242,11 +271,17 @@ export function DailyCostSection({
 	 */
 	sources: string[];
 }) {
-	const [stackBy, setStackBy] = useState<StackBy>("model");
-	const [shape, setShape] = useState<ChartShape>("bars");
-	const [metric, setMetric] = useState<Metric>("cost");
+	// The card's choices live in the page URL, so a reload or a shared link lands on the same view.
+	// A toggle redraws the same place and replaces the current history entry; opening a day adds
+	// one, so Back closes the drawer.
+	const [stackBy, chooseStack] = useUrlParam(stackFromSearch, stackSearch);
+	const [shape, chooseShape] = useUrlParam(shapeFromSearch, shapeSearch);
+	const [metric, chooseMetric] = useUrlParam(metricFromSearch, metricSearch);
+	const [selectedDay, setSelectedDay] = useUrlParam(dayFromSearch, daySearch);
+	const setStackBy = (next: StackBy) => chooseStack(next, "replace");
+	const setShape = (next: ChartShape) => chooseShape(next, "replace");
+	const setMetric = (next: Metric) => chooseMetric(next, "replace");
 	const [hoveredKey, setHoveredKey] = useState<string | null>(null);
-	const [selectedDay, setSelectedDay] = useState<string | null>(null);
 	const dayInput = useRef<HTMLInputElement>(null);
 
 	const fmt = metricFormatters(metric);
@@ -254,11 +289,18 @@ export function DailyCostSection({
 	const last = (days[days.length - 1] as DayBucket).day;
 	const detail = days.find((day) => day.day === selectedDay);
 
-	const closeDetail = useCallback(() => setSelectedDay(null), []);
+	const closeDetail = useCallback(() => setSelectedDay(null), [setSelectedDay]);
+
+	// A day the window on show does not hold (an edited link, or a window picked since) opens
+	// nothing: it is taken out of the address, in place, so Back does not land on it.
+	useEffect(() => {
+		if (selectedDay !== null && detail === undefined)
+			setSelectedDay(null, "replace");
+	}, [selectedDay, detail, setSelectedDay]);
 
 	// A click on a day toggles that day's detail: clicking the open day again closes it.
 	const toggleDay = (day: string) =>
-		setSelectedDay((current) => (current === day ? null : day));
+		setSelectedDay(selectedDay === day ? null : day);
 	const onBarClick = (item: { payload?: unknown }) =>
 		toggleDay((item.payload as SeriesRow).date);
 	// An area chart has no bar to click, so the click is on the chart: the day under the cursor.

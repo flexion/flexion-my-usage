@@ -5,9 +5,11 @@ import {
 	dailySummary,
 	dayPoints,
 	distributionSummary,
+	previousAverageLabel,
 	seriesTable,
 } from "./chartSummary";
 import { dayDistribution } from "./distribution";
+import { formatTokens } from "./formatters";
 import type { SeriesRow } from "./modelStacks";
 
 const money = (n: number) => `$${n.toFixed(2)}`;
@@ -29,6 +31,27 @@ describe("dayPoints", () => {
 	});
 });
 
+describe("previousAverageLabel", () => {
+	it("is the previous total over the window's day count, as the cost formatter prints it", () => {
+		expect(previousAverageLabel(37.2, 3, money)).toBe("prev avg $12.40/day");
+	});
+
+	it("is the token average for tokens", () => {
+		expect(previousAverageLabel(3_600_000, 3, formatTokens)).toBe(
+			"prev avg 1.20M/day",
+		);
+	});
+
+	it("divides by however many days the window has", () => {
+		expect(previousAverageLabel(30, 1, money)).toBe("prev avg $30.00/day");
+		expect(previousAverageLabel(30, 30, money)).toBe("prev avg $1.00/day");
+	});
+
+	it("has nothing to say for a previous total of 0", () => {
+		expect(previousAverageLabel(0, 7, money)).toBeNull();
+	});
+});
+
 describe("dailySummary", () => {
 	it("names the title, stack, span, total and the earliest heaviest day", () => {
 		expect(
@@ -42,6 +65,20 @@ describe("dailySummary", () => {
 		expect(
 			dailySummary("Daily Tokens", null, dayPoints(DAYS, "tokens"), String),
 		).toMatch(/^Daily Tokens, 3 days/);
+	});
+
+	it("names the previous average in the words the chart's line carries", () => {
+		expect(
+			dailySummary(
+				"Daily Cost",
+				"model",
+				dayPoints(DAYS, "cost"),
+				money,
+				"prev avg $12.40/day",
+			),
+		).toBe(
+			"Daily Cost by model, 3 days from 2026-09-01 to 2026-09-03. Total $9.50, highest day 2026-09-02 at $4.00. The dashed line is at prev avg $12.40/day. The data table below has every figure.",
+		);
 	});
 
 	it("says one day plainly", () => {

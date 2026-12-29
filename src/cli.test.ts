@@ -25,6 +25,7 @@ import {
 	type StaticFile,
 } from "./server.js";
 import type { NormalizedUsageRow, SourceHandle } from "./sources/types.js";
+import { DAY_PATH, type DayResponses } from "./usage-day.js";
 import type { UsagePayload } from "./usage-payload.js";
 import { type UsageVersion, versionChanged } from "./usage-version.js";
 import type { DateRange, UsageWindow } from "./usage-window.js";
@@ -2294,5 +2295,149 @@ describe("runCli: the change check", () => {
 		expect(await readingOf(r)).toEqual(held);
 		expect(responses(r)).toBe(2);
 		expect(r.stderr).toBe(quiet);
+	});
+});
+
+// One day's individual responses (myusage-gow.32): the day route answers from the rows of the
+// latest look, the same ones the data route holds.
+describe("runCli: one day's responses", () => {
+	const NOW = new Date(2026, 2, 15, 13);
+	const T1 = new Date(2026, 2, 15, 9, 0, 1);
+	const T2 = new Date(2026, 2, 15, 11, 30, 2);
+	const T3 = new Date(2026, 2, 15, 12, 45, 3);
+	const THE_DAY = "2026-03-15";
+	const atTime = (
+		name: string,
+		source: string,
+		timestamp: Date,
+	): NormalizedUsageRow => ({ ...row(name, 10), source, timestamp });
+	const askDay = async (
+		r: Recorded,
+		query = `day=${THE_DAY}`,
+	): Promise<DayResponses> => {
+		const answer = await reply(
+			"GET",
+			`${DAY_PATH}?${query}`,
+			"127.0.0.1:1",
+			r.served?.site as Site,
+		);
+		expect(answer.status).toBe(200);
+		return JSON.parse(answer.body.toString()) as DayResponses;
+	};
+
+	it("lists the day's three responses newest first, and their costs add up to the data route's total for that day", async () => {
+		// Three responses on the day with their own token counts, priced from them so each has its
+		// own cost; another source's row on the day and a row on the day before are not part of it.
+		const sized = (name: string, source: string, at: Date, input: number) => ({
+			...atTime(name, source, at),
+			tokens: { ...row(name, input).tokens, output: input * 2 },
+		});
+		const r = record({
+			now: () => NOW,
+			discover: async () => [HANDLE_A],
+			read: async () => [
+				sized("c1", "claude", T1, 7),
+				sized("c2", "claude", T3, 2_500),
+				sized("o1", "opencode", T2, 130),
+				{
+					...sized("old", "claude", T1, 99),
+					timestamp: new Date(2026, 2, 14, 12),
+				},
+			],
+			price: async (rows) =>
+				rows.map(
+					(x): PricedRow => ({
+						...x,
+						notionalCost: x.tokens.input / 1_000,
+						unpriced: false,
+					}),
+				),
+		});
+		expect(await runCli([], r.deps)).toBe(EXIT_OK);
+		const answer = await askDay(r);
+		expect(answer.day).toBe(THE_DAY);
+		expect(answer.total).toBe(3);
+		expect(answer.responses.map((x) => x.time)).toEqual([
+			T3.toISOString(),
+			T2.toISOString(),
+			T1.toISOString(),
+		]);
+		expect(answer.responses.map((x) => [x.input, x.output])).toEqual([
+			[2_500, 5_000],
+			[130, 260],
+			[7, 14],
+		]);
+		const costs = answer.responses.map((x) => x.cost as number);
+		expect(costs).toEqual([2.5, 0.13, 0.007]);
+		const data = await reply(
+			"GET",
+			`${DATA_PATH}?window=30d`,
+			"127.0.0.1:1",
+			r.served?.site as Site,
+		);
+		const bucket = (JSON.parse(data.body.toString()) as UsagePayload).days.find(
+			(d) => d.day === THE_DAY,
+		);
+		expect(bucket?.responses).toBe(3);
+		expect(costs.reduce((sum, cost) => sum + cost, 0)).toBeCloseTo(
+			bucket?.notionalCost as number,
+			10,
+		);
+	});
+
+	it("follows the source filter", async () => {
+		const r = record({
+			now: () => NOW,
+			discover: async () => [HANDLE_A],
+			read: async () => [
+				atTime("c1", "claude", T1),
+				atTime("o1", "opencode", T2),
+			],
+		});
+		expect(await runCli([], r.deps)).toBe(EXIT_OK);
+		const answer = await askDay(r, `day=${THE_DAY}&source=opencode`);
+		expect(answer.responses.map((x) => x.source)).toEqual(["opencode"]);
+		expect(answer.total).toBe(1);
+	});
+
+	it("includes a response a live-refresh look finds on that day", async () => {
+		const landed: NormalizedUsageRow[] = [atTime("c1", "claude", T1)];
+		const r = record({
+			now: () => NOW,
+			discover: async () => [HANDLE_A],
+			read: async () => [...landed],
+		});
+		expect(await runCli([], r.deps)).toBe(EXIT_OK);
+		expect((await askDay(r)).total).toBe(1);
+
+		landed.push(atTime("c2", "claude", T3));
+		// The look is the version route's: it reads the sources again before it answers.
+		await r.served?.site.version();
+		const after = await askDay(r);
+		expect(after.total).toBe(2);
+		expect(after.responses.map((x) => x.time)).toEqual([
+			T3.toISOString(),
+			T1.toISOString(),
+		]);
+	});
+
+	it("says no rate for a response the price table does not cover, and keeps its tools and time", async () => {
+		const r = record({
+			now: () => NOW,
+			discover: async () => [HANDLE_A],
+			read: async () => [
+				{
+					...atTime("c1", "claude", T1),
+					toolsReported: true,
+					toolCalls: ["Read", "Edit"],
+					durationMs: 1_500,
+				},
+			],
+			price: async (rows) =>
+				rows.map((x): PricedRow => ({ ...x, notionalCost: 0, unpriced: true })),
+		});
+		expect(await runCli([], r.deps)).toBe(EXIT_OK);
+		const [only] = (await askDay(r)).responses;
+		expect(only).toMatchObject({ cost: null, tools: 2, responseMs: 1_500 });
 	});
 });

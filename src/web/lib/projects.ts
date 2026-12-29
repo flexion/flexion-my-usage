@@ -47,12 +47,40 @@ function addTo(into: Figures, add: Figures): void {
 	into.notionalCost += add.notionalCost;
 }
 
+/** A column the table can be sorted by. */
+export type ProjectSortKey = "label" | "responses" | "tokens" | "notionalCost";
+
+export interface ProjectSort {
+	key: ProjectSortKey;
+	direction: "asc" | "desc";
+}
+
 /**
- * Rows for the table: folders with the same label are one row, the rows are ordered by cost, then
- * tokens, then label, and everything past the first PROJECT_TOP_N is summed into a last Other row.
+ * The sort a press of a header gives: the first press of a column sorts largest first (A to Z for
+ * the project name), the next press of the same column reverses it. `current` is null while the
+ * table is in its default order.
  */
-export function projectRows(projects: ProjectTotals[]): ProjectRow[] {
-	const byLabel = new Map<string, Omit<ProjectRow, "share" | "other">>();
+export function nextProjectSort(
+	current: ProjectSort | null,
+	key: ProjectSortKey,
+): ProjectSort {
+	if (current?.key === key) {
+		return { key, direction: current.direction === "asc" ? "desc" : "asc" };
+	}
+	return { key, direction: key === "label" ? "asc" : "desc" };
+}
+
+export interface ProjectRowsOptions {
+	/** Every project as its own row, with no Other row. Default: the top PROJECT_TOP_N and Other. */
+	showAll?: boolean;
+	/** Reorders the named rows, never moving Other from last. Default: by cost. */
+	sort?: ProjectSort | null;
+}
+
+type Merged = Omit<ProjectRow, "share" | "other">;
+
+function groupByLabel(projects: ProjectTotals[]): Map<string, Merged> {
+	const byLabel = new Map<string, Merged>();
 	for (const entry of projects) {
 		const label = projectLabel(entry.project);
 		let row = byLabel.get(label);
@@ -63,7 +91,37 @@ export function projectRows(projects: ProjectTotals[]): ProjectRow[] {
 		row.paths.push(entry.project);
 		addTo(row, entry);
 	}
-	const ranked = [...byLabel.values()].sort(
+	return byLabel;
+}
+
+/** How many projects the window has, after folders that share a label are merged. */
+export function projectCount(projects: ProjectTotals[]): number {
+	return groupByLabel(projects).size;
+}
+
+function compareBy(sort: ProjectSort) {
+	const sign = sort.direction === "asc" ? 1 : -1;
+	return (a: Merged, b: Merged) => {
+		const primary =
+			sort.key === "label"
+				? a.label.localeCompare(b.label)
+				: a[sort.key] - b[sort.key];
+		// Ties read A to Z whichever way the column runs.
+		return sign * primary || a.label.localeCompare(b.label);
+	};
+}
+
+/**
+ * Rows for the table: folders with the same label are one row, ranked by cost, then tokens, then
+ * label. Unless `showAll`, everything past the first PROJECT_TOP_N is summed into a last Other row.
+ * `sort` then reorders the named rows (those same rows, so the figures do not change); Other stays
+ * last. Each share is of the whole window's cost, so it follows its row.
+ */
+export function projectRows(
+	projects: ProjectTotals[],
+	{ showAll = false, sort = null }: ProjectRowsOptions = {},
+): ProjectRow[] {
+	const ranked = [...groupByLabel(projects).values()].sort(
 		(a, b) =>
 			b.notionalCost - a.notionalCost ||
 			b.tokens - a.tokens ||
@@ -71,12 +129,14 @@ export function projectRows(projects: ProjectTotals[]): ProjectRow[] {
 	);
 	const totalCost = ranked.reduce((sum, row) => sum + row.notionalCost, 0);
 	const shareOf = (cost: number) => (totalCost > 0 ? cost / totalCost : null);
-	const rows: ProjectRow[] = ranked.slice(0, PROJECT_TOP_N).map((row) => ({
+	const named = showAll ? ranked : ranked.slice(0, PROJECT_TOP_N);
+	const tail = showAll ? [] : ranked.slice(PROJECT_TOP_N);
+	if (sort) named.sort(compareBy(sort));
+	const rows: ProjectRow[] = named.map((row) => ({
 		...row,
 		share: shareOf(row.notionalCost),
 		other: false,
 	}));
-	const tail = ranked.slice(PROJECT_TOP_N);
 	if (tail.length > 0) {
 		const other = { responses: 0, tokens: 0, notionalCost: 0 };
 		for (const row of tail) addTo(other, row);

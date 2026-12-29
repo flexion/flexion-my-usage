@@ -10,9 +10,11 @@
 // token stack (lib/tokenBucketSeries.ts): Total in Tokens mode stacks each day's input, output,
 // cache read, cache write and reasoning instead of drawing one bar for their sum.
 //
-// Left behind, because this page has nothing for them to show: the billed-vs-subscription split
-// and its hatched bars (every figure here is one notional measure), and the previous-period
-// reference line and month-to-date projection (one fixed window, no comparison period).
+// And the previous window's daily average as a dashed reference line across the bars or areas
+// (not the pie), labelled "prev avg $12.40/day", so a day above the earlier pace stands out.
+//
+// Left behind, because this page has nothing for it to show: the billed-vs-subscription split and
+// its hatched bars (every figure here is one notional measure).
 //
 // One deliberate change: bars don't animate in. Recharts' grow-from-zero animation made the
 // drawn chart depend on frame timing, which is also what made it untestable deterministically
@@ -22,6 +24,7 @@ import {
 	type ReactElement,
 	type RefObject,
 	useCallback,
+	useEffect,
 	useMemo,
 	useRef,
 	useState,
@@ -33,12 +36,14 @@ import {
 	BarChart,
 	CartesianGrid,
 	Cell,
+	ReferenceLine,
 	ResponsiveContainer,
 	Tooltip,
 	XAxis,
 	YAxis,
 } from "recharts";
-import type { DayBucket } from "../../usage-payload";
+import type { DayResponses } from "../../usage-day";
+import type { DayBucket, PeriodTotals } from "../../usage-payload";
 import { sourceLabel } from "../../usage-source";
 import { Card, CardHeader } from "../components/Card";
 import { ChartTable } from "../components/ChartTable";
@@ -49,14 +54,32 @@ import {
 } from "../components/MeasureToggle";
 import { SectionHeader } from "../components/SectionHeader";
 import { type Metric, metricFormatters } from "../lib/chartMeasure";
-import { dailySummary, dayPoints, seriesTable } from "../lib/chartSummary";
+import {
+	dailySummary,
+	dayPoints,
+	previousAverageLabel,
+	seriesTable,
+} from "../lib/chartSummary";
 import {
 	AREA_CURSOR,
 	AXIS_STYLE,
 	CHART_COLORS,
 	GRID_STYLE,
+	REFERENCE_COLOR,
 	TOOLTIP_CURSOR,
 } from "../lib/chartTheme";
+import {
+	type ChartShape,
+	dayFromSearch,
+	daySearch,
+	metricFromSearch,
+	metricSearch,
+	type StackBy,
+	shapeFromSearch,
+	shapeSearch,
+	stackFromSearch,
+	stackSearch,
+} from "../lib/dailyCostParams";
 import { dateAxis } from "../lib/dateAxis";
 import {
 	buildModelStacks,
@@ -78,11 +101,9 @@ import {
 	tokenBucketLabel,
 	tokenBucketRows,
 } from "../lib/tokenBucketSeries";
+import { useUrlParam } from "../lib/useUrlParam";
 import { SECTION_IDS } from "../sections";
 import { DayDetail } from "./DayDetail";
-
-type StackBy = "none" | "model" | "source";
-type ChartShape = "bars" | "pie";
 
 const STACK_OPTIONS: ToggleOption<StackBy>[] = [
 	{ value: "none", label: "Total" },
@@ -160,6 +181,17 @@ function DayJumpInput({
 	first: string;
 	last: string;
 }) {
+	// What the input shows while it holds a value the window does not: a browser can report a
+	// date year-digit by year-digit (0002-.., 0020-.., 0202-.., 2026-..), and an intermediate one
+	// is no day to open. It stays here, out of the address, so the typing is not undone and adds no
+	// history entry; only a day inside the window (or a cleared input) is passed on.
+	const [draft, setDraft] = useState<string | null>(null);
+	// A day chosen elsewhere (a bar, Back, a window change) takes over the input from the draft.
+	const [draftFor, setDraftFor] = useState(selectedDay);
+	if (draftFor !== selectedDay) {
+		setDraftFor(selectedDay);
+		setDraft(null);
+	}
 	return (
 		<label
 			style={{
@@ -174,10 +206,17 @@ function DayJumpInput({
 			<input
 				ref={inputRef}
 				type="date"
-				value={selectedDay ?? ""}
+				value={draft ?? selectedDay ?? ""}
 				min={first}
 				max={last}
-				onChange={(e) => onDaySelect(e.target.value || null)}
+				onChange={(e) => {
+					const typed = e.target.value;
+					if (typed !== "" && (typed < first || typed > last)) setDraft(typed);
+					else {
+						setDraft(null);
+						onDaySelect(typed || null);
+					}
+				}}
 				style={{
 					padding: "0.25rem 0.4rem",
 					fontSize: "0.72rem",
@@ -227,12 +266,19 @@ function DrillDownHint({
 
 export function DailyCostSection({
 	days,
+	previous,
 	labelFor,
 	windowLabel,
 	sources,
+	loadDay,
 }: {
 	/** The window, oldest first - never empty (aggregateDaily always returns the full window). */
 	days: DayBucket[];
+	/**
+	 * The totals of the window of the same length just before it, for the previous-average line.
+	 * From the same source filter as `days`.
+	 */
+	previous: PeriodTotals;
 	labelFor: (key: string) => string;
 	/** The window's name as the caption says it ("Last 7 days", "Month to date"). */
 	windowLabel: string;
@@ -241,12 +287,23 @@ export function DailyCostSection({
 	 * source's color is its place in this list, so it keeps it from one window to the next.
 	 */
 	sources: string[];
+	/**
+	 * One day's individual responses, for the source the days were made for (the open day's
+	 * drawer lists them). The same function from one render to the next, or the list asks again.
+	 */
+	loadDay: (day: string) => Promise<DayResponses>;
 }) {
-	const [stackBy, setStackBy] = useState<StackBy>("model");
-	const [shape, setShape] = useState<ChartShape>("bars");
-	const [metric, setMetric] = useState<Metric>("cost");
+	// The card's choices live in the page URL, so a reload or a shared link lands on the same view.
+	// A toggle redraws the same place and replaces the current history entry; opening a day adds
+	// one, so Back closes the drawer.
+	const [stackBy, chooseStack] = useUrlParam(stackFromSearch, stackSearch);
+	const [shape, chooseShape] = useUrlParam(shapeFromSearch, shapeSearch);
+	const [metric, chooseMetric] = useUrlParam(metricFromSearch, metricSearch);
+	const [selectedDay, setSelectedDay] = useUrlParam(dayFromSearch, daySearch);
+	const setStackBy = (next: StackBy) => chooseStack(next, "replace");
+	const setShape = (next: ChartShape) => chooseShape(next, "replace");
+	const setMetric = (next: Metric) => chooseMetric(next, "replace");
 	const [hoveredKey, setHoveredKey] = useState<string | null>(null);
-	const [selectedDay, setSelectedDay] = useState<string | null>(null);
 	const dayInput = useRef<HTMLInputElement>(null);
 
 	const fmt = metricFormatters(metric);
@@ -254,11 +311,18 @@ export function DailyCostSection({
 	const last = (days[days.length - 1] as DayBucket).day;
 	const detail = days.find((day) => day.day === selectedDay);
 
-	const closeDetail = useCallback(() => setSelectedDay(null), []);
+	const closeDetail = useCallback(() => setSelectedDay(null), [setSelectedDay]);
+
+	// A day the window on show does not hold (an edited link, or a window picked since) opens
+	// nothing: it is taken out of the address, in place, so Back does not land on it.
+	useEffect(() => {
+		if (selectedDay !== null && detail === undefined)
+			setSelectedDay(null, "replace");
+	}, [selectedDay, detail, setSelectedDay]);
 
 	// A click on a day toggles that day's detail: clicking the open day again closes it.
 	const toggleDay = (day: string) =>
-		setSelectedDay((current) => (current === day ? null : day));
+		setSelectedDay(selectedDay === day ? null : day);
 	const onBarClick = (item: { payload?: unknown }) =>
 		toggleDay((item.payload as SeriesRow).date);
 	// An area chart has no bar to click, so the click is on the chart: the day under the cursor.
@@ -325,11 +389,20 @@ export function DailyCostSection({
 			: byBucket
 				? "token type"
 				: null;
+	// The previous window's average per day, drawn as a line (not on the pie); null when it had none.
+	const previousTotal =
+		metric === "tokens" ? previous.tokens : previous.notionalCost;
+	const previousAverage = previousAverageLabel(
+		previousTotal,
+		days.length,
+		fmt.value,
+	);
 	const summary = dailySummary(
 		title,
 		stackName,
 		dayPoints(days, metric),
 		fmt.value,
+		previousAverage,
 	);
 	// Built only when the reader opens the disclosure (see ChartTable).
 	const table = () =>
@@ -375,6 +448,21 @@ export function DailyCostSection({
 			/>
 			<YAxis tickFormatter={fmt.axis} {...AXIS_STYLE} width={62} />
 			<Tooltip cursor={cursor} content={tooltip} />
+			{previousAverage !== null && (
+				<ReferenceLine
+					y={previousTotal / days.length}
+					// The axis grows to hold the line when it sits above every bar.
+					ifOverflow="extendDomain"
+					stroke={REFERENCE_COLOR}
+					strokeDasharray="4 3"
+					label={{
+						value: previousAverage,
+						position: "insideTopRight",
+						fill: REFERENCE_COLOR,
+						fontSize: 11,
+					}}
+				/>
+			)}
 		</>
 	);
 
@@ -606,6 +694,7 @@ export function DailyCostSection({
 				<DayDetail
 					day={detail}
 					labelFor={labelFor}
+					loadResponses={loadDay}
 					onClose={closeDetail}
 					fallbackFocus={dayInput}
 					keepFocusOnFallback

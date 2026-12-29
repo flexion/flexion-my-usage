@@ -1,8 +1,11 @@
 // @vitest-environment jsdom
 // The day drawer, rendered for real in jsdom and driven with real DOM events: its content
-// (models grouped with cost and tokens), Escape to close, and focus going in on open and back to
-// whatever opened it on close.
+// (models grouped with cost and tokens, then the day's individual responses, asked of a fake
+// loader the test settles by hand), Escape to close, and focus going in on open and back to
+// whatever opened it on close. The clock is pinned to New York (see below), so a time shown "in
+// local time" is proven not to be UTC even on a UTC runner.
 import {
+	act,
 	cleanup,
 	fireEvent,
 	render,
@@ -10,12 +13,25 @@ import {
 	within,
 } from "@testing-library/react";
 import { useState } from "react";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { DayResponse, DayResponses } from "../../usage-day";
 import type { DayBucket, ModelTotals } from "../../usage-payload";
+import { expectNoAxeViolations } from "../a11y.fixtures.js";
 import { modelKey, modelLabeler } from "../lib/modelStacks";
+import { neverLoadDay } from "../loadDay.fixtures.js";
 import { DayDetail } from "./DayDetail";
 
 afterEach(cleanup);
+
+// Pinned to a zone that is never UTC, so the list's local times are proven local on a UTC runner.
+beforeEach(() => {
+	vi.stubEnv("TZ", "America/New_York");
+	// 1 July is summer time in New York: four hours behind UTC.
+	expect(new Date(2026, 6, 1, 12).getTimezoneOffset()).toBe(240);
+});
+afterEach(() => {
+	vi.unstubAllEnvs();
+});
 
 function totals(
 	model: string,
@@ -61,14 +77,17 @@ const DAY = day("2026-09-01", [
 function Harness({
 	bucket = DAY,
 	onClose = () => {},
+	loadResponses = neverLoadDay,
 }: {
 	bucket?: DayBucket;
 	onClose?: () => void;
+	loadResponses?: (day: string) => Promise<DayResponses>;
 }) {
 	return (
 		<DayDetail
 			day={bucket}
 			labelFor={modelLabeler([bucket])}
+			loadResponses={loadResponses}
 			onClose={onClose}
 		/>
 	);
@@ -183,6 +202,7 @@ describe("DayDetail", () => {
 				day={DAY}
 				labelFor={modelLabeler([DAY])}
 				onClose={() => {}}
+				loadResponses={neverLoadDay}
 				fallbackFocus={{ current: target }}
 			/>,
 		);
@@ -202,6 +222,7 @@ describe("DayDetail", () => {
 				day={DAY}
 				labelFor={modelLabeler([DAY])}
 				onClose={() => {}}
+				loadResponses={neverLoadDay}
 				fallbackFocus={{ current: fallback }}
 			/>,
 		);
@@ -225,6 +246,7 @@ describe("DayDetail", () => {
 				day={DAY}
 				labelFor={modelLabeler([DAY])}
 				onClose={() => {}}
+				loadResponses={neverLoadDay}
 				fallbackFocus={{ current: fallback }}
 			/>,
 		);
@@ -243,6 +265,7 @@ describe("DayDetail", () => {
 				day={DAY}
 				labelFor={modelLabeler([DAY])}
 				onClose={() => {}}
+				loadResponses={neverLoadDay}
 				fallbackFocus={{ current: input }}
 				keepFocusOnFallback
 			/>,
@@ -275,6 +298,7 @@ describe("DayDetail", () => {
 				day={DAY}
 				labelFor={modelLabeler([DAY])}
 				onClose={() => {}}
+				loadResponses={neverLoadDay}
 				fallbackFocus={{ current: fallback }}
 			/>,
 		);
@@ -293,5 +317,456 @@ describe("DayDetail", () => {
 		unmount();
 		expect(document.body.style.paddingRight).toBe("3px");
 		document.body.style.paddingRight = "";
+	});
+});
+
+// The day's individual responses (myusage-gow.32), listed under the totals once the server answers.
+// A model the day's totals do not name (the tests below make several up) is labelled by its key,
+// "p/model", as everywhere on the page.
+function response(extra: Partial<DayResponse> = {}): DayResponse {
+	return {
+		time: new Date(2026, 8, 1, 10, 0, 0).toISOString(),
+		source: "claude",
+		provider: "p",
+		model: "small",
+		input: 100,
+		cacheRead: 200,
+		cacheWrite: 300,
+		output: 400,
+		reasoning: 0,
+		cost: 0.25,
+		tools: 0,
+		responseMs: 2_500,
+		...extra,
+	};
+}
+
+function answerFor(
+	responses: DayResponse[],
+	date = "2026-09-01",
+	total = responses.length,
+): DayResponses {
+	return { day: date, total, responses };
+}
+
+/** A promise a test settles by hand. */
+function deferred<T>() {
+	let resolve: (value: T) => void = () => {};
+	let reject: (reason: unknown) => void = () => {};
+	const promise = new Promise<T>((res, rej) => {
+		resolve = res;
+		reject = rej;
+	});
+	return { promise, resolve, reject };
+}
+
+/** Each body row's cells as text, in order. */
+function rows(): string[][] {
+	const table = screen.getByRole("table");
+	return within(table)
+		.getAllByRole("row")
+		.slice(1)
+		.map((row) =>
+			within(row)
+				.getAllByRole("cell")
+				.map((cell) => cell.textContent ?? ""),
+		);
+}
+
+describe("DayDetail: the day's responses", () => {
+	it("says it is loading the list while the totals are already there", () => {
+		render(<Harness />);
+		expect(screen.getByRole("status").textContent).toBe(
+			"Loading this day's responses...",
+		);
+		expect(screen.queryByRole("table")).toBeNull();
+		expect(screen.getByRole("list", { name: "Models" })).toBeTruthy();
+		expect(screen.getByRole("heading", { level: 3 }).textContent).toContain(
+			"$5.50",
+		);
+	});
+
+	it("asks for the day it shows, once", async () => {
+		const load = vi.fn(async () => answerFor([]));
+		render(<Harness loadResponses={load} />);
+		await screen.findByText("No responses on this day.");
+		expect(load).toHaveBeenCalledTimes(1);
+		expect(load).toHaveBeenCalledWith("2026-09-01");
+		expect(screen.queryByRole("table")).toBeNull();
+	});
+
+	it("lists the responses in the order given, with formatted figures", async () => {
+		const later = new Date(2026, 8, 1, 14, 3, 9);
+		const earlier = new Date(2026, 8, 1, 9, 5, 0);
+		render(
+			<Harness
+				loadResponses={async () =>
+					answerFor([
+						response({
+							time: later.toISOString(),
+							source: "opencode",
+							model: "big",
+							input: 1_500,
+							cacheRead: 2_000_000,
+							cacheWrite: 12,
+							output: 700,
+							reasoning: 300,
+							cost: 4.5,
+							tools: null,
+							responseMs: 90_000,
+						}),
+						response({
+							time: earlier.toISOString(),
+							source: "codex",
+							model: "free",
+							cost: null,
+							tools: 3,
+							responseMs: null,
+						}),
+						response({ cost: 0.004, tools: 0, responseMs: 850 }),
+					])
+				}
+			/>,
+		);
+		await screen.findByRole("table", { name: "Responses on 2026-09-01" });
+		expect(rows()).toEqual([
+			[
+				"14:03:09",
+				"opencode",
+				"big",
+				"1.5k",
+				"2.00M",
+				"12",
+				"1.0k",
+				"$4.50",
+				"-",
+				"1 min 30 s",
+			],
+			[
+				"09:05:00",
+				"Codex",
+				"free",
+				"100",
+				"200",
+				"300",
+				"400",
+				"no rate",
+				"3",
+				"-",
+			],
+			[
+				"10:00:00",
+				"Claude Code",
+				"small",
+				"100",
+				"200",
+				"300",
+				"400",
+				"$0.0040",
+				"0",
+				"850 ms",
+			],
+		]);
+		expect(
+			within(screen.getByRole("table"))
+				.getAllByRole("columnheader")
+				.map((h) => h.textContent),
+		).toEqual([
+			"Time",
+			"Source",
+			"Model",
+			"Input",
+			"Cache read",
+			"Cache write",
+			"Output",
+			"Cost",
+			"Tools",
+			"Response time",
+		]);
+		expect(screen.queryByText(/Showing the newest/)).toBeNull();
+	});
+
+	it("says it shows the newest 500 of N when the day holds more", async () => {
+		const listed = Array.from({ length: 500 }, (_, n) =>
+			response({ time: new Date(2026, 8, 1, 10, 0, 0, n).toISOString() }),
+		);
+		render(
+			<Harness
+				loadResponses={async () => answerFor(listed, "2026-09-01", 1_234)}
+			/>,
+		);
+		// Plain queries: role queries over 500 rows of ten cells are slow under a busy runner.
+		expect(
+			await screen.findByText("Showing the newest 500 of 1,234 responses"),
+		).toBeTruthy();
+		expect(document.querySelectorAll("tbody tr")).toHaveLength(500);
+	});
+
+	it("says the list failed inside the drawer, and the totals stay", async () => {
+		render(<Harness loadResponses={() => Promise.reject(new Error("down"))} />);
+		const alert = await screen.findByRole("alert");
+		expect(alert.textContent).toBe(
+			"Couldn't load this day's responses. The totals above are unaffected.",
+		);
+		expect(
+			screen.getByRole("dialog", { name: "Usage on 2026-09-01" }),
+		).toBeTruthy();
+		expect(
+			within(screen.getByRole("list", { name: "Models" })).getAllByRole(
+				"listitem",
+			),
+		).toHaveLength(3);
+		expect(screen.queryByRole("table")).toBeNull();
+		expect(screen.queryByRole("status")).toBeNull();
+	});
+
+	it("asks for another day when another is opened, and never shows the earlier day's rows, even when its answer comes late", async () => {
+		const first = deferred<DayResponses>();
+		const second = deferred<DayResponses>();
+		const load = vi.fn((date: string) =>
+			date === "2026-09-01" ? first.promise : second.promise,
+		);
+		// The same totals under another date: only the day itself can make the list ask again.
+		const other = { ...DAY, day: "2026-09-02" };
+		const { rerender } = render(<Harness loadResponses={load} />);
+		expect(load).toHaveBeenLastCalledWith("2026-09-01");
+		rerender(<Harness bucket={other} loadResponses={load} />);
+		expect(load).toHaveBeenLastCalledWith("2026-09-02");
+		expect(load).toHaveBeenCalledTimes(2);
+		// The earlier day's answer arrives while the new day's is still on its way.
+		await act(async () => {
+			first.resolve(answerFor([response({ model: "first-day-only" })]));
+		});
+		expect(screen.queryByText("p/first-day-only")).toBeNull();
+		expect(screen.queryByRole("table")).toBeNull();
+		expect(screen.getByRole("status")).toBeTruthy();
+		await act(async () => {
+			second.resolve(
+				answerFor([response({ model: "second-day-only" })], "2026-09-02"),
+			);
+		});
+		expect(rows().map((cells) => cells[2])).toEqual(["p/second-day-only"]);
+		expect(screen.queryByText("p/first-day-only")).toBeNull();
+	});
+
+	it("never shows the earlier day's rows while the next day loads, once they were on show", async () => {
+		const second = deferred<DayResponses>();
+		const load = vi.fn((date: string) =>
+			date === "2026-09-01"
+				? Promise.resolve(answerFor([response({ model: "first-day-only" })]))
+				: second.promise,
+		);
+		const { rerender } = render(<Harness loadResponses={load} />);
+		await screen.findByText("p/first-day-only");
+		rerender(
+			<Harness
+				bucket={day("2026-09-02", [totals("small", 1, 10)])}
+				loadResponses={load}
+			/>,
+		);
+		expect(screen.queryByText("p/first-day-only")).toBeNull();
+		expect(screen.getByRole("status")).toBeTruthy();
+		second.resolve(answerFor([], "2026-09-02"));
+		await screen.findByText("No responses on this day.");
+	});
+
+	it("drops an earlier day's failure that arrives after another day was opened", async () => {
+		const first = deferred<DayResponses>();
+		const load = (date: string) =>
+			date === "2026-09-01"
+				? first.promise
+				: Promise.resolve(answerFor([response({ model: "kept" })], date));
+		const { rerender } = render(<Harness loadResponses={load} />);
+		rerender(
+			<Harness
+				bucket={day("2026-09-02", [totals("small", 1, 10)])}
+				loadResponses={load}
+			/>,
+		);
+		await screen.findByText("p/kept");
+		await act(async () => {
+			first.reject(new Error("late"));
+		});
+		expect(screen.queryByRole("alert")).toBeNull();
+		expect(screen.getByText("p/kept")).toBeTruthy();
+	});
+
+	it("asks again when the day's totals move (a refresh found responses), keeping the rows meanwhile", async () => {
+		const again = deferred<DayResponses>();
+		const load = vi
+			.fn<(date: string) => Promise<DayResponses>>()
+			.mockResolvedValueOnce(answerFor([response({ model: "before" })]))
+			.mockReturnValueOnce(again.promise);
+		const { rerender } = render(<Harness loadResponses={load} />);
+		await screen.findByText("p/before");
+		// The same day, with another response in it.
+		rerender(
+			<Harness
+				bucket={{ ...DAY, responses: DAY.responses + 1 }}
+				loadResponses={load}
+			/>,
+		);
+		expect(load).toHaveBeenCalledTimes(2);
+		expect(screen.getByText("p/before")).toBeTruthy();
+		await act(async () => {
+			again.resolve(answerFor([response({ model: "after" })]));
+		});
+		expect(screen.queryByText("p/before")).toBeNull();
+		expect(screen.getByText("p/after")).toBeTruthy();
+	});
+
+	it("asks again when only the day's cost moves", async () => {
+		const load = vi.fn(async () => answerFor([]));
+		const { rerender } = render(<Harness loadResponses={load} />);
+		await screen.findByText("No responses on this day.");
+		rerender(
+			<Harness
+				bucket={{ ...DAY, notionalCost: DAY.notionalCost + 0.01 }}
+				loadResponses={load}
+			/>,
+		);
+		expect(load).toHaveBeenCalledTimes(2);
+	});
+
+	it("asks again when it is given another loader for the same day", async () => {
+		const load = vi.fn(async () => answerFor([]));
+		const { rerender } = render(<Harness loadResponses={load} />);
+		await screen.findByText("No responses on this day.");
+		const another = vi.fn(async () => answerFor([]));
+		rerender(<Harness loadResponses={another} />);
+		expect(load).toHaveBeenCalledTimes(1);
+		expect(another).toHaveBeenCalledTimes(1);
+		expect(another).toHaveBeenLastCalledWith("2026-09-01");
+	});
+
+	it("asks again when only the day's tokens move", async () => {
+		const load = vi.fn(async () => answerFor([]));
+		const { rerender } = render(<Harness loadResponses={load} />);
+		await screen.findByText("No responses on this day.");
+		rerender(
+			<Harness
+				bucket={{ ...DAY, tokens: DAY.tokens + 1 }}
+				loadResponses={load}
+			/>,
+		);
+		expect(load).toHaveBeenCalledTimes(2);
+	});
+
+	it("keeps the later day's rows when the earlier day's answer arrives after it", async () => {
+		const first = deferred<DayResponses>();
+		const second = deferred<DayResponses>();
+		const load = (date: string) =>
+			date === "2026-09-01" ? first.promise : second.promise;
+		const { rerender } = render(<Harness loadResponses={load} />);
+		rerender(
+			<Harness
+				bucket={day("2026-09-02", [totals("small", 1, 10)])}
+				loadResponses={load}
+			/>,
+		);
+		await act(async () => {
+			second.resolve(
+				answerFor([response({ model: "second-day-only" })], "2026-09-02"),
+			);
+		});
+		expect(screen.getByText("p/second-day-only")).toBeTruthy();
+		await act(async () => {
+			first.resolve(answerFor([response({ model: "first-day-only" })]));
+		});
+		expect(rows().map((cells) => cells[2])).toEqual(["p/second-day-only"]);
+		expect(screen.queryByText("p/first-day-only")).toBeNull();
+	});
+
+	it("does not ask again for a re-render that changes nothing", async () => {
+		const load = vi.fn(async () => answerFor([]));
+		const { rerender } = render(<Harness loadResponses={load} />);
+		await screen.findByText("No responses on this day.");
+		rerender(<Harness loadResponses={load} />);
+		expect(load).toHaveBeenCalledTimes(1);
+	});
+
+	// The test that fails if the list is faked: three responses with their own times and token
+	// counts, under totals of two models. A list built from the per-model totals would show two
+	// rows, with no times and sums for tokens, and not these three. (That the costs add up to the
+	// day's total is for the server's own test, where both sides are computed by production code.)
+	it("shows exactly the day's three responses, newest first", async () => {
+		const bucket = day("2026-09-01", [
+			totals("alpha", 1.75, 1_500),
+			totals("beta", 3.25, 4_100),
+		]);
+		const answer = answerFor([
+			response({
+				time: new Date(2026, 8, 1, 16, 45, 7).toISOString(),
+				model: "beta",
+				input: 11,
+				cacheRead: 22,
+				cacheWrite: 33,
+				output: 44,
+				cost: 3.25,
+			}),
+			response({
+				time: new Date(2026, 8, 1, 12, 30, 1).toISOString(),
+				model: "alpha",
+				input: 55,
+				cacheRead: 66,
+				cacheWrite: 77,
+				output: 88,
+				cost: 1.5,
+			}),
+			response({
+				time: new Date(2026, 8, 1, 8, 15, 59).toISOString(),
+				model: "alpha",
+				input: 99,
+				cacheRead: 111,
+				cacheWrite: 222,
+				output: 333,
+				cost: 0.25,
+			}),
+		]);
+		render(<Harness bucket={bucket} loadResponses={async () => answer} />);
+		await screen.findByRole("table");
+		const shown = rows();
+		expect(
+			shown.map((cells) => cells.slice(0, 2).concat(cells.slice(3, 7))),
+		).toEqual([
+			["16:45:07", "Claude Code", "11", "22", "33", "44"],
+			["12:30:01", "Claude Code", "55", "66", "77", "88"],
+			["08:15:59", "Claude Code", "99", "111", "222", "333"],
+		]);
+		expect(shown.map((cells) => cells[2])).toEqual(["beta", "alpha", "alpha"]);
+	});
+
+	it("is labelled, and axe finds nothing wrong with the list on show", async () => {
+		render(
+			<Harness
+				loadResponses={async () =>
+					answerFor([
+						response({ cost: null, tools: null, responseMs: null }),
+						response({ time: new Date(2026, 8, 1, 9, 0, 0).toISOString() }),
+					])
+				}
+			/>,
+		);
+		const table = await screen.findByRole("table", {
+			name: "Responses on 2026-09-01",
+		});
+		await expectNoAxeViolations(
+			screen.getByRole("dialog", { name: "Usage on 2026-09-01" }),
+		);
+		expect(table.getAttribute("aria-label")).toBe("Responses on 2026-09-01");
+	});
+
+	it("puts the table in a scrollable region a keyboard can focus", async () => {
+		render(<Harness loadResponses={async () => answerFor([response()])} />);
+		const table = await screen.findByRole("table", {
+			name: "Responses on 2026-09-01",
+		});
+		const region = screen.getByRole("region", {
+			name: "Responses on 2026-09-01, scrollable",
+		});
+		expect(region.contains(table)).toBe(true);
+		expect(region.tabIndex).toBe(0);
+		region.focus();
+		expect(document.activeElement).toBe(region);
 	});
 });

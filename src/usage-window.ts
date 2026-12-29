@@ -102,7 +102,7 @@ function dayStamp(day: string): number {
 }
 
 /** Whether `value` is a real day written YYYY-MM-DD (not 2026-02-30, not 2026-3-1). */
-function isDay(value: string | null | undefined): value is string {
+export function isDay(value: string | null | undefined): value is string {
 	return (
 		typeof value === "string" &&
 		DAY_PATTERN.test(value) &&

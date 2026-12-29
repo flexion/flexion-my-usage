@@ -18,6 +18,8 @@ import { beforeAll, describe, expect, it, vi } from "vitest";
 const SERVER_BUDGET_MS = 1_000;
 /** The longest the page may take, from mount to a control answering, on the same year. */
 const PAGE_BUDGET_MS = 2_000;
+/** The longest a model's drawer may take to open over the same year, from the click to the drawer. */
+const DRAWER_BUDGET_MS = 1_000;
 
 // Generating the rows or the payload takes a few seconds before anything is timed.
 vi.setConfig({ testTimeout: 120_000, hookTimeout: 360_000 });
@@ -98,6 +100,15 @@ interface Answer {
 	breakdown: number;
 }
 
+interface DayAnswer {
+	ms: number;
+	status: number;
+	total: number;
+	listed: number;
+	newestFirst: boolean;
+	sources: string[];
+}
+
 // The figures below are written out, not read from the fixture that made the rows: a fixture that
 // drifted would otherwise move the expectation with it, and the budget would be held to a lighter
 // year without anyone seeing it. The year is 730,000 rows: 2,000 responses a day for 365 days,
@@ -157,6 +168,24 @@ describe("the data route on a year of heavy usage", () => {
 		expect(recent.ms).toBeLessThan(SERVER_BUDGET_MS);
 	});
 
+	it(`answers one day's responses in under ${SERVER_BUDGET_MS} ms, all sources and one`, () => {
+		// A day of the year holds 2,000 responses; the newest 500 are listed, with the day's full count.
+		const day = run.requests.day as unknown as DayAnswer;
+		expect(day.status).toBe(200);
+		expect(day.total).toBe(2_000);
+		expect(day.listed).toBe(500);
+		expect(day.newestFirst).toBe(true);
+		expect(day.sources).toEqual(["claude", "codex", "opencode"]);
+		expect(day.ms).toBeLessThan(SERVER_BUDGET_MS);
+		const source = run.requests.daySource as unknown as DayAnswer;
+		expect(source.status).toBe(200);
+		expect(source.total).toBe(800);
+		expect(source.listed).toBe(500);
+		expect(source.newestFirst).toBe(true);
+		expect(source.sources).toEqual(["claude"]);
+		expect(source.ms).toBeLessThan(SERVER_BUDGET_MS);
+	});
+
 	it(`answers the next request in under ${SERVER_BUDGET_MS} ms after a live-refresh look`, () => {
 		// The look read the same year again and built its columns itself, so the request that follows
 		// it finds them ready: the building is the look's cost (reported, not budgeted), not the request's.
@@ -177,6 +206,15 @@ describe("the page on a year of heavy usage", () => {
 		sections: number;
 		areas: number;
 		chart: string | null;
+		drawer: {
+			before: number;
+			opener: string | null;
+			ms: number;
+			dialogs: number;
+			label: string | null;
+			chart: string | null;
+			bars: number;
+		};
 	};
 	let run: Run;
 	beforeAll(() => {
@@ -186,7 +224,12 @@ describe("the page on a year of heavy usage", () => {
 					NODE_ENV: "production",
 					TSX_TSCONFIG_PATH: PAGE_TSCONFIG,
 				}),
-			(result) => result.ms,
+			// Over budget on either: the drawer's, scaled to the page's.
+			(result) =>
+				Math.max(
+					result.ms,
+					(result.drawer.ms / DRAWER_BUDGET_MS) * PAGE_BUDGET_MS,
+				),
 			PAGE_BUDGET_MS,
 		);
 	});
@@ -198,5 +241,21 @@ describe("the page on a year of heavy usage", () => {
 		// And drawn: the chart has its areas, not only its text alternative.
 		expect(run.areas).toBeGreaterThanOrEqual(1);
 		expect(run.ms).toBeLessThan(PAGE_BUDGET_MS);
+	});
+
+	it(`opens a model's drawer over the whole year within ${DRAWER_BUDGET_MS} ms`, () => {
+		const { drawer } = run;
+		// No drawer was open before the click: the page does not open one itself.
+		expect(drawer.before).toBe(0);
+		// The first model's button opened one drawer, named for that model...
+		expect(drawer.opener ?? "").toMatch(/, show model details$/);
+		expect(drawer.dialogs).toBe(1);
+		expect(drawer.label).toBe(
+			`Model ${(drawer.opener as string).replace(/, show model details$/, "")}`,
+		);
+		// ...and drew the model across every day of the year, not a truncated window.
+		expect(drawer.chart).toMatch(/365 days from 2025-06-16 to 2026-06-15/);
+		expect(drawer.bars).toBe(365);
+		expect(drawer.ms).toBeLessThan(DRAWER_BUDGET_MS);
 	});
 });

@@ -4,6 +4,7 @@ import {
 	measureTotal,
 	rankBy,
 	shareOf,
+	sharePct,
 } from "./modelRanking";
 import type { ModelRow } from "./modelStacks";
 
@@ -44,6 +45,13 @@ describe("shareOf", () => {
 
 	it("is 0 when the whole is 0, never NaN", () => {
 		expect(shareOf(0, 0)).toBe(0);
+	});
+});
+
+describe("sharePct", () => {
+	it("is a one-decimal percentage, or '-' with nothing to divide by", () => {
+		expect(sharePct(1, 3)).toBe("33.3%");
+		expect(sharePct(0, 0)).toBe("-");
 	});
 });
 

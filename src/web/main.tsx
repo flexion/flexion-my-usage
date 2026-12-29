@@ -5,13 +5,16 @@ import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import type { WindowSelection } from "../usage-window";
 import { App } from "./App";
-import { loadUsage, loadVersion } from "./api";
+import { loadDayResponses, loadUsage, loadVersion } from "./api";
 import type { PollEnv } from "./lib/livePolling";
 import { saveFile } from "./saveFile";
 import "./index.css";
 
 const load = (window: WindowSelection, source: string | null) =>
 	loadUsage((url) => fetch(url), window, source);
+
+const loadDay = (day: string, source: string | null) =>
+	loadDayResponses((url) => fetch(url), day, source);
 
 // Live refresh's checks (see lib/livePolling.ts): the page's own timer and tab visibility.
 const live = {
@@ -31,6 +34,6 @@ const live = {
 
 createRoot(document.getElementById("root") as HTMLElement).render(
 	<StrictMode>
-		<App load={load} save={saveFile} live={live} />
+		<App load={load} loadDay={loadDay} save={saveFile} live={live} />
 	</StrictMode>,
 );

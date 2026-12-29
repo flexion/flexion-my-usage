@@ -34,6 +34,11 @@ export function shareOf(part: number, whole: number): number {
 	return whole > 0 ? part / whole : 0;
 }
 
+/** `part` as a percentage of `whole`, one decimal; "-" when there's no whole to divide by. */
+export function sharePct(part: number, whole: number): string {
+	return whole > 0 ? `${((part / whole) * 100).toFixed(1)}%` : "-";
+}
+
 /**
  * Orders figures largest first on the chosen measure. A tie falls to cost, then tokens, then
  * responses, so models the measure can't tell apart (unpriced ones have a cost of 0) still rank

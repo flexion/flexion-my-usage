@@ -20,6 +20,7 @@ import type { UsageVersion } from "../usage-version";
 import type { WindowSelection } from "../usage-window";
 import { App } from "./App";
 import { loadUsage } from "./api";
+import { holdCaughtErrorReports } from "./caughtErrors.fixtures.js";
 import { fakePollEnv } from "./lib/livePolling.fixtures";
 import { neverLoadDay } from "./loadDay.fixtures.js";
 
@@ -724,77 +725,116 @@ describe("App: live refresh of the unreadable-databases note", () => {
 	});
 });
 
-describe("App: live refresh of a section that failed to draw (myusage-gow.55)", () => {
-	it("tries the section again on the refreshed answer without a reload, and shows the message again when a later answer is bad too", async () => {
-		// React reports each caught render error on console.error: expected here, so only that is held back.
-		const reported = vi.spyOn(console, "error").mockImplementation(() => {});
-		try {
-			const fake = fakePollEnv();
-			// skills is null in the first and third answers, well-formed in the second.
-			const answers = [
-				null,
-				{
-					reportingResponses: 1,
-					bySkill: [
-						{ skill: "pdf", invocations: 1, responses: 1, notionalCost: 0.5 },
-					],
-				},
-				null,
-			] as const;
-			let generation = 0;
-			// The real loader over the wire, so a skills of the wrong shape needs no cast.
-			const load = vi.fn((window: WindowSelection) =>
-				loadUsage(
-					async () =>
-						new Response(
-							JSON.stringify({
-								...payload(generation + 1),
-								skills: answers[generation],
-							}),
-						),
-					window,
-				),
-			);
-			let version = reading({ claude: "t1" });
-			render(
-				<App
-					loadDay={neverLoadDay}
-					save={noSave}
-					load={load}
-					live={{ loadVersion: async () => ({ ...version }), env: fake.env }}
-				/>,
-			);
-			const message = () =>
-				within(screen.getByRole("region", { name: "Skills" })).queryByRole(
-					"alert",
-				);
-			await screen.findByText(onPage(1));
-			expect(message()).not.toBeNull();
+describe("App: live refresh of what failed to draw (myusage-gow.55)", () => {
+	// React reports each caught render error on console.error: each test expects that report only.
+	const { caught } = holdCaughtErrorReports();
 
-			// Usage lands: the refreshed answer is a new object, with skills this time.
-			generation = 1;
+	/**
+	 * The real loader over the wire, answering `answer(generation)` as JSON, so a figure of the wrong
+	 * shape needs no cast. `generation` is read when the request is made, so a test turns it by hand.
+	 */
+	function wire(answer: (generation: number) => object) {
+		const turn = { generation: 0 };
+		const load = (window: WindowSelection) =>
+			loadUsage(
+				async () => new Response(JSON.stringify(answer(turn.generation))),
+				window,
+			);
+		return { turn, load };
+	}
+
+	/** Lets one minute pass with usage landed, and waits for the refreshed answer to show. */
+	async function refreshTo(
+		fake: ReturnType<typeof fakePollEnv>,
+		generation: number,
+		turn: { generation: number },
+		landed: () => void,
+	) {
+		turn.generation = generation;
+		landed();
+		await act(async () => {
+			fake.tick();
+		});
+	}
+
+	it("tries a section again on the refreshed answer without a reload, and shows the message again when a later answer is bad too", async () => {
+		const fake = fakePollEnv();
+		// skills is null in the first and third answers, well-formed in the second.
+		const skills = [
+			null,
+			{
+				reportingResponses: 1,
+				bySkill: [
+					{ skill: "pdf", invocations: 1, responses: 1, notionalCost: 0.5 },
+				],
+			},
+			null,
+		] as const;
+		const { turn, load } = wire((generation) => ({
+			...payload(generation + 1),
+			skills: skills[generation],
+		}));
+		let version = reading({ claude: "t1" });
+		render(
+			<App
+				loadDay={neverLoadDay}
+				save={noSave}
+				load={load}
+				live={{ loadVersion: async () => ({ ...version }), env: fake.env }}
+			/>,
+		);
+		const message = () =>
+			within(screen.getByRole("region", { name: "Skills" })).queryByRole(
+				"alert",
+			);
+		await screen.findByText(onPage(1));
+		expect(message()).not.toBeNull();
+
+		// Usage lands: the refreshed answer is a new object, with skills this time.
+		await refreshTo(fake, 1, turn, () => {
 			version = reading({ claude: "t2" });
-			await act(async () => {
-				fake.tick();
-			});
-			await screen.findByText(onPage(2));
-			expect(message()).toBeNull();
-			expect(
-				within(screen.getByRole("region", { name: "Skills" })).getByRole(
-					"table",
-				),
-			).toBeTruthy();
+		});
+		await screen.findByText(onPage(2));
+		expect(message()).toBeNull();
+		expect(
+			within(screen.getByRole("region", { name: "Skills" })).getByRole("table"),
+		).toBeTruthy();
 
-			generation = 2;
+		await refreshTo(fake, 2, turn, () => {
 			version = reading({ claude: "t3" });
-			await act(async () => {
-				fake.tick();
-			});
-			await screen.findByText(onPage(3));
-			expect(message()).not.toBeNull();
-			expect(reported).toHaveBeenCalled();
-		} finally {
-			reported.mockRestore();
-		}
+		});
+		await screen.findByText(onPage(3));
+		expect(message()).not.toBeNull();
+		expect(caught.length).toBeGreaterThan(0);
+	});
+
+	it("tries the whole page again on the refreshed answer when the first was bad outside any section", async () => {
+		const fake = fakePollEnv();
+		// The days are empty in the first answer: the page reads them before any section draws.
+		const { turn, load } = wire((generation) => ({
+			...payload(generation + 1),
+			...(generation === 0 ? { days: {} } : {}),
+		}));
+		let version = reading({ claude: "t1" });
+		render(
+			<App
+				loadDay={neverLoadDay}
+				save={noSave}
+				load={load}
+				live={{ loadVersion: async () => ({ ...version }), env: fake.env }}
+			/>,
+		);
+		const alert = await screen.findByRole("alert");
+		expect(alert.textContent).toContain("This section could not be drawn.");
+		expect(screen.getAllByRole("alert")).toHaveLength(1);
+		expect(screen.queryByRole("navigation", { name: "Sections" })).toBeNull();
+
+		await refreshTo(fake, 1, turn, () => {
+			version = reading({ claude: "t2" });
+		});
+		await screen.findByText(onPage(2));
+		expect(screen.queryByRole("alert")).toBeNull();
+		expect(screen.getByRole("navigation", { name: "Sections" })).toBeTruthy();
+		expect(caught.length).toBeGreaterThan(0);
 	});
 });

@@ -33,6 +33,7 @@ import { RangeForm } from "./components/RangeForm";
 import { SectionNav } from "./components/SectionNav";
 import { SkeletonChart, SkeletonKpiRow } from "./components/Skeleton";
 import { csvFilename } from "./lib/csv";
+import { errorText } from "./lib/errorText";
 import { type PollEnv, startPolling } from "./lib/livePolling";
 import { modelLabeler, rankModels } from "./lib/modelStacks";
 import { monthProjection } from "./lib/projection";
@@ -86,11 +87,6 @@ function readyState(
 				? requestedSource
 				: null,
 	};
-}
-
-/** An Error's own message, or anything else as text. */
-export function errorText(error: unknown): string {
-	return error instanceof Error ? error.message : String(error);
 }
 
 /**

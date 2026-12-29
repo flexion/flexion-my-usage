@@ -1,28 +1,15 @@
 // @vitest-environment jsdom
 import { cleanup, render, screen, within } from "@testing-library/react";
 import { useEffect } from "react";
-import {
-	afterEach,
-	beforeEach,
-	describe,
-	expect,
-	it,
-	type Mock,
-	vi,
-} from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { expectNoAxeViolations } from "../a11y.fixtures.js";
+import { holdCaughtErrorReports } from "../caughtErrors.fixtures.js";
 import { ErrorBoundary } from "./ErrorBoundary";
 
 afterEach(cleanup);
 
-/** React reports a caught error on console.error: each test expects that call and no other. */
-let reported: Mock<typeof console.error>;
-beforeEach(() => {
-	reported = vi.spyOn(console, "error").mockImplementation(() => {});
-});
-afterEach(() => {
-	reported.mockRestore();
-});
+/** React reports a caught error on console.error: each test expects that report and no other call. */
+const { caught } = holdCaughtErrorReports();
 
 /** Throws while drawing, as a section does when a figure is not the shape it reads. */
 function Thrower({ thrown }: { thrown: unknown }): never {
@@ -61,7 +48,7 @@ describe("ErrorBoundary", () => {
 		).toBeTruthy();
 		expect(within(card).getByText(REST)).toBeTruthy();
 		// React's own report of the caught error: expected, not silenced away.
-		expect(reported).toHaveBeenCalled();
+		expect(caught).toHaveLength(1);
 	});
 
 	it("announces the message as an alert", () => {
@@ -106,6 +93,15 @@ describe("ErrorBoundary", () => {
 		expect(screen.getByText("plain words")).toBeTruthy();
 	});
 
+	it("says a thrown null as text, not as nothing", () => {
+		render(
+			<ErrorBoundary title="Skills" id="skills" resetKey={1}>
+				<Thrower thrown={null} />
+			</ErrorBoundary>,
+		);
+		expect(screen.getByRole("alert").textContent).toContain("null");
+	});
+
 	it("leaves what sits outside it drawn", () => {
 		render(
 			<>
@@ -139,7 +135,7 @@ describe("ErrorBoundary", () => {
 		);
 		expect(screen.getByText("drawn by a function")).toBeTruthy();
 		expect(screen.queryByRole("alert")).toBeNull();
-		expect(reported).not.toHaveBeenCalled();
+		expect(caught).toHaveLength(0);
 	});
 
 	describe("on a new answer", () => {
@@ -204,7 +200,26 @@ describe("ErrorBoundary", () => {
 			expect(screen.getByText("steady")).toBe(before);
 			expect(mounted).toHaveBeenCalledTimes(1);
 			expect(screen.queryByRole("alert")).toBeNull();
-			expect(reported).not.toHaveBeenCalled();
+			expect(caught).toHaveLength(0);
+		});
+
+		it("does not remount a child drawn by a function when the key changes, which is how the page's sections are drawn", () => {
+			mounted.mockClear();
+			const view = render(
+				<ErrorBoundary title="Skills" id="skills" resetKey="first">
+					{() => <Probe />}
+				</ErrorBoundary>,
+			);
+			const before = screen.getByText("steady");
+			view.rerender(
+				<ErrorBoundary title="Skills" id="skills" resetKey="second">
+					{() => <Probe />}
+				</ErrorBoundary>,
+			);
+			expect(screen.getByText("steady")).toBe(before);
+			expect(mounted).toHaveBeenCalledTimes(1);
+			expect(screen.queryByRole("alert")).toBeNull();
+			expect(caught).toHaveLength(0);
 		});
 	});
 

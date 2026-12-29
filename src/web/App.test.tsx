@@ -9,14 +9,16 @@ import {
 	within,
 } from "@testing-library/react";
 import { StrictMode } from "react";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { DayResponses } from "../usage-day";
 import type { DayBucket, SessionTotals, UsagePayload } from "../usage-payload";
 import type { UsageWindow, WindowSelection } from "../usage-window";
-import { App, errorText } from "./App";
+import { App } from "./App";
 import { loadDayResponses, loadUsage } from "./api";
+import { holdCaughtErrorReports } from "./caughtErrors.fixtures.js";
 import { evenCosts, monthDays } from "./lib/projection.fixtures.js";
 import { neverLoadDay } from "./loadDay.fixtures.js";
+import { SECTION_IDS } from "./sections";
 
 beforeEach(() => {
 	window.history.replaceState(null, "", "/");
@@ -156,13 +158,6 @@ const PAYLOAD: UsagePayload = {
 	planMonthlyPrice: null,
 	skipped: { skipped: 0, total: 1 },
 };
-
-describe("errorText", () => {
-	it("an Error's message, or anything else as text", () => {
-		expect(errorText(new Error("boom"))).toBe("boom");
-		expect(errorText("plain")).toBe("plain");
-	});
-});
 
 describe("App", () => {
 	it("shows no Plan Value tile when no subscription price was given", async () => {
@@ -990,15 +985,9 @@ describe("App", () => {
 		expect(screen.queryByLabelText("Loading usage")).toBeNull();
 	});
 
-	describe("App: a section that fails to draw", () => {
-		/** React reports every caught render error on console.error: each test expects that, and nothing else. */
-		let reported: ReturnType<typeof vi.spyOn>;
-		beforeEach(() => {
-			reported = vi.spyOn(console, "error").mockImplementation(() => {});
-		});
-		afterEach(() => {
-			reported.mockRestore();
-		});
+	describe("a section that fails to draw", () => {
+		/** React reports every caught render error on console.error: each test expects that report, and no other call. */
+		const { caught } = holdCaughtErrorReports();
 
 		const WELL_FORMED_SKILLS = {
 			reportingResponses: 2,
@@ -1030,6 +1019,19 @@ describe("App", () => {
 		const skillsCard = () => screen.getByRole("region", { name: "Skills" });
 		const MESSAGE = "This section could not be drawn.";
 
+		/** The anchor ids of the cards showing a message, in page order. */
+		const alertedSections = () =>
+			screen.getAllByRole("alert").map((alert) => alert.closest("section")?.id);
+
+		/** The header and the pickers are drawn, and every section has its anchor, message or not. */
+		function expectPageKept() {
+			expect(screen.getByRole("heading", { name: "my-usage" })).toBeTruthy();
+			expect(screen.getByRole("group", { name: "Time window" })).toBeTruthy();
+			for (const id of Object.values(SECTION_IDS)) {
+				expect(document.getElementById(id), `anchor ${id}`).not.toBeNull();
+			}
+		}
+
 		it("shows a message in the Skills card when skills is null, and draws the other ten sections", async () => {
 			render(
 				<App
@@ -1054,7 +1056,7 @@ describe("App", () => {
 			);
 			// Only the Skills section failed.
 			expect(screen.getAllByRole("alert")).toHaveLength(1);
-			expect(reported).toHaveBeenCalled();
+			expect(caught.length).toBeGreaterThan(0);
 		});
 
 		it("keeps the header, the pickers and the section nav working, with a link to every section and the Skills link landing on its card", async () => {
@@ -1081,6 +1083,9 @@ describe("App", () => {
 		});
 
 		it("draws the Skills table once a later window answers well, and shows the message again when a later answer is bad", async () => {
+			// A new window is a new answer here, but so is a new section: that this is the boundary
+			// resetting (not the section mounting afresh) is proven by App.live.test.tsx, where the
+			// same window is refreshed in place.
 			render(
 				<App
 					loadDay={neverLoadDay}
@@ -1106,6 +1111,99 @@ describe("App", () => {
 			);
 			expect(within(skillsCard()).queryByRole("table")).toBeNull();
 		});
+
+		it("shows messages in the Efficiency and Skills cards when efficiency is null, since both read it inside their own boundary", async () => {
+			render(
+				<App
+					loadDay={neverLoadDay}
+					save={noSave}
+					load={overTheWire((window) => ({
+						...payloadFor(window, costFor(window)),
+						efficiency: null,
+					}))}
+				/>,
+			);
+			await screen.findByRole("navigation", { name: "Sections" });
+			expect(alertedSections()).toEqual([
+				SECTION_IDS.efficiency,
+				SECTION_IDS.skills,
+			]);
+			expect(screen.getAllByRole("alert")).toHaveLength(2);
+			expectPageKept();
+		});
+
+		it.each([
+			{
+				fault: "previous is null",
+				bad: { previous: null },
+				failed: [SECTION_IDS.overview, SECTION_IDS.dailyCost],
+			},
+			{
+				fault: "previousByModel is null",
+				bad: { previousByModel: null },
+				failed: [SECTION_IDS.byModel],
+			},
+			{
+				fault: "efficiency.toolCalls is null",
+				bad: {
+					efficiency: { ...payloadFor("30d", 30).efficiency, toolCalls: null },
+				},
+				failed: [SECTION_IDS.efficiency],
+			},
+			{
+				fault: "skills is null",
+				bad: { skills: null },
+				failed: [SECTION_IDS.skills],
+			},
+			{
+				fault: "latency is null",
+				bad: { latency: null },
+				failed: [SECTION_IDS.latency],
+			},
+			{
+				fault: "projects is null",
+				bad: { projects: null },
+				failed: [SECTION_IDS.projects],
+			},
+			{
+				fault: "sessions is null",
+				bad: { sessions: null },
+				failed: [SECTION_IDS.sessions],
+			},
+			{
+				fault: "breakdown is null",
+				bad: { breakdown: null },
+				failed: [SECTION_IDS.export],
+			},
+			{
+				fault: "a day's bySource is null",
+				bad: (window: WindowSelection) => ({
+					days: payloadFor(window, costFor(window)).days.map((day, i) =>
+						i === 0 ? { ...day, bySource: null } : day,
+					),
+				}),
+				failed: [SECTION_IDS.dailyCost],
+			},
+		])(
+			"when $fault, only the card(s) that read it show a message, and the header and the other sections stay",
+			async ({ bad, failed }) => {
+				render(
+					<App
+						loadDay={neverLoadDay}
+						save={noSave}
+						load={overTheWire((window) => ({
+							...payloadFor(window, costFor(window)),
+							...(typeof bad === "function" ? bad(window) : bad),
+						}))}
+					/>,
+				);
+				await screen.findByRole("navigation", { name: "Sections" });
+				expect(alertedSections()).toEqual(failed);
+				expect(screen.getAllByRole("alert")).toHaveLength(failed.length);
+				expect(caught.length).toBeGreaterThan(0);
+				expectPageKept();
+			},
+		);
 
 		it("catches a failure outside any section in one outer message, keeping the header and the pickers, and draws the sections once a window answers well", async () => {
 			render(

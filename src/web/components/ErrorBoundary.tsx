@@ -9,6 +9,7 @@
 // every answer (another window, another source, a live refresh), so a section that draws from the
 // next answer loses its message. Under the same key it stays on the message.
 import { Component, type ReactNode } from "react";
+import { errorText } from "../lib/errorText";
 import { Card } from "./Card";
 import { SectionHeader } from "./SectionHeader";
 
@@ -37,11 +38,6 @@ type State = {
 /** Calls `draw` while drawing, so a boundary above it catches what `draw` throws. */
 function Drawn({ draw }: { draw: () => ReactNode }) {
 	return <>{draw()}</>;
-}
-
-/** An Error's own message, or anything else as text. */
-function thrownText(error: unknown): string {
-	return error instanceof Error ? error.message : String(error);
 }
 
 export class ErrorBoundary extends Component<Props, State> {
@@ -84,7 +80,7 @@ export class ErrorBoundary extends Component<Props, State> {
 					<p style={{ margin: 0, fontWeight: 600 }}>
 						This section could not be drawn.
 					</p>
-					<p style={{ margin: "0.25rem 0 0" }}>{thrownText(failure.error)}</p>
+					<p style={{ margin: "0.25rem 0 0" }}>{errorText(failure.error)}</p>
 					<p style={{ margin: "0.25rem 0 0" }}>
 						The rest of the page is unaffected.
 					</p>

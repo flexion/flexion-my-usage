@@ -15,7 +15,7 @@ export const DAYS = [
 	"2026-09-03",
 ];
 
-/** One model's figures on one day: cost, tokens, responses (and the tokens no rate covered). */
+/** One model's figures on one day: cost, tokens, responses. `totals`'s `over` adds the rate marks. */
 export type Figures = [cost: number, tokens: number, responses: number];
 
 export function totals(

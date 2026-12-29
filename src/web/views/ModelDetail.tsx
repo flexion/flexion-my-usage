@@ -4,7 +4,7 @@
 // bar chart of the model alone with a Cost | Tokens toggle and the calendar-aware axis, and the
 // chart's text alternative (a sentence and a data table) are all from the window's days, which
 // the page already holds. A family is its versions summed per day, with the versions listed.
-import { type CSSProperties, type RefObject, useState } from "react";
+import { type CSSProperties, useState } from "react";
 import {
 	Bar,
 	BarChart,
@@ -62,7 +62,6 @@ export function ModelDetail({
 	days,
 	labelFor,
 	onClose,
-	fallbackFocus,
 }: {
 	/** The row's visible label: the model's label, or the family's name. */
 	title: string;
@@ -72,8 +71,6 @@ export function ModelDetail({
 	days: DayBucket[];
 	labelFor: (key: string) => string;
 	onClose: () => void;
-	/** Where focus lands on close when the click that opened the drawer did not focus its button. */
-	fallbackFocus?: RefObject<HTMLElement | null>;
 }) {
 	const [metric, setMetric] = useState<Metric>("cost");
 	const fmt = metricFormatters(metric);
@@ -135,7 +132,6 @@ export function ModelDetail({
 				</>
 			}
 			onClose={onClose}
-			fallbackFocus={fallbackFocus}
 		>
 			{(unpriced > 0 || overridden) && (
 				<p style={{ margin: "0 0 0.5rem" }}>

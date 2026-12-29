@@ -304,33 +304,65 @@ describe("ModelDetail", () => {
 	});
 
 	describe("the marks the table's rows carry", () => {
+		// One Sonnet version has tokens no rate covered (400 and 200 on two days) and nothing else,
+		// the other is priced from an override and nothing else; Opus has neither.
 		const days = [
 			bucket("2026-09-01", [
-				totals("claude-sonnet-4-5", [1, 100, 1]),
-				totals("claude-sonnet-4", [0, 60, 1], {
-					unpricedTokens: 60,
-					overridden: true,
-				}),
+				totals("claude-sonnet-4-5", [0, 400, 1], { unpricedTokens: 400 }),
+				totals("claude-sonnet-4", [1, 60, 1], { overridden: true }),
+				totals("claude-opus-4-1", [1, 100, 1]),
 			]),
-			bucket("2026-09-02", [totals("claude-sonnet-4-5", [2, 200, 1])]),
+			bucket("2026-09-02", [
+				totals("claude-sonnet-4-5", [0, 200, 1], { unpricedTokens: 200 }),
+			]),
 		];
+		const noRate = () => within(dialog()).queryByText("no rate");
+		const override = () => within(dialog()).queryByText("override");
 
-		it("a model with tokens no rate covered says 'no rate', and one priced from an override says 'override'", () => {
-			open("claude-sonnet-4", ["p/claude-sonnet-4"], days);
-			expect(within(dialog()).getByText("no rate")).toBeTruthy();
-			expect(within(dialog()).getByText("override")).toBeTruthy();
+		it("a model with tokens no rate covered says 'no rate' and how many, and not 'override'", () => {
+			open("claude-sonnet-4-5", ["p/claude-sonnet-4-5"], days);
+			expect(noRate()?.getAttribute("title")).toBe(
+				"600 tokens had no published rate",
+			);
+			expect(override()).toBeNull();
 		});
 
-		it("a family carries a mark when any of its versions does", () => {
+		it("a model priced from an override says 'override', and not 'no rate'", () => {
+			open("claude-sonnet-4", ["p/claude-sonnet-4"], days);
+			expect(override()?.getAttribute("title")).toContain(
+				"price-overrides.json",
+			);
+			expect(noRate()).toBeNull();
+		});
+
+		it("a model can carry both marks", () => {
+			const both = [
+				bucket("2026-09-01", [
+					totals("claude-sonnet-4", [0, 60, 1], {
+						unpricedTokens: 60,
+						overridden: true,
+					}),
+				]),
+			];
+			open("claude-sonnet-4", ["p/claude-sonnet-4"], both);
+			expect(noRate()?.getAttribute("title")).toBe(
+				"60 tokens had no published rate",
+			);
+			expect(override()).toBeTruthy();
+		});
+
+		it("a family carries each mark when any of its versions does, though no one version has both", () => {
 			open("Claude Sonnet", SONNETS, days);
-			expect(within(dialog()).getByText("no rate")).toBeTruthy();
-			expect(within(dialog()).getByText("override")).toBeTruthy();
+			expect(noRate()?.getAttribute("title")).toBe(
+				"600 tokens had no published rate",
+			);
+			expect(override()).toBeTruthy();
 		});
 
 		it("a model with neither carries neither", () => {
-			open("claude-opus-4-1", [OPUS]);
-			expect(within(dialog()).queryByText("no rate")).toBeNull();
-			expect(within(dialog()).queryByText("override")).toBeNull();
+			open("claude-opus-4-1", [OPUS], days);
+			expect(noRate()).toBeNull();
+			expect(override()).toBeNull();
 		});
 	});
 

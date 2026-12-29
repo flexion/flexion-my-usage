@@ -18,7 +18,6 @@ import {
 	type CSSProperties,
 	type MouseEvent,
 	type ReactNode,
-	useRef,
 	useState,
 } from "react";
 import type { DayBucket } from "../../usage-payload";
@@ -103,6 +102,7 @@ function DetailsButton({
 			aria-expanded={open}
 			onClick={onOpen}
 			style={{
+				flexShrink: 0,
 				marginLeft: 8,
 				padding: "2px 4px",
 				border: "1px solid var(--color-border)",
@@ -110,7 +110,6 @@ function DetailsButton({
 				background: open ? "var(--color-surface-2)" : "none",
 				color: "var(--color-text-muted)",
 				cursor: "pointer",
-				verticalAlign: "middle",
 				lineHeight: 0,
 			}}
 		>
@@ -179,17 +178,26 @@ function FigureRow({
 					textAlign: "left",
 					paddingLeft: indent ? "2.75rem" : "1.5rem",
 					maxWidth: 320,
-					overflow: "hidden",
-					textOverflow: "ellipsis",
 					whiteSpace: "nowrap",
 				}}
 			>
-				{label}
-				{figures.unpricedTokens > 0 && (
-					<NoRateBadge tokens={figures.unpricedTokens} />
-				)}
-				{figures.overridden && <OverrideBadge />}
-				<DetailsButton name={name} {...details} />
+				{/* Only the label and its marks clip: the details button stays in view. */}
+				<div style={{ display: "flex", alignItems: "center" }}>
+					<span
+						style={{
+							minWidth: 0,
+							overflow: "hidden",
+							textOverflow: "ellipsis",
+						}}
+					>
+						{label}
+						{figures.unpricedTokens > 0 && (
+							<NoRateBadge tokens={figures.unpricedTokens} />
+						)}
+						{figures.overridden && <OverrideBadge />}
+					</span>
+					<DetailsButton name={name} {...details} />
+				</div>
 			</td>
 			<td style={{ ...TD, color: "var(--color-text-muted)" }}>
 				{formatInt(figures.responses)}
@@ -307,9 +315,6 @@ export function ModelTableSection({
 	const [measure, setMeasure] = useState<RankMeasure>("cost");
 	const [openFamilies, setOpenFamilies] = useState<Record<string, boolean>>({});
 	const [open, setOpen] = useState<string | null>(null);
-	// The button that opened the drawer, for Escape to return focus to when the click did not
-	// focus it (Safari does not focus a button it was clicked on).
-	const opener = useRef<HTMLElement | null>(null);
 	const total = measureTotal(models, measure);
 	const families = groupModelFamilies(rankBy(models, measure), measure);
 	const detail = open === null ? null : opened(families, open, labelFor);
@@ -318,11 +323,11 @@ export function ModelTableSection({
 	const detailsFor = (id: string): DetailsProps => ({
 		open: open === id,
 		onOpen: (event) => {
-			// Focus the button itself: a click does not in Safari, and a swap from one model to
-			// another would otherwise let the drawer being replaced hand focus back to its own
-			// opener, which the new drawer would then take for its opener.
-			event.currentTarget.focus();
-			opener.current = event.currentTarget;
+			// Focus the button itself: a click does not in Safari. The drawer returns focus to
+			// whatever was focused when it opened, so without this Escape would have nowhere to
+			// go, and a swap from one model to another would let the drawer being replaced hand
+			// focus back to its own opener, which the new drawer would then take for its opener.
+			event.currentTarget.focus({ preventScroll: true });
 			setOpen(open === id ? null : id);
 		},
 	});
@@ -483,7 +488,6 @@ export function ModelTableSection({
 					days={days}
 					labelFor={labelFor}
 					onClose={() => setOpen(null)}
-					fallbackFocus={opener}
 				/>
 			)}
 		</Card>

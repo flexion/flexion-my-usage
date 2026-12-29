@@ -9,7 +9,7 @@ import {
 } from "@testing-library/react";
 import { StrictMode, useState } from "react";
 import { afterEach, describe, expect, it } from "vitest";
-import type { DayBucket } from "../../usage-payload";
+import type { DayBucket, ModelTotals } from "../../usage-payload";
 import { WINDOW as FIVE_DAYS } from "../lib/modelSeries.fixtures.js";
 import { type ModelRow, modelLabeler, rankModels } from "../lib/modelStacks";
 import { neverLoadDay } from "../loadDay.fixtures.js";
@@ -612,7 +612,6 @@ describe("the model drawer", () => {
 					name.startsWith(visible) && name.endsWith(", show model details"),
 			});
 			expect(button.textContent).toBe("");
-			expect(button.getAttribute("aria-label")).toBe(detailsName(visible));
 		}
 	});
 
@@ -740,33 +739,41 @@ describe("the model drawer", () => {
 		expect(bodyLabels()).toContain("claude-sonnet-4");
 	});
 
-	it("carries the 'no rate' and 'override' marks over to the drawer", () => {
-		const marked = [
+	it("carries each model's own marks over to its drawer: 'no rate' alone, 'override' alone, or neither", () => {
+		// On the last day Opus is priced from an override and Haiku has tokens no rate covered;
+		// Sonnet has neither.
+		const lastDay = FIVE_DAYS[4] as DayBucket;
+		const marked = (model: string, over: Partial<ModelTotals>) => {
+			const key = `p\u0000${model}`;
+			return { [key]: { ...(lastDay.byModel[key] as ModelTotals), ...over } };
+		};
+		const withOverride = [
 			...FIVE_DAYS.slice(0, 4),
 			{
-				...(FIVE_DAYS[4] as DayBucket),
+				...lastDay,
 				byModel: {
-					...(FIVE_DAYS[4] as DayBucket).byModel,
-					"p\u0000claude-haiku-4-5": {
-						provider: "p",
-						model: "claude-haiku-4-5",
-						notionalCost: 0,
-						tokens: 40,
-						unpricedTokens: 40,
-						responses: 1,
-						overridden: true as const,
-					},
+					...lastDay.byModel,
+					...marked(OPUS, { overridden: true }),
+					...marked(HAIKU, { unpricedTokens: 25 }),
 				},
 			},
 		];
-		drawerSection(marked);
+		drawerSection(withOverride);
+		const marks = () => ({
+			noRate: within(drawer()).queryByText("no rate")?.getAttribute("title"),
+			override: within(drawer()).queryByText("override") !== null,
+		});
 		openModel(HAIKU);
-		expect(within(drawer()).getByText("no rate")).toBeTruthy();
-		expect(within(drawer()).getByText("override")).toBeTruthy();
+		expect(marks()).toEqual({
+			noRate: "25 tokens had no published rate",
+			override: false,
+		});
 		fireEvent.keyDown(document, { key: "Escape" });
 		openModel(OPUS);
-		expect(within(drawer()).queryByText("no rate")).toBeNull();
-		expect(within(drawer()).queryByText("override")).toBeNull();
+		expect(marks()).toEqual({ noRate: undefined, override: true });
+		fireEvent.keyDown(document, { key: "Escape" });
+		openModel(FAMILY);
+		expect(marks()).toEqual({ noRate: undefined, override: false });
 	});
 
 	it("Escape closes the drawer and focus returns to the button that opened it", () => {

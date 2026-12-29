@@ -906,6 +906,30 @@ describe("the model drawer", () => {
 		expect(dialogs()).toEqual([]);
 	});
 
+	it("swapping to another model starts it on Cost with focus on its Close, and Escape returns focus to its own button, whether or not the click focused it", () => {
+		drawerSection();
+		const first = openModel(OPUS);
+		drawerMeasure("Tokens");
+		const pressed = (name: "Cost" | "Tokens") =>
+			within(within(drawer()).getByRole("group", { name: "Measure" }))
+				.getByRole("button", { name })
+				.getAttribute("aria-pressed");
+		expect(pressed("Tokens")).toBe("true");
+		// A click that leaves focus where it was, as Safari's does on a button.
+		const second = detailsButton(HAIKU);
+		fireEvent.click(second);
+		expect(dialogs()).toEqual([`Model ${HAIKU}`]);
+		expect(pressed("Cost")).toBe("true");
+		expect(pressed("Tokens")).toBe("false");
+		expect(document.activeElement).toBe(
+			within(drawer()).getByRole("button", { name: "Close" }),
+		);
+		fireEvent.keyDown(document, { key: "Escape" });
+		expect(dialogs()).toEqual([]);
+		expect(document.activeElement).toBe(second);
+		expect(document.activeElement).not.toBe(first);
+	});
+
 	describe("one drawer at a time, with a day's", () => {
 		it("opening a day closes the model drawer", () => {
 			render(<TableAndDay />);

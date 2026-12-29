@@ -364,7 +364,7 @@ function EfficiencyTooltip({
  * Efficiency over time (myusage-gow.46): each day's average input per response as bars, its cache
  * hit rate and its tool-use rate as two lines on a 0 to 100% axis. A day with no figure has no
  * mark, and a window where no source records tool calls draws no tool line and names none. Drawn
- * only when some day has a response; the section's empty state covers the rest.
+ * only when the window has a response; the section's empty state covers the rest.
  */
 function EfficiencyOverTime({
 	days,
@@ -374,7 +374,6 @@ function EfficiencyOverTime({
 	toolDays: DayToolCounts[];
 }) {
 	const rows = efficiencyDays(days, toolDays);
-	if (!rows.some((row) => row.avgInput !== null)) return null;
 	const withTools = rows.some((row) => row.toolUseRate !== null);
 	const shown: SeriesKey[] = withTools
 		? ["avgInput", "cacheHitRate", "toolUseRate"]

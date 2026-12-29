@@ -25,6 +25,15 @@ beforeEach(() => {
 	window.history.replaceState(null, "", "/");
 });
 afterEach(cleanup);
+// A section that throws on a fixture shaped wrong (a payload that kept one day's tool counts for
+// several days, say) draws its "could not be drawn" message and the test of something else can
+// still pass, even when a later answer redraws the card. React reports every error a boundary
+// catches, so no test may see one unless it is among those that make a section fail on purpose,
+// which hold the report back for themselves below.
+const { caught: caughtOutsideTheBoundaryTests } = holdCaughtErrorReports();
+afterEach(() => {
+	expect(caughtOutsideTheBoundaryTests).toEqual([]);
+});
 // A failing test must not leave a drawer's reserved padding on the body for the next one.
 afterEach(() => {
 	document.body.style.paddingRight = "";
@@ -1384,6 +1393,19 @@ function payloadFor(window: WindowSelection, cost: number): UsagePayload {
 	};
 }
 
+/** The payload over `days`, with a tool-count entry for each, as the server answers. */
+function withDays(payload: UsagePayload, days: DayBucket[]): UsagePayload {
+	return {
+		...payload,
+		days,
+		toolDays: days.map((d) => ({
+			day: d.day,
+			toolReportingResponses: 0,
+			toolUsingResponses: 0,
+		})),
+	};
+}
+
 /**
  * The payload with `count` days: quiet ones before its own day, as the server answers a window of that
  * length, so what a test says about the length (the "previous N days" label) is true of the data.
@@ -1399,7 +1421,7 @@ function spanning(payload: UsagePayload, count: number): UsagePayload {
 		tokens: 0,
 		responses: 0,
 	}));
-	return { ...payload, days: [...quiet, last] };
+	return withDays(payload, [...quiet, last]);
 }
 
 const COSTS: Record<UsageWindow, number> = {
@@ -2751,11 +2773,10 @@ describe("App: the custom date range", () => {
 			const base = payloadFor(selection, costFor(selection));
 			const [day] = base.days as [DayBucket];
 			return {
-				...base,
-				days: [
+				...withDays(base, [
 					{ ...day, day: "2026-03-01" },
 					{ ...day, day: "2026-03-10" },
-				],
+				]),
 				breakdown: PAYLOAD.breakdown,
 			};
 		};
@@ -2841,11 +2862,13 @@ describe("App: the month-to-date projection (myusage-gow.31)", () => {
 			const base = payloadFor(window, costFor(window));
 			if (window !== "mtd") return { ...base, sources: ["claude", "codex"] };
 			return {
-				...base,
-				days: monthDays(
-					2026,
-					9,
-					evenCosts(10, { claude: 4, codex: 0 }[source ?? ""] ?? 10),
+				...withDays(
+					base,
+					monthDays(
+						2026,
+						9,
+						evenCosts(10, { claude: 4, codex: 0 }[source ?? ""] ?? 10),
+					),
 				),
 				sources: ["claude", "codex"],
 			};
@@ -2940,7 +2963,7 @@ describe("App: the month-to-date projection (myusage-gow.31)", () => {
 					})
 				: // The 30-day answer holds ten costly days of September, which would project if
 					// it were read as month to date.
-					Promise.resolve({ ...payloadFor(window, 30), days: mtdDays });
+					Promise.resolve(withDays(payloadFor(window, 30), mtdDays));
 		render(
 			<App loadDay={neverLoadDay} save={noSave} load={load} now={today} />,
 		);
@@ -2966,10 +2989,9 @@ describe("App: the month-to-date projection (myusage-gow.31)", () => {
 		expect(projectionLine()).toBeNull();
 
 		await act(async () =>
-			release({
-				...payloadFor("mtd", 15),
-				days: monthDays(2026, 9, evenCosts(10, 6)),
-			}),
+			release(
+				withDays(payloadFor("mtd", 15), monthDays(2026, 9, evenCosts(10, 6))),
+			),
 		);
 		await waitFor(() => expect(projectionLine()).not.toBeNull());
 		expect(projectionLine()?.textContent).toBe(
@@ -2988,10 +3010,9 @@ describe("App: the month-to-date projection (myusage-gow.31)", () => {
 				loadDay={neverLoadDay}
 				save={noSave}
 				now={today}
-				load={async (window) => ({
-					...payloadFor(window, 0),
-					days: monthDays(2026, 9, evenCosts(10, 10)),
-				})}
+				load={async (window) =>
+					withDays(payloadFor(window, 0), monthDays(2026, 9, evenCosts(10, 10)))
+				}
 			/>,
 		);
 		const cost = await screen.findByRole("region", { name: "Notional Cost" });

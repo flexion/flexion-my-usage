@@ -35,10 +35,27 @@ const mix = (over: Partial<TokenMix>): TokenMix => ({
 	...over,
 });
 
+/**
+ * Renders the section for `tokenMix` over `days` and `toolDays`: by default one day holding all of
+ * the mix, as a window of one day would have, so the chart's figures follow from the mix.
+ */
 const renderSection = (
 	tokenMix: TokenMix,
-	days: DayBucket[] = [],
-	toolDays: DayToolCounts[] = [],
+	days: DayBucket[] = [
+		day("2026-09-01", tokenMix.responses, {
+			input: tokenMix.input,
+			output: tokenMix.output,
+			cacheRead: tokenMix.cacheRead,
+			cacheWrite: tokenMix.cacheWrite,
+		}),
+	],
+	toolDays: DayToolCounts[] = [
+		tools(
+			"2026-09-01",
+			tokenMix.toolReportingResponses,
+			tokenMix.toolUsingResponses,
+		),
+	],
 ) =>
 	render(
 		<EfficiencySection
@@ -582,11 +599,43 @@ const lines = (container: HTMLElement) => [
 	...container.querySelectorAll(".recharts-line"),
 ];
 
-/** How many points each line draws, line by line: recharts keeps a line's dots in a layer of their own. */
-const dotCounts = (container: HTMLElement) =>
-	[...container.querySelectorAll(".recharts-line-dots")].map(
-		(layer) => layer.querySelectorAll(".recharts-line-dot").length,
+/**
+ * How many points each line draws, by the legend's name for it. Recharts keeps a line's dots in a
+ * layer of their own, so a line's dots are found by the stroke its legend swatch shows: a line drawn
+ * in another colour than its swatch has no points here.
+ */
+const pointCounts = (container: HTMLElement) =>
+	Object.fromEntries(
+		[...legend().querySelectorAll("li")]
+			.filter((item) => item.querySelector("line") !== null)
+			.map((item) => {
+				const stroke = item.querySelector("line")?.getAttribute("stroke");
+				const points = [
+					...container.querySelectorAll(".recharts-line-dot"),
+				].filter((dot) => dot.getAttribute("stroke") === stroke);
+				return [item.textContent, points.length];
+			}),
 	);
+
+/** What a drawn line looks like, and how many points it has (found by its stroke, as `pointCounts`). */
+const drawnLines = (container: HTMLElement) =>
+	lines(container).map((line) => {
+		const curve = line.querySelector("path.recharts-line-curve") as Element;
+		const stroke = curve.getAttribute("stroke");
+		return {
+			stroke,
+			dash: curve.getAttribute("stroke-dasharray"),
+			points: [...container.querySelectorAll(".recharts-line-dot")].filter(
+				(dot) => dot.getAttribute("stroke") === stroke,
+			).length,
+		};
+	});
+
+/** The mark a legend entry shows for a series: its line, or its square for the bars. */
+const swatch = (name: string) =>
+	(within(legend()).getByText(name).closest("li") as HTMLElement).querySelector(
+		"line, rect",
+	) as Element;
 
 /** The labels an axis draws (`yAxis` has the token axis and the rate axis), in the order drawn. */
 const tickLabels = (container: HTMLElement, axis: "xAxis" | "yAxis") =>
@@ -630,7 +679,50 @@ describe("EfficiencySection over time", () => {
 		expect(drawn).toHaveLength(2);
 		// Cache hit rate: the 1st, 2nd and 4th. Tool use: the 1st and the 4th (a real 0%); the
 		// 2nd's source records no tool calls and the 3rd had no responses, so neither has a point.
-		expect(dotCounts(container).sort()).toEqual([2, 3]);
+		expect(pointCounts(container)).toEqual({
+			"Cache hit rate": 3,
+			"Tool-use rate": 2,
+		});
+	});
+
+	it("draws each line in the stroke and dash of its own legend swatch, and the bars in the fill of the square", () => {
+		const { container } = renderChart(FOUR_DAYS, FOUR_DAYS_TOOLS);
+		// The cache hit rate line has three points and the tool-use line two.
+		const drawn = drawnLines(container);
+		const cache = drawn.find((line) => line.points === 3);
+		const tool = drawn.find((line) => line.points === 2);
+		expect(drawn).toHaveLength(2);
+		for (const [line, name] of [
+			[cache, "Cache hit rate"],
+			[tool, "Tool-use rate"],
+		] as const) {
+			const mark = swatch(name);
+			expect(mark.tagName).toBe("line");
+			expect(line?.stroke).toBeTruthy();
+			expect(line?.dash).toBeTruthy();
+			expect(line?.stroke).toBe(mark.getAttribute("stroke"));
+			expect(line?.dash).toBe(mark.getAttribute("stroke-dasharray"));
+		}
+		const square = swatch("Avg input per response");
+		expect(square.tagName).toBe("rect");
+		const fills = new Set(
+			[...container.querySelectorAll(".recharts-bar-rectangle path")].map((p) =>
+				p.getAttribute("fill"),
+			),
+		);
+		expect(fills).toEqual(new Set([square.getAttribute("fill")]));
+	});
+
+	it("draws the one line of a window with no tool counts in the stroke and dash of the cache hit rate swatch", () => {
+		const { container } = renderChart(
+			TWO_DAYS,
+			TWO_DAYS.map((d) => tools(d.day, 0, 0)),
+		);
+		const [only] = drawnLines(container);
+		const mark = swatch("Cache hit rate");
+		expect(only?.stroke).toBe(mark.getAttribute("stroke"));
+		expect(only?.dash).toBe(mark.getAttribute("stroke-dasharray"));
+		expect(only?.dash).toBeTruthy();
 	});
 
 	it("gives the two lines a colour and a dash pattern each, apart from each other", () => {
@@ -738,10 +830,19 @@ describe("EfficiencySection over time", () => {
 
 	it("is a drawing with a one-sentence summary as its name, pointing to the data table", () => {
 		renderChart(TWO_DAYS, TWO_DAYS_TOOLS);
-		const summary = chartImage().getAttribute("aria-label") ?? "";
-		expect(summary).toContain("2026-09-01");
-		expect(summary).toContain("2026-09-02");
-		expect(summary).toMatch(/data table/);
+		expect(chartImage().getAttribute("aria-label")).toBe(
+			"Efficiency over time, 2 days from 2026-09-01 to 2026-09-02. Bars show the average input per response; lines show the cache hit rate and the tool-use rate, on a 0 to 100% axis. The data table below has every figure.",
+		);
+	});
+
+	it("says '1 day' and its date for a one-day chart, and names no tool-use rate when none is drawn", () => {
+		renderChart(
+			[day("2026-09-01", 3, { input: 100 })],
+			[tools("2026-09-01", 0, 0)],
+		);
+		expect(chartImage().getAttribute("aria-label")).toBe(
+			"Efficiency over time, 1 day, 2026-09-01. Bars show the average input per response; a line shows the cache hit rate, on a 0 to 100% axis. The data table below has every figure.",
+		);
 	});
 
 	it("is not a keyboard stop of its own: nothing inside the drawing takes focus", () => {
@@ -795,7 +896,10 @@ describe("EfficiencySection over time", () => {
 			[tools("2026-09-01", 2, 1), tools("2026-09-02", 3, 1)],
 		);
 		// One cache hit rate point (the 1st), two tool-use points (both days).
-		expect(dotCounts(container).sort()).toEqual([1, 2]);
+		expect(pointCounts(container)).toEqual({
+			"Cache hit rate": 1,
+			"Tool-use rate": 2,
+		});
 	});
 
 	it("names the tool-use rate in its summary only when the chart draws one", () => {
@@ -848,7 +952,7 @@ describe("EfficiencySection over time", () => {
 		const toolDays = TWO_DAYS.map((d) => tools(d.day, 0, 0));
 		const { container } = renderChart(TWO_DAYS, toolDays);
 		expect(lines(container)).toHaveLength(1);
-		expect(dotCounts(container)).toEqual([2]);
+		expect(pointCounts(container)).toEqual({ "Cache hit rate": 2 });
 		expect(legendNames()).toEqual(["Avg input per response", "Cache hit rate"]);
 		expect(await openTable()).toEqual([
 			["Day", "Avg input per response", "Cache hit rate"],

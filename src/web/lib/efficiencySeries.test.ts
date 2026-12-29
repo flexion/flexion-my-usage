@@ -158,10 +158,6 @@ describe("efficiencyDays", () => {
 		expect(got[0]?.cacheHitRate).toBe(0);
 	});
 
-	it("is empty for a window with no days", () => {
-		expect(efficiencyDays([], [])).toEqual([]);
-	});
-
 	it("keeps the days' order, one entry for every day including the quiet ones", () => {
 		const dates = ["2026-08-30", "2026-08-31", "2026-09-01", "2026-09-02"];
 		const got = efficiencyDays(

@@ -118,13 +118,42 @@ describe("DistributionSection", () => {
 		expect(screen.getByText(/Notional: tokens x published rates/)).toBeTruthy();
 	});
 
-	it("states the median day, the p90 day and the heaviest day in words", () => {
+	it("states the median, mean, p5, p90, p95, spread and heaviest day in words, in that order", () => {
 		renderSection();
 		expect(readout()).toEqual([
 			"Median day $5.50",
+			"Mean day $5.50",
+			"p5 day $1.45",
 			"p90 day $9.10",
+			"p95 day $9.55",
+			"Std dev $2.87",
 			"Heaviest day 2026-09-10 $10.00",
 		]);
+	});
+
+	it("reads a mean pulled up by one heavy day, over days with usage only", () => {
+		// $1, $1, $1, $1 and $16: the median is $1, the mean $4 and the standard deviation $6.
+		renderSection(costDays([1, 1, 1, 1, 16]));
+		expect(readout()).toEqual([
+			"Median day $1.00",
+			"Mean day $4.00",
+			"p5 day $1.00",
+			"p90 day $10.60",
+			"p95 day $13.00",
+			"Std dev $6.00",
+			"Heaviest day 2026-09-05 $16.00",
+		]);
+		// The same five days among a 30-day window's quiet ones: the mean is still $4.00, not
+		// the $0.67 that dividing by every day of the window would give.
+		cleanup();
+		renderSection([
+			...costDays([1, 1, 1, 1, 16]),
+			...Array.from({ length: 25 }, (_, i) =>
+				day(`2026-10-${String(i + 1).padStart(2, "0")}`, 0, 0),
+			),
+		]);
+		expect(readout()[1]).toBe("Mean day $4.00");
+		expect(readout()[5]).toBe("Std dev $6.00");
 	});
 
 	it("says how many days it counted and that quiet days are left out", () => {
@@ -187,7 +216,8 @@ describe("DistributionSection", () => {
 		// The median ($5.50) falls in the $5-$6 bin, the sixth tick; p90 ($9.10) in the last.
 		const xs = tickXs(container);
 		expect(xs).toHaveLength(10);
-		expect(labelX(container, "Median")).toBeCloseTo(xs[5] as number, 0);
+		// The mean ($5.50) is in the median's bin, so the two share a line.
+		expect(labelX(container, "Median + Mean")).toBeCloseTo(xs[5] as number, 0);
 		expect(labelX(container, "p90")).toBeCloseTo(xs[9] as number, 0);
 	});
 
@@ -210,12 +240,68 @@ describe("DistributionSection", () => {
 		expect(container.querySelectorAll(".recharts-reference-line").length).toBe(
 			2,
 		);
-		expect(labelX(container, "Median")).toBeCloseTo(xs[5] as number, 0);
+		expect(labelX(container, "Median + Mean")).toBeCloseTo(xs[5] as number, 0);
 		expect(labelX(container, "p90")).toBeCloseTo(xs[9] as number, 0);
 	});
 
-	it("draws one mark, reading Median + p90, when both fall in the same bin", () => {
-		// One active day: its median and p90 are the same day, in the same (only) bin.
+	it("draws a third dashed line at the mean, in its own bin when a heavy day pulls it off the median", () => {
+		// $1, $1, $1, $1, $16 over five bins: median in the first, mean ($4) in the second, p90
+		// ($10.60) in the fourth.
+		const { container } = renderSection(costDays([1, 1, 1, 1, 16]));
+		expect(container.querySelectorAll(".recharts-reference-line").length).toBe(
+			3,
+		);
+		const xs = tickXs(container);
+		expect(labelX(container, "Median")).toBeCloseTo(xs[0] as number, 0);
+		expect(labelX(container, "Mean")).toBeCloseTo(xs[1] as number, 0);
+		expect(labelX(container, "p90")).toBeCloseTo(xs[3] as number, 0);
+		expect(
+			container.querySelectorAll(
+				".recharts-reference-line line[stroke-dasharray]",
+			).length,
+		).toBe(3);
+	});
+
+	it("draws one line, reading Median + p90, when those two share a bin and the mean does not", () => {
+		const { container } = renderSection(
+			costDays([1, 1, 1, 10, 10, 10, 10, 10, 10, 10]),
+		);
+		expect(container.querySelectorAll(".recharts-reference-line").length).toBe(
+			2,
+		);
+		const xs = tickXs(container);
+		expect(labelX(container, "Mean")).toBeCloseTo(xs[7] as number, 0);
+		expect(labelX(container, "Median + p90")).toBeCloseTo(xs[9] as number, 0);
+	});
+
+	it("draws one line, reading Mean + p90, when those two share a bin and the median does not", () => {
+		const { container } = renderSection(
+			costDays([1, 1, 1, 1, 1, 1, 1, 1, 1, 50]),
+		);
+		expect(container.querySelectorAll(".recharts-reference-line").length).toBe(
+			2,
+		);
+		const xs = tickXs(container);
+		expect(labelX(container, "Median")).toBeCloseTo(xs[0] as number, 0);
+		expect(labelX(container, "Mean + p90")).toBeCloseTo(xs[1] as number, 0);
+	});
+
+	it("draws one line, reading Median + Mean + p90, when all three share a bin", () => {
+		const { container } = renderSection(
+			costDays([1, 9, 10, 10, 10, 10, 10, 10, 10, 10]),
+		);
+		expect(container.querySelectorAll(".recharts-reference-line").length).toBe(
+			1,
+		);
+		expect(labelX(container, "Median + Mean + p90")).toBeCloseTo(
+			tickXs(container)[9] as number,
+			0,
+		);
+		expect(screen.queryByText("Mean")).toBeNull();
+	});
+
+	it("draws one mark, reading Median + Mean + p90, for a single active day", () => {
+		// One active day: its median, mean and p90 are the same day, in the same (only) bin.
 		const { container } = renderSection([day("2026-09-01", 3, 5)]);
 		expect(container.querySelectorAll(".recharts-reference-line").length).toBe(
 			1,
@@ -223,8 +309,8 @@ describe("DistributionSection", () => {
 		const labels = [...container.querySelectorAll("text.recharts-label")]
 			.map((t) => t.textContent)
 			.filter((t) => t !== "1");
-		expect(labels).toEqual(["Median + p90"]);
-		expect(labelX(container, "Median + p90")).toBeCloseTo(
+		expect(labels).toEqual(["Median + Mean + p90"]);
+		expect(labelX(container, "Median + Mean + p90")).toBeCloseTo(
 			tickXs(container)[0] as number,
 			0,
 		);
@@ -271,7 +357,11 @@ describe("DistributionSection", () => {
 		expect(screen.getByText(/Tokens are counted, not billed/)).toBeTruthy();
 		expect(readout()).toEqual([
 			"Median day 5.5k",
+			"Mean day 5.5k",
+			"p5 day 1.5k",
 			"p90 day 9.1k",
+			"p95 day 9.6k",
+			"Std dev 2.9k",
 			"Heaviest day 2026-09-10 10.0k",
 		]);
 		const ticks = tickTexts(container);
@@ -280,6 +370,28 @@ describe("DistributionSection", () => {
 		expect(ticks[9]).toBe("9.0k-10.0k");
 		fireEvent.click(screen.getByRole("button", { name: "Cost" }));
 		expect(readout()[0]).toBe("Median day $5.50");
+	});
+
+	it("the Tokens toggle recomputes every figure from the days' tokens, not their cost", () => {
+		// Costs $1 x4 and $16; tokens 2k x4 and 7k, so each figure differs between the measures.
+		const days = costDays([1, 1, 1, 1, 16]).map((d, i) => ({
+			...d,
+			tokens: i < 4 ? 2000 : 7000,
+		}));
+		renderSection(days);
+		expect(readout()[1]).toBe("Mean day $4.00");
+		fireEvent.click(screen.getByRole("button", { name: "Tokens" }));
+		expect(readout()).toEqual([
+			"Median day 2.0k",
+			"Mean day 3.0k",
+			"p5 day 2.0k",
+			"p90 day 5.0k",
+			"p95 day 6.0k",
+			"Std dev 2.0k",
+			"Heaviest day 2026-09-05 7.0k",
+		]);
+		fireEvent.click(screen.getByRole("button", { name: "Cost" }));
+		expect(readout()[5]).toBe("Std dev $6.00");
 	});
 
 	it("a window with no usage says so instead of drawing an empty chart", () => {

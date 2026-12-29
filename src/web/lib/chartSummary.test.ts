@@ -96,14 +96,14 @@ describe("dailySummary", () => {
 });
 
 describe("distributionSummary", () => {
-	it("names the days counted, the median, p90 and heaviest day", () => {
+	it("names the days counted, the median, the mean after it, p90 and heaviest day", () => {
 		const dist = dayDistribution(DAYS, "cost") as NonNullable<
 			ReturnType<typeof dayDistribution>
 		>;
 		expect(
 			distributionSummary("Cost distribution by day", dist, "a cost", money),
 		).toBe(
-			"Cost distribution by day: a histogram of 3 days with a cost, median $4.00, p90 $4.00, heaviest day 2026-09-02 at $4.00. The data table below has every bin.",
+			"Cost distribution by day: a histogram of 3 days with a cost, median $4.00, mean $3.17, p90 $4.00, heaviest day 2026-09-02 at $4.00. The data table below has every bin.",
 		);
 	});
 

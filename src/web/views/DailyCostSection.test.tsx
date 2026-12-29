@@ -1141,6 +1141,35 @@ describe("DailyCostSection: its choices in the page URL", () => {
 		expect(dialog()).toBeNull();
 	});
 
+	it("typing a date year-digit by year-digit keeps what is typed and adds one history entry, at the end", () => {
+		draw();
+		const before = entries();
+		const input = screen.getByLabelText("Jump to day") as HTMLInputElement;
+		for (const typed of ["0002-09-01", "0020-09-01", "0202-09-01"]) {
+			fireEvent.change(input, { target: { value: typed } });
+			expect(input.value).toBe(typed);
+			expect(window.location.search).toBe("");
+			expect(dialog()).toBeNull();
+			expect(entries()).toBe(before);
+		}
+		fireEvent.change(input, { target: { value: "2026-09-01" } });
+		expect(input.value).toBe("2026-09-01");
+		expect(window.location.search).toBe("?day=2026-09-01");
+		expect(
+			screen.getByRole("dialog", { name: "Usage on 2026-09-01" }),
+		).toBeTruthy();
+		expect(entries()).toBe(before + 1);
+	});
+
+	it("a day clicked after an out-of-window draft replaces the draft in the input", () => {
+		const { container } = draw();
+		const input = screen.getByLabelText("Jump to day") as HTMLInputElement;
+		fireEvent.change(input, { target: { value: "0202-09-01" } });
+		fireEvent.click(barShapes(container)[1] as Element);
+		expect(input.value).toBe("2026-09-02");
+		expect(window.location.search).toBe("?day=2026-09-02");
+	});
+
 	it("clicking a day in the area chart writes the same parameter", async () => {
 		const long = Array.from({ length: MAX_BAR_DAYS + 1 }, (_, i) => {
 			const date = new Date(Date.UTC(2026, 0, 1 + i))

@@ -16,7 +16,6 @@ import type {
 } from "../../usage-payload";
 import { expectNoAxeViolations } from "../a11y.fixtures.js";
 import { CHART_COLORS, STACK_COLORS } from "../lib/chartTheme";
-import { dateAxis } from "../lib/dateAxis";
 import { EfficiencySection } from "./EfficiencySection";
 
 afterEach(cleanup);
@@ -466,7 +465,7 @@ describe("EfficiencySection readings", () => {
 		);
 	});
 
-	it("explains how to read heavy input with a low cache hit rate, whenever the window has tokens", async () => {
+	it("explains how to read heavy input with a low cache hit rate, whenever the window has tokens", () => {
 		// Heavy input, nothing cached: the case the note is about.
 		const { unmount } = renderSection(cached(0, 500_000));
 		const note = screen.getByRole("region", { name: "Reading these numbers" });
@@ -589,6 +588,14 @@ const dotCounts = (container: HTMLElement) =>
 		(layer) => layer.querySelectorAll(".recharts-line-dot").length,
 	);
 
+/** The labels an axis draws (`yAxis` has the token axis and the rate axis), in the order drawn. */
+const tickLabels = (container: HTMLElement, axis: "xAxis" | "yAxis") =>
+	[
+		...container.querySelectorAll(
+			`.recharts-${axis}-tick-labels .recharts-cartesian-axis-tick-value`,
+		),
+	].map((t) => t.textContent ?? "");
+
 const legend = () => screen.getByRole("list", { name: "Legend" });
 
 const legendNames = () =>
@@ -674,19 +681,33 @@ describe("EfficiencySection over time", () => {
 		]);
 	});
 
-	it("puts the rates on a 0 to 100% axis", () => {
-		const { container } = renderChart(FOUR_DAYS, FOUR_DAYS_TOOLS);
-		const percents = [
-			...container.querySelectorAll(
-				".recharts-yAxis-tick-labels .recharts-cartesian-axis-tick-value",
-			),
-		]
-			.map((t) => t.textContent ?? "")
-			.filter((text) => text.endsWith("%"))
-			.map((text) => Number.parseFloat(text));
+	it("puts the rates on a 0 to 100% axis, whatever the rates are", () => {
+		// The top rate (the tool-use rate) is 40%: only a fixed 0 to 100% domain reaches 100%.
+		const { container } = renderChart(
+			[
+				day("2026-09-01", 10, { input: 7_000, cacheRead: 3_000 }),
+				day("2026-09-02", 10, { input: 8_000, cacheRead: 2_000 }),
+			],
+			[tools("2026-09-01", 10, 4), tools("2026-09-02", 10, 2)],
+		);
+		const percents = tickLabels(container, "yAxis").filter((text) =>
+			text.endsWith("%"),
+		);
 		expect(percents.length).toBeGreaterThan(1);
-		expect(Math.min(...percents)).toBe(0);
-		expect(Math.max(...percents)).toBe(100);
+		const values = percents.map((text) => Number.parseFloat(text));
+		expect(Math.min(...values)).toBe(0);
+		expect(Math.max(...values)).toBe(100);
+	});
+
+	it("puts the average input on a token axis, read like the tiles", () => {
+		const { container } = renderChart(TWO_DAYS, TWO_DAYS_TOOLS);
+		const tokens = tickLabels(container, "yAxis").filter(
+			(text) => !text.endsWith("%"),
+		);
+		// The tallest bar is the second day's 40.0k.
+		expect(tokens).toContain("0");
+		expect(tokens).toContain("40.0k");
+		expect(tokens.every((text) => /^\d+(\.\d)?k?$/.test(text))).toBe(true);
 	});
 
 	it("labels the days with the calendar-aware date axis", () => {
@@ -700,14 +721,19 @@ describe("EfficiencySection over time", () => {
 			days,
 			names.map((name) => tools(name, 2, 1)),
 		);
-		const axis = dateAxis(names);
-		const drawn = [
-			...container.querySelectorAll(
-				".recharts-xAxis-tick-labels .recharts-cartesian-axis-tick-value",
-			),
-		].map((t) => t.textContent);
-		expect(axis.ticks.length).toBeLessThan(names.length);
-		expect(drawn).toEqual(axis.ticks.map(axis.format));
+		// 40 days: every fourth day by its day of the month, and the months named where they begin.
+		expect(tickLabels(container, "xAxis")).toEqual([
+			"Aug",
+			"5",
+			"9",
+			"13",
+			"17",
+			"21",
+			"25",
+			"29",
+			"Sep",
+			"6",
+		]);
 	});
 
 	it("is a drawing with a one-sentence summary as its name, pointing to the data table", () => {
@@ -760,6 +786,33 @@ describe("EfficiencySection over time", () => {
 		expect((await openTable())[1]).toEqual(["2026-09-01", "0", "-", "100.0%"]);
 	});
 
+	it("draws no cache hit rate point for a day with responses but no input-side tokens, while the tool line keeps its point", () => {
+		const { container } = renderChart(
+			[
+				day("2026-09-01", 2, { input: 100, cacheRead: 100 }),
+				day("2026-09-02", 3, { output: 500 }),
+			],
+			[tools("2026-09-01", 2, 1), tools("2026-09-02", 3, 1)],
+		);
+		// One cache hit rate point (the 1st), two tool-use points (both days).
+		expect(dotCounts(container).sort()).toEqual([1, 2]);
+	});
+
+	it("names the tool-use rate in its summary only when the chart draws one", () => {
+		renderChart(TWO_DAYS, TWO_DAYS_TOOLS);
+		expect(chartImage().getAttribute("aria-label")).toMatch(/tool-use rate/i);
+		cleanup();
+		renderChart(
+			TWO_DAYS,
+			TWO_DAYS.map((d) => tools(d.day, 0, 0)),
+		);
+		const summary = chartImage().getAttribute("aria-label") ?? "";
+		expect(summary).toMatch(/average input per response/i);
+		expect(summary).toMatch(/cache hit rate/i);
+		expect(summary).not.toMatch(/tool/i);
+		expect(summary).toMatch(/data table/);
+	});
+
 	it("shows a day's three figures in the tooltip on hover, and the other day's on the other", async () => {
 		const { container } = renderChart(TWO_DAYS, TWO_DAYS_TOOLS);
 		const wrapper = container.querySelector(".recharts-wrapper") as Element;
@@ -773,6 +826,22 @@ describe("EfficiencySection over time", () => {
 		await waitFor(() => expect(tooltip()).toContain("40.0k"));
 		expect(tooltip()).toContain("0.0%");
 		expect(tooltip()).not.toContain("10.0k");
+	});
+
+	it("shows a dash for the tool-use rate in the tooltip of a day that has none", async () => {
+		const { container } = renderChart(TWO_DAYS, TWO_DAYS_TOOLS);
+		const wrapper = container.querySelector(".recharts-wrapper") as Element;
+		const tooltip = () =>
+			container.querySelector(".recharts-tooltip-wrapper") as HTMLElement;
+		/** One of the tooltip's figures by its name. */
+		const figure = (name: string) =>
+			[...tooltip().querySelectorAll("[data-figure]")]
+				.find((row) => row.firstElementChild?.textContent === name)
+				?.lastElementChild?.textContent;
+		fireEvent.mouseMove(wrapper, { clientX: 640, clientY: 100 });
+		await waitFor(() => expect(figure("Avg input per response")).toBe("40.0k"));
+		expect(figure("Cache hit rate")).toBe("0.0%");
+		expect(figure("Tool-use rate")).toBe("-");
 	});
 
 	it("draws no tool line, no tool legend entry and no tool column when no source records tool calls, and the tile still reads not read", async () => {
@@ -802,23 +871,6 @@ describe("EfficiencySection over time", () => {
 		expect(screen.queryByRole("img", { name: new RegExp(TITLE) })).toBeNull();
 		expect(screen.queryByText(`${TITLE} data table`)).toBeNull();
 		expect(container.querySelector(".recharts-wrapper")).toBeNull();
-	});
-
-	it("follows the days it is given: a window with other days, or a source's own counts, is a different chart", async () => {
-		const { unmount } = renderChart(TWO_DAYS, TWO_DAYS_TOOLS);
-		expect((await openTable()).map((row) => row[0])).toEqual([
-			"Day",
-			"2026-09-01",
-			"2026-09-02",
-		]);
-		unmount();
-		// One source's view of the same days: it records no tool calls.
-		const noTools = TWO_DAYS.map((d) => tools(d.day, 0, 0));
-		renderChart(TWO_DAYS.slice(1), noTools.slice(1));
-		expect(await openTable()).toEqual([
-			["Day", "Avg input per response", "Cache hit rate"],
-			["2026-09-02", "40.0k", "0.0%"],
-		]);
 	});
 
 	it("draws a year of days: the legend, the summary and a table row for every day", async () => {

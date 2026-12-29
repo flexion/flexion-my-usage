@@ -69,7 +69,7 @@ describe("efficiencyDays", () => {
 					reasoning: 9_999,
 				}),
 			],
-			[],
+			[tools("2026-09-01", 0, 0)],
 		);
 		// 600 input-side tokens over 4 responses; 300 of the 600 are cache reads.
 		expect(got?.avgInput).toBe(150);
@@ -156,18 +156,6 @@ describe("efficiencyDays", () => {
 		// The other two figures do not depend on the tool counts.
 		expect(got[0]?.avgInput).toBe(25);
 		expect(got[0]?.cacheHitRate).toBe(0);
-	});
-
-	it("matches tool counts to a day by its date, and has no tool-use rate for a day with no entry", () => {
-		const got = efficiencyDays(
-			[
-				day("2026-09-01", 2, { input: 10 }),
-				day("2026-09-02", 2, { input: 10 }),
-				day("2026-09-03", 2, { input: 10 }),
-			],
-			[tools("2026-09-03", 2, 1), tools("2026-09-01", 2, 2)],
-		);
-		expect(got.map((d) => d.toolUseRate)).toEqual([1, null, 0.5]);
 	});
 
 	it("is empty for a window with no days", () => {

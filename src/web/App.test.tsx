@@ -1779,6 +1779,17 @@ describe("App: Efficiency over time", () => {
 					tokenBuckets: { ...first.tokenBuckets, input, cacheRead: 0 },
 				},
 			],
+			// The window's mix is the sum of that one day, as the data route builds it.
+			efficiency: {
+				...base.efficiency,
+				responses: 2,
+				input,
+				output: 0,
+				cacheRead: 0,
+				cacheWrite: 0,
+				toolReportingResponses: toolCounts[0],
+				toolUsingResponses: toolCounts[1],
+			},
 			toolDays: [
 				{
 					day: first.day,

@@ -19,6 +19,7 @@ import type { UsagePayload } from "../usage-payload";
 import type { UsageVersion } from "../usage-version";
 import type { WindowSelection } from "../usage-window";
 import { App } from "./App";
+import { loadUsage } from "./api";
 import { fakePollEnv } from "./lib/livePolling.fixtures";
 import { neverLoadDay } from "./loadDay.fixtures.js";
 
@@ -720,5 +721,80 @@ describe("App: live refresh of the unreadable-databases note", () => {
 		await t.minute();
 		expect(t.load).toHaveBeenCalledTimes(1);
 		expect(screen.getByText(NOTE)).toBeTruthy();
+	});
+});
+
+describe("App: live refresh of a section that failed to draw (myusage-gow.55)", () => {
+	it("tries the section again on the refreshed answer without a reload, and shows the message again when a later answer is bad too", async () => {
+		// React reports each caught render error on console.error: expected here, so only that is held back.
+		const reported = vi.spyOn(console, "error").mockImplementation(() => {});
+		try {
+			const fake = fakePollEnv();
+			// skills is null in the first and third answers, well-formed in the second.
+			const answers = [
+				null,
+				{
+					reportingResponses: 1,
+					bySkill: [
+						{ skill: "pdf", invocations: 1, responses: 1, notionalCost: 0.5 },
+					],
+				},
+				null,
+			] as const;
+			let generation = 0;
+			// The real loader over the wire, so a skills of the wrong shape needs no cast.
+			const load = vi.fn((window: WindowSelection) =>
+				loadUsage(
+					async () =>
+						new Response(
+							JSON.stringify({
+								...payload(generation + 1),
+								skills: answers[generation],
+							}),
+						),
+					window,
+				),
+			);
+			let version = reading({ claude: "t1" });
+			render(
+				<App
+					loadDay={neverLoadDay}
+					save={noSave}
+					load={load}
+					live={{ loadVersion: async () => ({ ...version }), env: fake.env }}
+				/>,
+			);
+			const message = () =>
+				within(screen.getByRole("region", { name: "Skills" })).queryByRole(
+					"alert",
+				);
+			await screen.findByText(onPage(1));
+			expect(message()).not.toBeNull();
+
+			// Usage lands: the refreshed answer is a new object, with skills this time.
+			generation = 1;
+			version = reading({ claude: "t2" });
+			await act(async () => {
+				fake.tick();
+			});
+			await screen.findByText(onPage(2));
+			expect(message()).toBeNull();
+			expect(
+				within(screen.getByRole("region", { name: "Skills" })).getByRole(
+					"table",
+				),
+			).toBeTruthy();
+
+			generation = 2;
+			version = reading({ claude: "t3" });
+			await act(async () => {
+				fake.tick();
+			});
+			await screen.findByText(onPage(3));
+			expect(message()).not.toBeNull();
+			expect(reported).toHaveBeenCalled();
+		} finally {
+			reported.mockRestore();
+		}
 	});
 });

@@ -29,6 +29,21 @@ function Thrower({ thrown }: { thrown: unknown }): never {
 	throw thrown;
 }
 
+/** Throws while drawing when told to: a section whose figures were bad in one answer and fine in the next. */
+function Maybe({ thrown }: { thrown: boolean }) {
+	if (thrown) throw new Error("bad figure");
+	return <p>drawn</p>;
+}
+
+const mounted = vi.fn();
+/** Says when it mounts, so a test can tell a remount from a redraw. */
+function Probe() {
+	useEffect(() => {
+		mounted();
+	}, []);
+	return <p>steady</p>;
+}
+
 const MESSAGE = "This section could not be drawn.";
 const REST = "The rest of the page is unaffected.";
 
@@ -128,11 +143,6 @@ describe("ErrorBoundary", () => {
 	});
 
 	describe("on a new answer", () => {
-		function Maybe({ thrown }: { thrown: boolean }) {
-			if (thrown) throw new Error("bad figure");
-			return <p>drawn</p>;
-		}
-
 		it("tries again under a new reset key, and the child draws when it no longer throws", () => {
 			const view = render(
 				<ErrorBoundary title="Skills" id="skills" resetKey="first">
@@ -179,13 +189,7 @@ describe("ErrorBoundary", () => {
 		});
 
 		it("draws a child that does not throw as it is, and does not remount it when the key changes", () => {
-			const mounted = vi.fn();
-			function Probe() {
-				useEffect(() => {
-					mounted();
-				}, []);
-				return <p>steady</p>;
-			}
+			mounted.mockClear();
 			const view = render(
 				<ErrorBoundary title="Skills" id="skills" resetKey="first">
 					<Probe />

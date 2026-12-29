@@ -1158,8 +1158,10 @@ describe("App", () => {
 					load={async () => PAYLOAD}
 				/>,
 			);
-			const card = await screen.findByRole("region", { name: "Daily Cost" });
-			const alert = await within(card).findByRole("alert");
+			// The drawer asks for its list once it is open, and throws when the answer arrives.
+			const alert = await screen.findByRole("alert");
+			const card = screen.getByRole("region", { name: "Daily Cost" });
+			expect(within(card).getByRole("alert")).toBe(alert);
 			expect(alert.textContent).toContain(MESSAGE);
 			expect(
 				within(screen.getByRole("region", { name: "Skills" })).getByRole(

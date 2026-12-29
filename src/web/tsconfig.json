@@ -6,8 +6,9 @@
 	// emits a .tsx file into dist/. `yarn typecheck` runs this config alongside the other two.
 	//
 	// The files outside this directory the page imports are src/usage-payload.ts (the data
-	// route's wire contract), src/usage-window.ts (the time-window choice) and src/usage-source.ts
-	// (the source choice) - all deliberately import-free so pulling them in drags nothing Node-only into this program.
+	// route's wire contract), src/usage-window.ts (the time-window choice), src/usage-source.ts
+	// (the source choice) and src/price-overrides-starter.ts (an unpriced model's override key and
+	// the starter price-overrides.json) - all deliberately import-free so pulling them in drags nothing Node-only into this program.
 	"extends": "../../tsconfig.json",
 	"compilerOptions": {
 		"lib": ["ES2023", "DOM", "DOM.Iterable"],

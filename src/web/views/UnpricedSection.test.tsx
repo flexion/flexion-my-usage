@@ -2,6 +2,7 @@
 import { cleanup, render, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
 import type { UnpricedModel } from "../../usage-payload";
+import { expectNoAxeViolations } from "../a11y.fixtures.js";
 import { UnpricedSection } from "./UnpricedSection";
 
 afterEach(cleanup);
@@ -22,16 +23,16 @@ describe("UnpricedSection", () => {
 		]);
 		expect(screen.getByRole("heading", { name: "Needs pricing" })).toBeTruthy();
 		const rows = screen.getAllByRole("row").slice(1);
-		expect(
-			rows.map((row) =>
-				within(row)
-					.getAllByRole("cell")
-					.map((cell) => cell.textContent),
-			),
-		).toEqual([
-			["mid-model", "9.0k"],
-			["zeta-model", "420"],
-			["alpha-model", "1.50M"],
+		const cells = rows.map((row) => within(row).getAllByRole("cell"));
+		expect(cells.map((c) => c[0]?.textContent)).toEqual([
+			expect.stringContaining("mid-model"),
+			expect.stringContaining("zeta-model"),
+			expect.stringContaining("alpha-model"),
+		]);
+		expect(cells.map((c) => c[c.length - 1]?.textContent)).toEqual([
+			"9.0k",
+			"420",
+			"1.50M",
 		]);
 	});
 
@@ -48,10 +49,10 @@ describe("UnpricedSection", () => {
 				{ provider: "a", model: "dup", tokens: 5 },
 				{ provider: "b", model: "dup", tokens: 4 },
 			],
-			(key) => key,
+			(key) => `label of ${key}`,
 		);
-		expect(screen.getByText("a/dup")).toBeTruthy();
-		expect(screen.getByText("b/dup")).toBeTruthy();
+		expect(screen.getByText("label of a/dup")).toBeTruthy();
+		expect(screen.getByText("label of b/dup")).toBeTruthy();
 	});
 
 	it("with nothing unpriced, says every model has a price and shows no table", () => {
@@ -69,5 +70,88 @@ describe("UnpricedSection", () => {
 		expect(
 			screen.getByRole("region", { name: "Needs pricing" }).getAttribute("id"),
 		).toBe("needs-pricing");
+	});
+
+	describe("pricing them with a price-overrides.json", () => {
+		const TWO: UnpricedModel[] = [
+			{ provider: "gateway-a", model: "model-one", tokens: 9_000 },
+			{ provider: "gateway-b", model: 'team/odd"model-two', tokens: 420 },
+		];
+
+		const starterBlock = () =>
+			screen.getByLabelText(/starter/i) as HTMLTextAreaElement;
+
+		it("says that a price-overrides.json beside the cached price table prices them, in USD per million tokens, and points at the README's Price overrides section", () => {
+			renderSection(TWO);
+			const sentence = screen.getByText(/USD per million tokens/i);
+			expect(sentence.textContent).toContain("price-overrides.json");
+			expect(sentence.textContent).toContain("cached price table");
+			expect(sentence.textContent).toContain("README");
+			expect(sentence.textContent).toContain("Price overrides");
+		});
+
+		it("says that a model whose responses used cache tokens needs cacheRead and cacheWrite rates too, which the starter leaves out", () => {
+			renderSection(TWO);
+			const sentence = screen.getByText(/cache tokens/i);
+			expect(sentence.textContent).toContain("cacheRead");
+			expect(sentence.textContent).toContain("cacheWrite");
+			expect(sentence.textContent).toContain("input and output");
+			const entries = Object.values(JSON.parse(starterBlock().value));
+			for (const entry of entries) {
+				expect(Object.keys(entry as object)).toEqual(["input", "output"]);
+			}
+		});
+
+		it("shows each row's override key exactly as the file needs it, as selectable text", () => {
+			renderSection(TWO);
+			const rows = screen.getAllByRole("row").slice(1);
+			const keys = ["gateway-a/model-one", 'gateway-b/team/odd"model-two'];
+			rows.forEach((row, at) => {
+				const key = within(row).getByText(keys[at] as string);
+				expect(key.textContent).toBe(keys[at]);
+				expect(window.getComputedStyle(key).userSelect).not.toBe("none");
+				expect(key.closest("button, input, select")).toBeNull();
+			});
+		});
+
+		it("holds a labelled, read-only starter block of valid JSON with one entry per unpriced model and null rates", () => {
+			renderSection(TWO);
+			const block = starterBlock();
+			expect(block.getAttribute("contenteditable")).toBeNull();
+			expect(block.tagName).toBe("TEXTAREA");
+			expect(block.readOnly).toBe(true);
+			expect(JSON.parse(block.value)).toEqual({
+				"gateway-a/model-one": { input: null, output: null },
+				'gateway-b/team/odd"model-two': { input: null, output: null },
+			});
+			expect(Object.keys(JSON.parse(block.value))).toEqual([
+				"gateway-a/model-one",
+				'gateway-b/team/odd"model-two',
+			]);
+		});
+
+		it("puts the starter block below the table", () => {
+			renderSection(TWO);
+			expect(
+				screen.getByRole("table").compareDocumentPosition(starterBlock()) &
+					Node.DOCUMENT_POSITION_FOLLOWING,
+			).toBeTruthy();
+		});
+
+		it("with everything priced, keeps the one-line message and shows neither the keys nor the block", () => {
+			renderSection([]);
+			expect(
+				screen.getByText("Every model in this window has a published price."),
+			).toBeTruthy();
+			expect(screen.queryByLabelText(/starter/i)).toBeNull();
+			expect(
+				screen.getByRole("region", { name: "Needs pricing" }).textContent,
+			).not.toContain("price-overrides.json");
+		});
+
+		it("has no axe violations with models to price", async () => {
+			const view = renderSection(TWO);
+			await expectNoAxeViolations(view.container);
+		});
 	});
 });

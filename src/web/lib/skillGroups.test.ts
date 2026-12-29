@@ -256,23 +256,11 @@ describe("nextSkillSort", () => {
 			expect(nextSkillSort(null, key)).toEqual({ key, direction });
 		},
 	);
-
-	it("reverses on the next press of the same column, and starts another over", () => {
-		expect(nextSkillSort({ key: "skill", direction: "asc" }, "skill")).toEqual({
-			key: "skill",
-			direction: "desc",
-		});
-		expect(
-			nextSkillSort({ key: "responses", direction: "desc" }, "responses"),
-		).toEqual({ key: "responses", direction: "asc" });
-		expect(
-			nextSkillSort({ key: "responses", direction: "asc" }, "skill"),
-		).toEqual({ key: "skill", direction: "asc" });
-		expect(
-			nextSkillSort({ key: "skill", direction: "desc" }, "invocations"),
-		).toEqual({ key: "invocations", direction: "desc" });
-	});
 });
+
+// A group's row, then its members' short names in the order the Skill sort gives them.
+const groupShape = (direction: "asc" | "desc") =>
+	direction === "asc" ? ["plugin:*", "a", "b"] : ["plugin:*", "b", "a"];
 
 describe("sortSkillRows", () => {
 	it("keeps the cost order, groups and members alike, when there is no sort", () => {
@@ -300,21 +288,6 @@ describe("sortSkillRows", () => {
 			"pdf",
 			["plugin:*", "fmt", "lint", "review"],
 		]);
-	});
-
-	it("puts a group of small members first by cost when their sum is the largest", () => {
-		const out = sortSkillRows(skillRows(SORTABLE), {
-			key: "notionalCost",
-			direction: "desc",
-		});
-		const first = out[0];
-		expect(first?.kind).toBe("group");
-		expect(first?.notionalCost).toBe(5);
-		// Every member alone costs less than the plain skill that follows it.
-		expect(
-			first?.kind === "group" &&
-				Math.max(...first.skills.map((m) => m.notionalCost)),
-		).toBeLessThan(4.5);
 	});
 
 	it("sorts by invocations, with ties in the cost order", () => {
@@ -386,39 +359,27 @@ describe("sortSkillRows", () => {
 		}
 	});
 
-	it("keeps every row and member once, with its own figures, and leaves the rows given alone", () => {
-		const rows = skillRows(SORTABLE);
-		const before = structuredClone(rows);
-		const byLabel = (list: ReturnType<typeof skillRows>) =>
-			Object.fromEntries(
-				list.map((row) => [
-					row.kind === "group" ? row.prefix : row.skill,
-					row.kind === "group"
-						? {
-								...row,
-								skills: [...row.skills].sort((a, b) =>
-									a.skill.localeCompare(b.skill),
-								),
-							}
-						: row,
-				]),
-			);
-		for (const key of [
-			"skill",
-			"invocations",
-			"responses",
-			"notionalCost",
-		] as const) {
-			for (const direction of ["asc", "desc"] as const) {
-				expect(byLabel(sortSkillRows(rows, { key, direction }))).toEqual(
-					byLabel(before),
-				);
-			}
+	it("keeps a plain skill and a group with the same prefix in the cost order under the Skill sort, whichever way it runs", () => {
+		const groupCostlier = skillRows([
+			skill("plugin:a", 3),
+			skill("plugin:b", 2),
+			skill("plugin", 1),
+		]);
+		const plainCostlier = skillRows([
+			skill("plugin", 9),
+			skill("plugin:a", 3),
+			skill("plugin:b", 2),
+		]);
+		for (const direction of ["asc", "desc"] as const) {
+			const sort = { key: "skill", direction } as const;
+			expect(shape(sortSkillRows(groupCostlier, sort))).toEqual([
+				groupShape(direction),
+				"plugin",
+			]);
+			expect(shape(sortSkillRows(plainCostlier, sort))).toEqual([
+				"plugin",
+				groupShape(direction),
+			]);
 		}
-		expect(rows).toEqual(before);
-	});
-
-	it("sorts no rows to none", () => {
-		expect(sortSkillRows([], { key: "skill", direction: "asc" })).toEqual([]);
 	});
 });

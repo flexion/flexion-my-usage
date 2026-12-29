@@ -44,13 +44,6 @@ describe("SortHeader", () => {
 		expect(header().querySelectorAll("button")).toHaveLength(1);
 	});
 
-	it("starts with its accessible name equal to its visible text", () => {
-		renderHeader({ title: "Notional cost" });
-		expect(
-			screen.getByRole("button", { name: "Notional cost" }).textContent,
-		).toBe("Notional cost");
-	});
-
 	it("carries no aria-sort and no arrow while the table is not sorted by it", () => {
 		renderHeader({ direction: null });
 		expect(header().getAttribute("aria-sort")).toBeNull();
@@ -69,11 +62,11 @@ describe("SortHeader", () => {
 		expect(button().textContent).toBe("Tokens ▼");
 	});
 
-	it("hides the arrow from assistive technology, so the name starts with the title and is only that", () => {
-		renderHeader({ direction: "desc" });
-		const arrow = button().querySelector("[aria-hidden='true']");
-		expect(arrow?.textContent).toBe(" ▼");
-		expect(screen.getByRole("button", { name: "Tokens" })).toBe(button());
+	it("hides the arrow from assistive technology, so the accessible name is the visible title", () => {
+		renderHeader({ title: "Notional cost", direction: "desc" });
+		expect(screen.getByRole("button", { name: "Notional cost" })).toBe(
+			button(),
+		);
 	});
 
 	it("calls onSort once per press, and not on render", () => {

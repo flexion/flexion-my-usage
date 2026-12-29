@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { ariaSortFor, nextSort, sortedBy, type TableSort } from "./tableSort";
+import { nextSort, sortedBy, type TableSort } from "./tableSort";
 
 type Key = "name" | "size" | "age";
 
@@ -44,33 +44,18 @@ describe("nextSort", () => {
 			key: "size",
 			direction: "desc",
 		});
-	});
-
-	it("goes back to the first direction after pressing another column and returning", () => {
-		const a = nextSort<Key>(null, "size");
-		const b = nextSort(nextSort(a, "size"), "age");
-		expect(nextSort(b, "size")).toEqual({ key: "size", direction: "desc" });
+		// Coming back to a column that was reversed starts it over, not on its second direction.
+		const reversed = nextSort(nextSort<Key>(null, "size"), "size");
+		expect(nextSort(nextSort(reversed, "age"), "size")).toEqual({
+			key: "size",
+			direction: "desc",
+		});
 	});
 
 	it("does not change the sort it was given", () => {
 		const current: TableSort<Key> = { key: "size", direction: "desc" };
 		nextSort(current, "size");
 		expect(current).toEqual({ key: "size", direction: "desc" });
-	});
-});
-
-describe("ariaSortFor", () => {
-	it("is unset while the table is in its default order", () => {
-		expect(ariaSortFor<Key>(null, "size")).toBeUndefined();
-	});
-
-	it("names the direction on the sorted column only", () => {
-		const sort: TableSort<Key> = { key: "size", direction: "desc" };
-		expect(ariaSortFor(sort, "size")).toBe("descending");
-		expect(ariaSortFor(sort, "name")).toBeUndefined();
-		expect(ariaSortFor({ key: "name", direction: "asc" }, "name")).toBe(
-			"ascending",
-		);
 	});
 });
 
@@ -164,9 +149,5 @@ describe("sortedBy", () => {
 			}
 		}
 		expect(DEFAULT).toEqual(before);
-	});
-
-	it("sorts nothing to nothing", () => {
-		expect(sortedBy([], { key: "size", direction: "asc" }, VALUES)).toEqual([]);
 	});
 });

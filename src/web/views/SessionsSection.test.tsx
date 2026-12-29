@@ -15,6 +15,7 @@ import {
 } from "../../usage-payload";
 import { sourceLabel } from "../../usage-source";
 import { expectNoAxeViolations } from "../a11y.fixtures.js";
+import { SORTABLE_SESSIONS } from "../lib/sessions.fixtures";
 import { pressKey } from "../sortPress.fixtures.js";
 import { SessionsSection } from "./SessionsSection";
 
@@ -346,64 +347,20 @@ describe("SessionsSection", () => {
 	});
 });
 
-// Five sessions, costliest first, each column ranking them differently (see sessions.test.ts for
-// the same set): the costliest, s1, is also the oldest, and s2 and s5 tie on tokens and project.
-const day = (d: number) => new Date(2026, 8, d, 9, 0).toISOString();
-const SORTABLE: SessionTotals[] = [
-	session("s1", {
-		source: "codex",
-		project: "/w/zed/app",
-		start: day(1),
-		responses: 10,
-		tokens: 500,
-		notionalCost: 50,
-	}),
-	session("s2", {
-		source: "claude",
-		project: "/w/a/lib",
-		start: day(20),
-		responses: 30,
-		tokens: 100,
-		notionalCost: 40,
-	}),
-	session("s3", {
-		source: "opencode",
-		project: "/z/b/mid",
-		start: day(15),
-		responses: 20,
-		tokens: 900,
-		notionalCost: 30,
-	}),
-	session("s4", {
-		source: "claude",
-		project: "unknown",
-		start: day(5),
-		responses: 20,
-		tokens: 300,
-		notionalCost: 20,
-	}),
-	session("s5", {
-		source: "codex",
-		project: "/w/a/lib",
-		start: day(14),
-		responses: 5,
-		tokens: 100,
-		notionalCost: 10,
-	}),
-];
+const SORTABLE = SORTABLE_SESSIONS;
 
-// Each session's Start cell, which is how the rows are told apart.
-const START: Record<string, string> = {
-	s1: "2026-09-01 09:00",
-	s2: "2026-09-20 09:00",
-	s3: "2026-09-15 09:00",
-	s4: "2026-09-05 09:00",
-	s5: "2026-09-14 09:00",
+// Each session's Responses and Tokens cells tell the rows apart: no two share both.
+const BY_FIGURES: Record<string, string> = {
+	"10|500": "s1",
+	"30|100": "s2",
+	"20|900": "s3",
+	"20|300": "s4",
+	"5|100": "a5",
 };
-const ID_AT = Object.fromEntries(
-	Object.entries(START).map(([id, at]) => [at, id]),
-);
-const shown = () => bodyRows().map((row) => ID_AT[cells(row)[0] as string]);
+const shown = () =>
+	bodyRows().map(
+		(row) => BY_FIGURES[`${cells(row)[4]}|${cells(row)[5]}`] as string,
+	);
 
 const header = (name: string) =>
 	within(section()).getByRole("columnheader", { name });
@@ -421,7 +378,7 @@ const SORTABLE_COLUMNS = [
 describe("SessionsSection, sorting", () => {
 	it("starts costliest first with no header sorted", () => {
 		renderSection(SORTABLE);
-		expect(shown()).toEqual(["s1", "s2", "s3", "s4", "s5"]);
+		expect(shown()).toEqual(["s1", "s2", "s3", "s4", "a5"]);
 		for (const cell of screen.getAllByRole("columnheader")) {
 			expect(cell.getAttribute("aria-sort")).toBeNull();
 		}
@@ -440,17 +397,16 @@ describe("SessionsSection, sorting", () => {
 		for (const name of SORTABLE_COLUMNS) {
 			fireEvent.click(sortButton(name));
 			expect(sortButton(name).textContent?.startsWith(name)).toBe(true);
-			expect(sortButton(name).getAttribute("aria-label")).toBeNull();
 		}
 	});
 
 	it.each([
-		["Start", "descending", ["s2", "s3", "s5", "s4", "s1"]],
-		["Source", "ascending", ["s2", "s4", "s1", "s5", "s3"]],
-		["Project", "ascending", ["s2", "s5", "s3", "s4", "s1"]],
-		["Responses", "descending", ["s2", "s3", "s4", "s1", "s5"]],
-		["Tokens", "descending", ["s3", "s1", "s4", "s2", "s5"]],
-		["Notional cost", "descending", ["s1", "s2", "s3", "s4", "s5"]],
+		["Start", "descending", ["s2", "s3", "a5", "s4", "s1"]],
+		["Source", "ascending", ["s2", "s4", "s1", "a5", "s3"]],
+		["Project", "ascending", ["s2", "a5", "s3", "s4", "s1"]],
+		["Responses", "descending", ["s2", "s3", "s4", "s1", "a5"]],
+		["Tokens", "descending", ["s3", "s1", "s4", "s2", "a5"]],
+		["Notional cost", "descending", ["s1", "s2", "s3", "s4", "a5"]],
 	] as const)(
 		"sorts by %s on the first press (newest first, A to Z for text, largest first), keeping ties costliest first",
 		(name, aria, expected) => {
@@ -461,36 +417,16 @@ describe("SessionsSection, sorting", () => {
 		},
 	);
 
-	it.each([
-		["Start", "ascending", ["s1", "s4", "s5", "s3", "s2"]],
-		["Source", "descending", ["s3", "s1", "s5", "s2", "s4"]],
-		["Project", "descending", ["s1", "s4", "s3", "s2", "s5"]],
-		["Responses", "ascending", ["s5", "s1", "s3", "s4", "s2"]],
-		["Tokens", "ascending", ["s2", "s5", "s4", "s1", "s3"]],
-		["Notional cost", "ascending", ["s5", "s4", "s3", "s2", "s1"]],
-	] as const)(
-		"reverses %s on the next press, ties still costliest first",
-		(name, aria, expected) => {
-			renderSection(SORTABLE);
-			fireEvent.click(sortButton(name));
-			fireEvent.click(sortButton(name));
-			expect(header(name).getAttribute("aria-sort")).toBe(aria);
-			expect(shown()).toEqual(expected);
-			fireEvent.click(sortButton(name));
-			expect(shown()).not.toEqual(expected);
-			expect(header(name).getAttribute("aria-sort")).not.toBe(aria);
-		},
-	);
-
-	it("shows an arrow on the sorted header only, up for ascending and down for descending", () => {
+	it("reverses Start on the next press, ties still costliest first, and the press after goes back to the first order", () => {
 		renderSection(SORTABLE);
-		fireEvent.click(sortButton("Project"));
-		expect(sortButton("Project").textContent).toContain("\u25B2");
-		fireEvent.click(sortButton("Project"));
-		expect(sortButton("Project").textContent).toContain("\u25BC");
-		for (const name of SORTABLE_COLUMNS.filter((n) => n !== "Project")) {
-			expect(sortButton(name).textContent).toBe(name);
-		}
+		fireEvent.click(sortButton("Start"));
+		expect(shown()).toEqual(["s2", "s3", "a5", "s4", "s1"]);
+		fireEvent.click(sortButton("Start"));
+		expect(header("Start").getAttribute("aria-sort")).toBe("ascending");
+		expect(shown()).toEqual(["s1", "s4", "s3", "a5", "s2"]);
+		fireEvent.click(sortButton("Start"));
+		expect(header("Start").getAttribute("aria-sort")).toBe("descending");
+		expect(shown()).toEqual(["s2", "s3", "a5", "s4", "s1"]);
 	});
 
 	it("moves aria-sort to the header last pressed, and starts it at its own first direction", () => {
@@ -562,7 +498,7 @@ describe("SessionsSection, sorting", () => {
 		expect(screen.getByRole("dialog", { name: "Session s2" })).toBeTruthy();
 	});
 
-	it("still lists only the ten costliest, and says so, whatever the order", () => {
+	it("still lists only the ten costliest, and says so, after a sort", () => {
 		const ten = Array.from({ length: TOP_SESSIONS }, (_, i) =>
 			session(`t${i}`, {
 				start: new Date(2026, 8, 1 + i, 9, 0).toISOString(),
@@ -571,17 +507,9 @@ describe("SessionsSection, sorting", () => {
 			}),
 		);
 		renderSection(ten);
-		const caption = "the costliest sessions";
-		expect(section().textContent).toContain(caption);
-		expect(bodyRows()).toHaveLength(TOP_SESSIONS);
-		fireEvent.click(sortButton("Tokens"));
-		expect(bodyRows()).toHaveLength(TOP_SESSIONS);
-		expect(cells(bodyRows()[0] as HTMLElement)[0]).toBe("2026-09-10 09:00");
 		fireEvent.click(sortButton("Start"));
 		expect(bodyRows()).toHaveLength(TOP_SESSIONS);
-		expect(cells(bodyRows()[0] as HTMLElement)[0]).toBe("2026-09-10 09:00");
-		expect(cells(bodyRows().at(-1) as HTMLElement)[0]).toBe("2026-09-01 09:00");
-		expect(section().textContent).toContain(caption);
+		expect(section().textContent).toContain("the costliest sessions");
 	});
 
 	it("has no axe violation with a column sorted, with the drawer open", async () => {

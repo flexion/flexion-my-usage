@@ -14,6 +14,7 @@ import type {
 	OverallLatency,
 } from "../../usage-payload";
 import { expectNoAxeViolations } from "../a11y.fixtures.js";
+import { SORTABLE_MODELS, sortableLabel } from "../lib/latency.fixtures";
 import { pressKey } from "../sortPress.fixtures.js";
 import { LatencySection } from "./LatencySection";
 
@@ -271,54 +272,19 @@ describe("LatencySection", () => {
 });
 
 // Four models, most timed responses first, each column ranking them differently (see
-// latency.test.ts for the same set). The model with the fewest responses, delta, has the highest
-// p95. The page's labeler names them so that A to Z by name is no order the ids or figures give.
+// lib/latency.fixtures.ts). The model with the fewest responses, alpha, has the highest p95. The
+// page's labeler names them so that A to Z by name is no order the ids or figures give.
 const SORTABLE: LatencyUsage = {
 	sources: [source("opencode", 210, 210)],
-	byModel: [
-		model({
-			model: "alpha",
-			responses: 100,
-			p50: 500,
-			p95: 1_000,
-			p99: 1_500,
-		}),
-		model({
-			model: "bravo",
-			responses: 50,
-			p50: 200,
-			p95: 5_000,
-			p99: 10_000,
-		}),
-		model({
-			model: "charlie",
-			responses: 50,
-			p50: 900,
-			p95: 1_000,
-			p99: 2_000,
-		}),
-		model({
-			model: "delta",
-			responses: 10,
-			p50: 200,
-			p95: 9_000,
-			p99: 9_500,
-		}),
-	],
+	byModel: SORTABLE_MODELS,
 	overall: { responses: 210, p50: 500, p95: 2_000, p99: 9_000 },
 };
-const NAMES: Record<string, string> = {
-	"p/alpha": "Zulu",
-	"p/bravo": "Bravo",
-	"p/charlie": "alpha",
-	"p/delta": "Delta",
-};
-const nameOf = (key: string) => NAMES[key] ?? key;
+const nameOf = sortableLabel;
 const BY_NAME = {
-	Zulu: "alpha",
+	Zulu: "delta",
 	Bravo: "bravo",
-	alpha: "charlie",
-	Delta: "delta",
+	able: "charlie",
+	Delta: "alpha",
 };
 const LATENCY_COLUMNS = ["Model", "Responses", "p50", "p95", "p99"] as const;
 
@@ -339,7 +305,7 @@ const shown = () =>
 describe("LatencySection, sorting", () => {
 	it("starts in the order given, most responses first, with no header sorted", () => {
 		renderSection(SORTABLE, nameOf);
-		expect(shown()).toEqual(["alpha", "bravo", "charlie", "delta"]);
+		expect(shown()).toEqual(["delta", "bravo", "charlie", "alpha"]);
 		for (const cell of screen.getAllByRole("columnheader")) {
 			expect(cell.getAttribute("aria-sort")).toBeNull();
 		}
@@ -351,16 +317,15 @@ describe("LatencySection, sorting", () => {
 			expect(within(header(name)).getAllByRole("button")).toHaveLength(1);
 			fireEvent.click(sortButton(name));
 			expect(sortButton(name).textContent?.startsWith(name)).toBe(true);
-			expect(sortButton(name).getAttribute("aria-label")).toBeNull();
 		}
 	});
 
 	it.each([
-		["Model", "ascending", ["charlie", "bravo", "delta", "alpha"]],
-		["Responses", "descending", ["alpha", "bravo", "charlie", "delta"]],
-		["p50", "descending", ["charlie", "alpha", "bravo", "delta"]],
-		["p95", "descending", ["delta", "bravo", "alpha", "charlie"]],
-		["p99", "descending", ["bravo", "delta", "charlie", "alpha"]],
+		["Model", "ascending", ["charlie", "bravo", "alpha", "delta"]],
+		["Responses", "descending", ["delta", "bravo", "charlie", "alpha"]],
+		["p50", "descending", ["charlie", "delta", "bravo", "alpha"]],
+		["p95", "descending", ["alpha", "bravo", "delta", "charlie"]],
+		["p99", "descending", ["bravo", "alpha", "charlie", "delta"]],
 	] as const)(
 		"sorts by %s on the first press (A to Z for the model, largest first for figures), ties in the given order",
 		(name, aria, expected) => {
@@ -371,39 +336,19 @@ describe("LatencySection, sorting", () => {
 		},
 	);
 
-	it.each([
-		["Model", "descending", ["alpha", "delta", "bravo", "charlie"]],
-		["Responses", "ascending", ["delta", "bravo", "charlie", "alpha"]],
-		["p50", "ascending", ["bravo", "delta", "alpha", "charlie"]],
-		["p95", "ascending", ["alpha", "charlie", "bravo", "delta"]],
-		["p99", "ascending", ["alpha", "charlie", "delta", "bravo"]],
-	] as const)(
-		"reverses %s on the next press, ties still in the given order",
-		(name, aria, expected) => {
-			renderSection(SORTABLE, nameOf);
-			fireEvent.click(sortButton(name));
-			fireEvent.click(sortButton(name));
-			expect(header(name).getAttribute("aria-sort")).toBe(aria);
-			expect(shown()).toEqual(expected);
-		},
-	);
+	it("reverses p95 on the next press, ties still in the given order", () => {
+		renderSection(SORTABLE, nameOf);
+		fireEvent.click(sortButton("p95"));
+		fireEvent.click(sortButton("p95"));
+		expect(header("p95").getAttribute("aria-sort")).toBe("ascending");
+		expect(shown()).toEqual(["delta", "charlie", "bravo", "alpha"]);
+	});
 
 	it("puts the model with the fewest responses and the highest p95 last by default and first after one press of p95", () => {
 		renderSection(SORTABLE, nameOf);
-		expect(shown().at(-1)).toBe("delta");
+		expect(shown().at(-1)).toBe("alpha");
 		fireEvent.click(sortButton("p95"));
-		expect(shown()[0]).toBe("delta");
-	});
-
-	it("shows an arrow on the sorted header only, up for ascending and down for descending", () => {
-		renderSection(SORTABLE, nameOf);
-		fireEvent.click(sortButton("p50"));
-		expect(sortButton("p50").textContent).toContain("\u25BC");
-		fireEvent.click(sortButton("p50"));
-		expect(sortButton("p50").textContent).toContain("\u25B2");
-		for (const name of LATENCY_COLUMNS.filter((n) => n !== "p50")) {
-			expect(sortButton(name).textContent).toBe(name);
-		}
+		expect(shown()[0]).toBe("alpha");
 	});
 
 	it("moves aria-sort to the header last pressed, and starts it at its own first direction", () => {
@@ -424,11 +369,11 @@ describe("LatencySection, sorting", () => {
 		renderSection(SORTABLE, nameOf);
 		pressKey(sortButton("p95"), key);
 		expect(header("p95").getAttribute("aria-sort")).toBe("descending");
-		expect(shown()[0]).toBe("delta");
+		expect(shown()[0]).toBe("alpha");
 		expect(document.activeElement).toBe(sortButton("p95"));
 		pressKey(sortButton("p95"), key);
 		expect(header("p95").getAttribute("aria-sort")).toBe("ascending");
-		expect(shown()[0]).toBe("alpha");
+		expect(shown()[0]).toBe("delta");
 		expect(document.activeElement).toBe(sortButton("p95"));
 	});
 

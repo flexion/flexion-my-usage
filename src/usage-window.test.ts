@@ -8,13 +8,16 @@ import {
 	selectionFromSearch,
 	selectionLabel,
 	type UsageWindow,
+	WINDOW_OPTIONS,
 	windowDayCount,
+	windowLabel,
 	windowSearch,
 	windowSpan,
 } from "./usage-window.js";
 
 describe("parseWindow", () => {
 	it.each([
+		["today", "today"],
 		["7d", "7d"],
 		["30d", "30d"],
 		["90d", "90d"],
@@ -39,6 +42,18 @@ describe("parseWindow", () => {
 	});
 });
 
+describe("WINDOW_OPTIONS", () => {
+	it("lists Today first, then the rolling windows and Month to date", () => {
+		expect(WINDOW_OPTIONS.map((o) => [o.value, o.label])).toEqual([
+			["today", "Today"],
+			["7d", "7 days"],
+			["30d", "30 days"],
+			["90d", "90 days"],
+			["mtd", "Month to date"],
+		]);
+	});
+});
+
 describe("windowDayCount", () => {
 	// Pinned to a zone that is behind UTC in winter, so a count taken from UTC dates instead of
 	// local ones disagrees with the local calendar for the late-evening case below (on a UTC runner
@@ -58,6 +73,13 @@ describe("windowDayCount", () => {
 
 	// A function, not a value: built inside each test, after beforeEach has set TZ.
 	const midMonth = () => new Date(2026, 2, 15, 12);
+
+	it("today is one day whatever the date or the hour", () => {
+		expect(windowDayCount("today", midMonth())).toBe(1);
+		expect(windowDayCount("today", new Date(2026, 2, 1, 0, 5))).toBe(1);
+		expect(windowDayCount("today", new Date(2026, 0, 31, 23, 55))).toBe(1);
+		expect(windowDayCount("today", new Date(2026, 11, 31, 12))).toBe(1);
+	});
 
 	it("rolling windows are their own length, whatever the date", () => {
 		expect(windowDayCount("7d", midMonth())).toBe(7);
@@ -82,6 +104,7 @@ describe("selectionFromSearch: the fixed windows", () => {
 	const chose = (selection: UsageWindow) => ({ ok: true, selection });
 
 	it("reads the window query parameter, ignoring the rest", () => {
+		expect(read("?window=today")).toEqual(chose("today"));
 		expect(read("?window=7d")).toEqual(chose("7d"));
 		expect(read("?a=1&window=mtd&b=2")).toEqual(chose("mtd"));
 	});
@@ -97,7 +120,23 @@ describe("selectionFromSearch: the fixed windows", () => {
 	});
 });
 
+describe("windowLabel", () => {
+	it("names Today as the sub-lines say it", () => {
+		expect(windowLabel("today")).toBe("Today");
+		expect(windowLabel("7d")).toBe("Last 7 days");
+	});
+});
+
 describe("windowSearch", () => {
+	it("round-trips Today through the address", () => {
+		const search = windowSearch("?a=1", "today");
+		expect(search).toBe("?a=1&window=today");
+		expect(selectionFromSearch(search, new Date(2026, 2, 15, 12))).toEqual({
+			ok: true,
+			selection: "today",
+		});
+	});
+
 	it("sets the window, keeping other parameters", () => {
 		expect(windowSearch("", "7d")).toBe("?window=7d");
 		expect(windowSearch("?a=1", "90d")).toBe("?a=1&window=90d");
@@ -148,6 +187,20 @@ describe("previousWindowEnd", () => {
 		expect(dayOf(previousWindowEnd(new Date(2026, 0, 5, 12), 5))).toEqual([
 			2025, 12, 31,
 		]);
+	});
+
+	it("for the one day of Today, is yesterday: across a month end, a year end and a daylight-saving change", () => {
+		const before = (now: Date) =>
+			dayOf(previousWindowEnd(now, windowDayCount("today", now)));
+		expect(before(new Date(2026, 2, 15, 12))).toEqual([2026, 3, 14]);
+		expect(before(new Date(2026, 2, 1, 0, 5))).toEqual([2026, 2, 28]);
+		expect(before(new Date(2026, 0, 1, 23, 55))).toEqual([2025, 12, 31]);
+		// New York springs forward on 8 March 2026 (a 23-hour day) and falls back on 1 November
+		// (a 25-hour one): yesterday is still the day before, early or late.
+		expect(before(new Date(2026, 2, 9, 0, 5))).toEqual([2026, 3, 8]);
+		expect(before(new Date(2026, 2, 8, 23, 55))).toEqual([2026, 3, 7]);
+		expect(before(new Date(2026, 10, 2, 0, 5))).toEqual([2026, 11, 1]);
+		expect(before(new Date(2026, 10, 1, 23, 55))).toEqual([2026, 10, 31]);
 	});
 
 	it("goes by calendar days across a daylight-saving change, whatever the hour", () => {

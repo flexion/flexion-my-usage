@@ -231,8 +231,7 @@ describe("LatencySection", () => {
 			});
 			const table = screen.getByRole("table");
 			expect(
-				tile.compareDocumentPosition(table) &
-					Node.DOCUMENT_POSITION_FOLLOWING,
+				tile.compareDocumentPosition(table) & Node.DOCUMENT_POSITION_FOLLOWING,
 			).toBeTruthy();
 		});
 

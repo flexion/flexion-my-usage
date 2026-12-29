@@ -1312,7 +1312,9 @@ describe("aggregateLatency", () => {
 		});
 
 		it("is null, not zeros, when responses exist but none is timed", () => {
-			expect(latency([pricedRow(), pricedRow({ source: "other" })]).overall).toBeNull();
+			expect(
+				latency([pricedRow(), pricedRow({ source: "other" })]).overall,
+			).toBeNull();
 		});
 
 		it("covers the same window as the daily buckets", () => {
@@ -1330,13 +1332,22 @@ describe("aggregateLatency", () => {
 
 		it("is the same whatever order the rows come in", () => {
 			const rows = [7, 1, 9, 3, 5, 2, 8].map((s, i) =>
-				timed(s * 1_000, { model: i % 3 === 0 ? "a" : i % 3 === 1 ? "b" : "c" }),
+				timed(s * 1_000, {
+					model: i % 3 === 0 ? "a" : i % 3 === 1 ? "b" : "c",
+				}),
 			);
 			const forward = latency(rows).overall;
 			expect(latency([...rows].reverse()).overall).toEqual(forward);
 			expect(
-				latency([rows[3], rows[0], rows[6], rows[1], rows[5], rows[2], rows[4]] as PricedRow[])
-					.overall,
+				latency([
+					rows[3],
+					rows[0],
+					rows[6],
+					rows[1],
+					rows[5],
+					rows[2],
+					rows[4],
+				] as PricedRow[]).overall,
 			).toEqual(forward);
 			expect(forward?.p50).toBe(5_000);
 		});
@@ -2033,7 +2044,12 @@ describe("aggregateWindow", () => {
 				.sort((a, b) => a - b);
 		const claude = durations((r) => r.source === "claude");
 		const everyone = durations(() => true);
-		const got = aggregateWindow(tabulate(rows), WINDOW, NOW(), "claude").latency;
+		const got = aggregateWindow(
+			tabulate(rows),
+			WINDOW,
+			NOW(),
+			"claude",
+		).latency;
 		const all = aggregateWindow(tabulate(rows), WINDOW, NOW(), null).latency;
 		expect(got.overall?.responses).toBe(claude.length);
 		expect(got.overall?.p50).toBeCloseTo(percentile(claude, 0.5), 6);

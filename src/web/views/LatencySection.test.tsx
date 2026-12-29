@@ -20,9 +20,16 @@ import {
 	sortableLabel,
 } from "../lib/latency.fixtures.js";
 import { pressKey } from "../sortPress.fixtures.js";
+import {
+	DESKTOP,
+	PHONE,
+	restoreScreenWidth,
+	setScreenWidth,
+} from "../screenWidth.fixtures.js";
 import { LatencySection } from "./LatencySection";
 
 afterEach(cleanup);
+afterEach(restoreScreenWidth);
 
 const bareId = (key: string) => key.slice(key.indexOf("/") + 1);
 
@@ -389,5 +396,43 @@ describe("LatencySection, sorting", () => {
 		await expectNoAxeViolations(container);
 		fireEvent.click(sortButton("Model"));
 		await expectNoAxeViolations(container);
+	}, 20_000);
+});
+
+describe("LatencySection, narrow screens", () => {
+	const scroller = () =>
+		screen.getByRole("region", {
+			name: "Response latency by model, scrollable",
+		});
+
+	it("sits its table in a sideways scroller named for the table", () => {
+		renderSection({ byModel: [model({ model: "alpha" })], sources: [] });
+		expect(scroller().style.overflowX).toBe("auto");
+		expect(
+			within(scroller()).getByRole("table", {
+				name: "Response latency by model",
+			}),
+		).toBeTruthy();
+	});
+
+	it.each([
+		["a phone's", "0", PHONE],
+		["a desktop's", null, DESKTOP],
+	])(
+		"%s width makes the scroller's tab stop %s",
+		(_screen, width, tabindex) => {
+			setScreenWidth(width);
+			renderSection({ byModel: [model({ model: "alpha" })], sources: [] });
+			expect(scroller().getAttribute("tabindex")).toBe(tabindex);
+		},
+	);
+
+	it("has no axe violation on a phone, with the scroller a tab stop", async () => {
+		setScreenWidth(PHONE);
+		const view = renderSection({
+			byModel: [model({ model: "alpha" })],
+			sources: [],
+		});
+		await expectNoAxeViolations(view.container);
 	}, 20_000);
 });

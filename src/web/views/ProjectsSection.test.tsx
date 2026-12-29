@@ -16,9 +16,16 @@ import {
 	unlikeRankings,
 } from "../lib/projects.fixtures.js";
 import { pressKey } from "../sortPress.fixtures.js";
+import {
+	DESKTOP,
+	PHONE,
+	restoreScreenWidth,
+	setScreenWidth,
+} from "../screenWidth.fixtures.js";
 import { ProjectsSection } from "./ProjectsSection";
 
 afterEach(cleanup);
+afterEach(restoreScreenWidth);
 
 const total = (
 	project: string,
@@ -459,6 +466,37 @@ describe("ProjectsSection, accessibility", () => {
 		await expectNoAxeViolations(view.container);
 		fireEvent.click(showAll());
 		fireEvent.click(sortButton("Tokens"));
+		await expectNoAxeViolations(view.container);
+	}, 20_000);
+});
+
+describe("ProjectsSection, narrow screens", () => {
+	const scroller = () =>
+		screen.getByRole("region", { name: "Usage by project, scrollable" });
+
+	it("sits its table in a sideways scroller named for the table", () => {
+		renderSection(twelve());
+		expect(scroller().style.overflowX).toBe("auto");
+		expect(
+			within(scroller()).getByRole("table", { name: "Usage by project" }),
+		).toBeTruthy();
+	});
+
+	it.each([
+		["a phone's", "0", PHONE],
+		["a desktop's", null, DESKTOP],
+	])(
+		"%s width makes the scroller's tab stop %s",
+		(_screen, width, tabindex) => {
+			setScreenWidth(width);
+			renderSection(twelve());
+			expect(scroller().getAttribute("tabindex")).toBe(tabindex);
+		},
+	);
+
+	it("has no axe violation on a phone, with the scroller a tab stop", async () => {
+		setScreenWidth(PHONE);
+		const view = renderSection(twelve());
 		await expectNoAxeViolations(view.container);
 	}, 20_000);
 });

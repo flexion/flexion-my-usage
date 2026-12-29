@@ -3,9 +3,16 @@ import { cleanup, render, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
 import type { UnpricedModel } from "../../usage-payload";
 import { expectNoAxeViolations } from "../a11y.fixtures.js";
+import {
+	DESKTOP,
+	PHONE,
+	restoreScreenWidth,
+	setScreenWidth,
+} from "../screenWidth.fixtures.js";
 import { UnpricedSection } from "./UnpricedSection";
 
 afterEach(cleanup);
+afterEach(restoreScreenWidth);
 
 const bareId = (key: string) => key.slice(key.indexOf("/") + 1);
 
@@ -154,4 +161,35 @@ describe("UnpricedSection", () => {
 			await expectNoAxeViolations(view.container);
 		});
 	});
+});
+
+describe("UnpricedSection, narrow screens", () => {
+	const scroller = () =>
+		screen.getByRole("region", { name: "Models needing a price, scrollable" });
+
+	it("sits its table in a sideways scroller named for the table", () => {
+		renderSection([{ provider: "gw", model: "m", tokens: 10 }]);
+		expect(scroller().style.overflowX).toBe("auto");
+		expect(
+			within(scroller()).getByRole("table", { name: "Models needing a price" }),
+		).toBeTruthy();
+	});
+
+	it.each([
+		["a phone's", "0", PHONE],
+		["a desktop's", null, DESKTOP],
+	])(
+		"%s width makes the scroller's tab stop %s",
+		(_screen, width, tabindex) => {
+			setScreenWidth(width);
+			renderSection([{ provider: "gw", model: "m", tokens: 10 }]);
+			expect(scroller().getAttribute("tabindex")).toBe(tabindex);
+		},
+	);
+
+	it("has no axe violation on a phone, with the scroller a tab stop", async () => {
+		setScreenWidth(PHONE);
+		const view = renderSection([{ provider: "gw", model: "m", tokens: 10 }]);
+		await expectNoAxeViolations(view.container);
+	}, 20_000);
 });

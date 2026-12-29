@@ -245,10 +245,13 @@ function sameWindow(a: WindowSelection, b: WindowSelection): boolean {
 
 function Body({
 	state,
+	selection,
 	source,
 	save,
 }: {
 	state: State;
+	/** The window or range the page is on now, which the ready payload must answer. */
+	selection: WindowSelection;
 	source: string | null;
 	save: (filename: string, text: string) => void;
 }) {
@@ -257,7 +260,7 @@ function Body({
 	// check what the address holds against days that are not the ones it was made for.
 	const stale =
 		state.status === "ready" &&
-		(!sameWindow(state.window, window) || state.source !== source);
+		(!sameWindow(state.window, selection) || state.source !== source);
 	if (state.status === "loading" || stale) {
 		return (
 			<section aria-busy="true" aria-label="Loading usage">
@@ -551,7 +554,7 @@ export function App({
 			<div aria-live="polite" style={VISUALLY_HIDDEN}>
 				{announcement(state)}
 			</div>
-			<Body state={state} source={source} save={save} />
+			<Body state={state} selection={selection} source={source} save={save} />
 		</main>
 	);
 }

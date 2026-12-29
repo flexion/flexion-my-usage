@@ -265,10 +265,17 @@ describe("findModels", () => {
 			]);
 		});
 
-		it("lists a plain row after the families ranked ahead of it, where the table has it", () => {
-			expect(ids("5")).toEqual([
+		it("lists a plain row between the families ranked ahead of it and behind it, where the table has it", () => {
+			// Opus $8, then a lone cohere model $4, then Sonnet $3.50: all three match "c".
+			const rows = [...catalog(), row("cohere", "command-r", 4, 10)];
+			expect(ids("c", rows)).toEqual([
+				"Claude Opus",
+				"anthropic/claude-opus-4-8",
+				"anthropic/claude-opus-4-7",
+				"cohere/command-r",
+				"Claude Sonnet",
 				"anthropic/claude-sonnet-4-5",
-				"openai/gpt-5.1",
+				"anthropic/claude-sonnet-4",
 			]);
 		});
 	});

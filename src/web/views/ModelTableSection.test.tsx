@@ -8,7 +8,7 @@ import {
 	within,
 } from "@testing-library/react";
 import { StrictMode, useState } from "react";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import type {
 	DayBucket,
 	ModelTotals,
@@ -1459,31 +1459,12 @@ describe("the model drawer's Find a model search", () => {
 		},
 	);
 
-	it("lists nothing for an empty field, and 'No model matches' when nothing matches", () => {
-		sectionOf(FIVE_DAYS);
-		openModel(OPUS);
-		expect(field().value).toBe("");
-		expect(matches()).toEqual([]);
-		expect(within(drawer()).queryByText("No model matches")).toBeNull();
-		type("llama");
-		expect(matches()).toEqual([]);
-		expect(within(drawer()).getByText("No model matches")).toBeTruthy();
-	});
-
-	it("reads nothing for text that is only separators, and 'No model matches' only for words nothing has", () => {
+	it("reads nothing for text that is only separators", () => {
 		sectionOf(FIVE_DAYS);
 		openModel(OPUS);
 		type(" - . ");
 		expect(list()).toBeNull();
 		expect(within(drawer()).queryByText("No model matches")).toBeNull();
-	});
-
-	it("opens nothing, and swaps nothing, until a match is pressed", () => {
-		sectionOf(FIVE_DAYS);
-		openModel(OPUS);
-		type("haiku");
-		expect(dialogs()).toEqual([`Model ${OPUS}`]);
-		expect(stat("Cost")).toBe("$7.00");
 	});
 
 	it("pressing a model shows it in the drawer: its heading and figures are its table row's, its chart and its data table its own days", async () => {
@@ -1615,6 +1596,17 @@ describe("the model drawer's Find a model search", () => {
 		expect(detailsButton(OPUS).getAttribute("aria-expanded")).toBe("true");
 	});
 
+	it("leaves focus in the field when the match pressed is the model that is open", () => {
+		sectionOf(FIVE_DAYS);
+		openModel(OPUS);
+		type("opus");
+		const button = match(OPUS);
+		button.focus();
+		fireEvent.click(button);
+		expect(button.isConnected).toBe(false);
+		expect(document.activeElement).toBe(field());
+	});
+
 	it("can switch again and again, each time to the model pressed", () => {
 		sectionOf(FIVE_DAYS);
 		openModel(OPUS);
@@ -1662,13 +1654,6 @@ describe("the model drawer's Find a model search", () => {
 			);
 		});
 
-		it("'4-8 opus' lists the same one", () => {
-			sectionOf(SEARCH_WINDOW);
-			openModel("gpt-5.1");
-			type("4-8 opus");
-			expect(matches()).toEqual(["claude-opus-4-8"]);
-		});
-
 		it("'5 1' lists gpt-5.1, and pressing it shows gpt-5.1's totals", () => {
 			sectionOf(SEARCH_WINDOW);
 			openModel("Claude Opus");
@@ -1694,6 +1679,20 @@ describe("the model drawer's Find a model search", () => {
 	});
 
 	describe("focus after a switch", () => {
+		it("moves focus to the opener without scrolling the page, so the table does not jump back to its row", () => {
+			sectionOf(FIVE_DAYS);
+			const opener = openModel(OPUS);
+			const focus = vi.spyOn(opener, "focus");
+			type("haiku");
+			const button = match(HAIKU);
+			button.focus();
+			fireEvent.click(button);
+			expect(dialogs()).toEqual([`Model ${HAIKU}`]);
+			expect(focus).toHaveBeenCalled();
+			for (const call of focus.mock.calls)
+				expect(call[0]).toEqual({ preventScroll: true });
+		});
+
 		it("Escape closes the drawer and focus is on the row button that opened it first", () => {
 			sectionOf(FIVE_DAYS);
 			const opener = openModel(OPUS);
@@ -1779,6 +1778,8 @@ describe("the model drawer's Find a model search", () => {
 			press(HAIKU);
 			fireEvent.keyDown(document, { key: "Escape" });
 			expect(dialogs()).toEqual([]);
+			// Nothing on the page to return to, so focus is left on the body, not on a removed button.
+			expect(document.activeElement).toBe(document.body);
 		});
 	});
 });

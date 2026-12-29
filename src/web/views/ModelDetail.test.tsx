@@ -949,12 +949,6 @@ describe("ModelDetail", () => {
 			expect(noMatchMessage()).toBeNull();
 		});
 
-		it("lists the model that is open among the matches", () => {
-			open("claude-opus-4-1", [OPUS]);
-			type("opus");
-			expect(matches()).toEqual(["claude-opus-4-1"]);
-		});
-
 		it("reads 'No model matches' when nothing does, and not otherwise", () => {
 			open("claude-opus-4-1", [OPUS]);
 			type("llama");
@@ -1080,13 +1074,20 @@ describe("ModelDetail", () => {
 				expect(onSwitch).toHaveBeenCalledWith("p/claude-sonnet-4-5");
 			});
 
-			it("clears the field when the match is the model already open, which has nothing to switch to", () => {
+			it("clears the field when the match is the model already open, and keeps focus in the field", () => {
 				const onSwitch = vi.fn();
 				open("claude-opus-4-1", [OPUS], WINDOW, () => {}, RATES, onSwitch);
 				type("opus");
-				fireEvent.click(match("claude-opus-4-1"));
+				const button = match("claude-opus-4-1");
+				button.focus();
+				fireEvent.click(button);
+				expect(onSwitch).toHaveBeenCalledTimes(1);
+				expect(onSwitch).toHaveBeenCalledWith("p/claude-opus-4-1");
 				expect(field().value).toBe("");
 				expect(matches()).toEqual([]);
+				// The match's button went with the list: focus is not left on the body.
+				expect(button.isConnected).toBe(false);
+				expect(document.activeElement).toBe(field());
 			});
 
 			it("does not ask for anything before a match is pressed", () => {

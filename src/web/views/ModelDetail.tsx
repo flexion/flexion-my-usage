@@ -4,7 +4,7 @@
 // bar chart of the model alone with a Cost | Tokens toggle and the calendar-aware axis, and the
 // chart's text alternative (a sentence and a data table) are all from the window's days, which
 // the page already holds. A family is its versions summed per day, with the versions listed.
-import { type CSSProperties, useState } from "react";
+import { type CSSProperties, useRef, useState } from "react";
 import {
 	Bar,
 	BarChart,
@@ -119,6 +119,7 @@ export function ModelDetail({
 }) {
 	const [metric, setMetric] = useState<Metric>("cost");
 	const [query, setQuery] = useState("");
+	const searchField = useRef<HTMLInputElement>(null);
 	const found = findModels(families, query, labelFor);
 	const fmt = metricFormatters(metric);
 	const series = modelSeries(
@@ -185,6 +186,7 @@ export function ModelDetail({
 				Find a model
 				<input
 					type="text"
+					ref={searchField}
 					value={query}
 					onChange={(event) => setQuery(event.target.value)}
 					autoComplete="off"
@@ -201,6 +203,10 @@ export function ModelDetail({
 							<button
 								type="button"
 								onClick={() => {
+									// The pressed button goes with the list, so focus returns to the
+									// field first: if the match is the model already open that is where
+									// it stays, and if not the switch hands focus on from there.
+									searchField.current?.focus({ preventScroll: true });
 									onSwitch(match.id);
 									setQuery("");
 								}}

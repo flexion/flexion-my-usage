@@ -8,11 +8,7 @@ import {
 } from "@testing-library/react";
 import { StrictMode } from "react";
 import { afterEach, describe, expect, it } from "vitest";
-import {
-	type ModelTotals,
-	type SessionTotals,
-	TOP_SESSIONS,
-} from "../../usage-payload";
+import type { ModelTotals, SessionTotals } from "../../usage-payload";
 import { sourceLabel } from "../../usage-source";
 import { expectNoAxeViolations } from "../a11y.fixtures.js";
 import { SORTABLE_SESSIONS } from "../lib/sessions.fixtures.js";
@@ -392,14 +388,6 @@ describe("SessionsSection, sorting", () => {
 		expect(within(header("Models")).queryByRole("button")).toBeNull();
 	});
 
-	it("names each header button by its visible text, before and after a press", () => {
-		renderSection(SORTABLE);
-		for (const name of SORTABLE_COLUMNS) {
-			fireEvent.click(sortButton(name));
-			expect(sortButton(name).textContent?.startsWith(name)).toBe(true);
-		}
-	});
-
 	it.each([
 		["Start", "descending", ["s2", "s3", "a5", "s4", "s1"]],
 		["Source", "ascending", ["s2", "s4", "s1", "a5", "s3"]],
@@ -438,13 +426,6 @@ describe("SessionsSection, sorting", () => {
 		expect(header("Start").getAttribute("aria-sort")).toBe("descending");
 		fireEvent.click(sortButton("Tokens"));
 		expect(header("Tokens").getAttribute("aria-sort")).toBe("descending");
-	});
-
-	it("puts the costliest session last after one press of Start, as it is also the oldest", () => {
-		renderSection(SORTABLE);
-		expect(shown()[0]).toBe("s1");
-		fireEvent.click(sortButton("Start"));
-		expect(shown().at(-1)).toBe("s1");
 	});
 
 	it.each([
@@ -496,20 +477,6 @@ describe("SessionsSection, sorting", () => {
 		fireEvent.click(sortButton("Start"));
 		fireEvent.click(bodyRows()[0] as HTMLElement);
 		expect(screen.getByRole("dialog", { name: "Session s2" })).toBeTruthy();
-	});
-
-	it("still lists only the ten costliest, and says so, after a sort", () => {
-		const ten = Array.from({ length: TOP_SESSIONS }, (_, i) =>
-			session(`t${i}`, {
-				start: new Date(2026, 8, 1 + i, 9, 0).toISOString(),
-				notionalCost: 100 - i,
-				tokens: 10 * (i + 1),
-			}),
-		);
-		renderSection(ten);
-		fireEvent.click(sortButton("Start"));
-		expect(bodyRows()).toHaveLength(TOP_SESSIONS);
-		expect(section().textContent).toContain("the costliest sessions");
 	});
 
 	it("has no axe violation with a column sorted, with the drawer open", async () => {

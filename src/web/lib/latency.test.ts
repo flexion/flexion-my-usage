@@ -1,20 +1,11 @@
 import { describe, expect, it } from "vitest";
 import type { ModelLatency } from "../../usage-payload";
 import { nextLatencySort, sortModelLatency } from "./latency";
-import { SORTABLE_MODELS, sortableLabel } from "./latency.fixtures.js";
-
-const model = (name: string, over: Partial<ModelLatency>): ModelLatency => ({
-	provider: "p",
-	model: name,
-	responses: 1,
-	p50: 1,
-	p95: 1,
-	p99: 1,
-	...over,
-});
-
-const RANKED = SORTABLE_MODELS;
-const labelFor = sortableLabel;
+import {
+	latencyModel,
+	SORTABLE_MODELS,
+	sortableLabel,
+} from "./latency.fixtures.js";
 
 const order = (rows: ModelLatency[]) => rows.map((row) => row.model);
 
@@ -35,9 +26,9 @@ describe("nextLatencySort", () => {
 
 describe("sortModelLatency", () => {
 	it("keeps the order given, as a copy, when there is no sort", () => {
-		const out = sortModelLatency(RANKED, null, labelFor);
+		const out = sortModelLatency(SORTABLE_MODELS, null, sortableLabel);
 		expect(order(out)).toEqual(["delta", "bravo", "charlie", "alpha"]);
-		expect(out).not.toBe(RANKED);
+		expect(out).not.toBe(SORTABLE_MODELS);
 	});
 
 	it.each([
@@ -57,15 +48,17 @@ describe("sortModelLatency", () => {
 		"sorts by %s %s, ties staying in the given order",
 		(key, direction, expected) => {
 			expect(
-				order(sortModelLatency(RANKED, { key, direction }, labelFor)),
+				order(
+					sortModelLatency(SORTABLE_MODELS, { key, direction }, sortableLabel),
+				),
 			).toEqual(expected);
 		},
 	);
 
 	it("passes the model's provider/model key to labelFor, so two providers' models sort by their own labels", () => {
 		const rows = [
-			model("m", { provider: "x", responses: 2 }),
-			model("m", { provider: "y", responses: 1 }),
+			latencyModel("m", { provider: "x", responses: 2 }),
+			latencyModel("m", { provider: "y", responses: 1 }),
 		];
 		const out = sortModelLatency(
 			rows,

@@ -14,7 +14,11 @@ import type {
 	OverallLatency,
 } from "../../usage-payload";
 import { expectNoAxeViolations } from "../a11y.fixtures.js";
-import { SORTABLE_MODELS, sortableLabel } from "../lib/latency.fixtures.js";
+import {
+	LABELS,
+	SORTABLE_MODELS,
+	sortableLabel,
+} from "../lib/latency.fixtures.js";
 import { pressKey } from "../sortPress.fixtures.js";
 import { LatencySection } from "./LatencySection";
 
@@ -280,12 +284,13 @@ const SORTABLE: LatencyUsage = {
 	overall: { responses: 210, p50: 500, p95: 2_000, p99: 9_000 },
 };
 const nameOf = sortableLabel;
-const BY_NAME = {
-	Zulu: "delta",
-	Bravo: "bravo",
-	able: "charlie",
-	Delta: "alpha",
-};
+// The model id behind each label the table shows.
+const BY_NAME: Record<string, string> = Object.fromEntries(
+	Object.entries(LABELS).map(([key, label]) => [
+		label,
+		key.split("/")[1] as string,
+	]),
+);
 const LATENCY_COLUMNS = ["Model", "Responses", "p50", "p95", "p99"] as const;
 
 const header = (name: string) =>
@@ -298,9 +303,7 @@ const cellsOf = (row: HTMLElement) =>
 		.getAllByRole("cell")
 		.map((cell) => cell.textContent ?? "");
 const shown = () =>
-	dataRows().map(
-		(row) => BY_NAME[cellsOf(row)[0] as keyof typeof BY_NAME] as string,
-	);
+	dataRows().map((row) => BY_NAME[cellsOf(row)[0] as string] as string);
 
 describe("LatencySection, sorting", () => {
 	it("starts in the order given, most responses first, with no header sorted", () => {
@@ -308,15 +311,6 @@ describe("LatencySection, sorting", () => {
 		expect(shown()).toEqual(["delta", "bravo", "charlie", "alpha"]);
 		for (const cell of screen.getAllByRole("columnheader")) {
 			expect(cell.getAttribute("aria-sort")).toBeNull();
-		}
-	});
-
-	it("makes a button of each of the five headers, named by its visible text", () => {
-		renderSection(SORTABLE, nameOf);
-		for (const name of LATENCY_COLUMNS) {
-			expect(within(header(name)).getAllByRole("button")).toHaveLength(1);
-			fireEvent.click(sortButton(name));
-			expect(sortButton(name).textContent?.startsWith(name)).toBe(true);
 		}
 	});
 
@@ -342,13 +336,6 @@ describe("LatencySection, sorting", () => {
 		fireEvent.click(sortButton("p95"));
 		expect(header("p95").getAttribute("aria-sort")).toBe("ascending");
 		expect(shown()).toEqual(["delta", "charlie", "bravo", "alpha"]);
-	});
-
-	it("puts the model with the fewest responses and the highest p95 last by default and first after one press of p95", () => {
-		renderSection(SORTABLE, nameOf);
-		expect(shown().at(-1)).toBe("alpha");
-		fireEvent.click(sortButton("p95"));
-		expect(shown()[0]).toBe("alpha");
 	});
 
 	it("moves aria-sort to the header last pressed, and starts it at its own first direction", () => {

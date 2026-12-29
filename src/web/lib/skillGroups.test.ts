@@ -6,6 +6,7 @@ import {
 	skillRows,
 	sortSkillRows,
 } from "./skillGroups";
+import { SORTABLE_SKILLS } from "./skillGroups.fixtures.js";
 
 const skill = (
 	name: string,
@@ -221,18 +222,6 @@ describe("skillRows", () => {
 	});
 });
 
-// The table the section tests draw: a group whose members are each small but whose sum is the
-// largest, a plain skill bigger than any member, and a second, smaller group.
-const SORTABLE: SkillTotals[] = [
-	skill("pdf", 4.5, { invocations: 3, responses: 12 }),
-	skill("plugin:review", 2.5, { invocations: 2, responses: 6 }),
-	skill("plugin:lint", 2, { invocations: 1, responses: 3 }),
-	skill("plugin:fmt", 0.5, { invocations: 4, responses: 1 }),
-	skill("other:a", 0.75, { invocations: 1, responses: 2 }),
-	skill("other:b", 0.25, { invocations: 1, responses: 1 }),
-	skill("lonely", 0.4, { invocations: 2, responses: 0 }),
-];
-
 /** A row's label, and for a group its members' short names in the order shown. */
 const shape = (rows: ReturnType<typeof skillRows>) =>
 	rows.map((row) =>
@@ -242,7 +231,7 @@ const shape = (rows: ReturnType<typeof skillRows>) =>
 	);
 
 const sortedShape = (key: SkillSortKey, direction: "asc" | "desc") =>
-	shape(sortSkillRows(skillRows(SORTABLE), { key, direction }));
+	shape(sortSkillRows(skillRows(SORTABLE_SKILLS), { key, direction }));
 
 describe("nextSkillSort", () => {
 	it.each([
@@ -264,7 +253,7 @@ const groupShape = (direction: "asc" | "desc") =>
 
 describe("sortSkillRows", () => {
 	it("keeps the cost order, groups and members alike, when there is no sort", () => {
-		const rows = skillRows(SORTABLE);
+		const rows = skillRows(SORTABLE_SKILLS);
 		const out = sortSkillRows(rows, null);
 		expect(shape(out)).toEqual([
 			["plugin:*", "review", "lint", "fmt"],
@@ -337,25 +326,26 @@ describe("sortSkillRows", () => {
 	});
 
 	it("keeps rows that tie in the cost order, whichever way the column runs", () => {
+		// Cost order is no A to Z order: z, m, a at the top level, and y before x in the group.
 		const tied = [
-			skill("a", 3, { responses: 5 }),
-			skill("b", 2, { responses: 5 }),
-			skill("g:x", 1.5, { responses: 2 }),
-			skill("g:y", 1, { responses: 2 }),
-			skill("c", 0.5, { responses: 5 }),
+			skill("z", 3, { responses: 5 }),
+			skill("m", 2, { responses: 5 }),
+			skill("g:y", 1.5, { responses: 2 }),
+			skill("g:x", 1, { responses: 2 }),
+			skill("a", 0.5, { responses: 5 }),
 		];
 		const rows = skillRows(tied);
 		for (const direction of ["desc", "asc"] as const) {
 			const out = sortSkillRows(rows, { key: "responses", direction });
 			expect(shape(out).filter((row) => !Array.isArray(row))).toEqual([
+				"z",
+				"m",
 				"a",
-				"b",
-				"c",
 			]);
 			const group = out.find((row) => row.kind === "group");
 			expect(
 				group?.kind === "group" && group.skills.map((m) => m.name),
-			).toEqual(["x", "y"]);
+			).toEqual(["y", "x"]);
 		}
 	});
 

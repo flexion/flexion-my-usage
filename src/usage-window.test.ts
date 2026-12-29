@@ -190,17 +190,17 @@ describe("previousWindowEnd", () => {
 	});
 
 	it("for the one day of Today, is yesterday: across a month end, a year end and a daylight-saving change", () => {
-		const before = (now: Date) =>
+		const dayBefore = (now: Date) =>
 			dayOf(previousWindowEnd(now, windowDayCount("today", now)));
-		expect(before(new Date(2026, 2, 15, 12))).toEqual([2026, 3, 14]);
-		expect(before(new Date(2026, 2, 1, 0, 5))).toEqual([2026, 2, 28]);
-		expect(before(new Date(2026, 0, 1, 23, 55))).toEqual([2025, 12, 31]);
+		expect(dayBefore(new Date(2026, 2, 15, 12))).toEqual([2026, 3, 14]);
+		expect(dayBefore(new Date(2026, 2, 1, 0, 5))).toEqual([2026, 2, 28]);
+		expect(dayBefore(new Date(2026, 0, 1, 23, 55))).toEqual([2025, 12, 31]);
 		// New York springs forward on 8 March 2026 (a 23-hour day) and falls back on 1 November
 		// (a 25-hour one): yesterday is still the day before, early or late.
-		expect(before(new Date(2026, 2, 9, 0, 5))).toEqual([2026, 3, 8]);
-		expect(before(new Date(2026, 2, 8, 23, 55))).toEqual([2026, 3, 7]);
-		expect(before(new Date(2026, 10, 2, 0, 5))).toEqual([2026, 11, 1]);
-		expect(before(new Date(2026, 10, 1, 23, 55))).toEqual([2026, 10, 31]);
+		expect(dayBefore(new Date(2026, 2, 9, 0, 5))).toEqual([2026, 3, 8]);
+		expect(dayBefore(new Date(2026, 2, 8, 23, 55))).toEqual([2026, 3, 7]);
+		expect(dayBefore(new Date(2026, 10, 2, 0, 5))).toEqual([2026, 11, 1]);
+		expect(dayBefore(new Date(2026, 10, 1, 23, 55))).toEqual([2026, 10, 31]);
 	});
 
 	it("goes by calendar days across a daylight-saving change, whatever the hour", () => {

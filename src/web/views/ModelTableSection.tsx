@@ -181,11 +181,15 @@ function FigureRow({
 					whiteSpace: "nowrap",
 				}}
 			>
-				{/* Only the label and its marks clip: the details button stays in view. */}
+				{/* Only the label and its marks clip: the details button stays in view.
+				    The 4px padding (cancelled by the margin) keeps the clip box clear of
+				    the family toggle's focus ring (2px outline + 2px offset). */}
 				<div style={{ display: "flex", alignItems: "center" }}>
 					<span
 						style={{
 							minWidth: 0,
+							padding: 4,
+							margin: -4,
 							overflow: "hidden",
 							textOverflow: "ellipsis",
 						}}

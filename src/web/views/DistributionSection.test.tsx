@@ -10,6 +10,7 @@ import {
 } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
 import type { DayBucket } from "../../usage-payload";
+import { REFERENCE_COLOR } from "../lib/chartTheme";
 import { DistributionSection } from "./DistributionSection";
 
 afterEach(cleanup);
@@ -192,7 +193,7 @@ describe("DistributionSection", () => {
 		).toBeTruthy();
 	});
 
-	it("draws a bar for each bin that holds days, with its count, and marks the median and p90 over their bins", () => {
+	it("draws a bar for each bin that holds days, with its count, and marks the median with the mean, and p90, over their bins", () => {
 		const { container } = renderSection();
 		// Ten active days, $1 to $10, over ten $1 bins: the first bin is empty (no bar, no count)
 		// and the last holds both $9 and $10.
@@ -221,7 +222,7 @@ describe("DistributionSection", () => {
 		expect(labelX(container, "p90")).toBeCloseTo(xs[9] as number, 0);
 	});
 
-	it("keeps ranges that print alike apart: ten days of a fraction of a cent still draw ten bins and both marks", () => {
+	it("keeps ranges that print alike apart: ten days of a fraction of a cent still draw ten bins and both lines (Median + Mean, p90)", () => {
 		// $0.002 to $0.02: the axis rounds several bins' edges to the same text, so a text-keyed
 		// axis would fold them together and put the marks on the wrong bin.
 		const { container } = renderSection(
@@ -260,6 +261,20 @@ describe("DistributionSection", () => {
 				".recharts-reference-line line[stroke-dasharray]",
 			).length,
 		).toBe(3);
+	});
+
+	it("draws the Mean line and its label in REFERENCE_COLOR, the colour held to 4.5:1 contrast", () => {
+		const { container } = renderSection(costDays([1, 1, 1, 1, 16]));
+		const label = [...container.querySelectorAll("text.recharts-label")].find(
+			(t) => t.textContent === "Mean",
+		);
+		expect(label?.getAttribute("fill")).toBe(REFERENCE_COLOR);
+		const strokes = [
+			...container.querySelectorAll(".recharts-reference-line line"),
+		].map((line) => line.getAttribute("stroke"));
+		expect(strokes.filter((stroke) => stroke === REFERENCE_COLOR)).toHaveLength(
+			1,
+		);
 	});
 
 	it("draws one line, reading Median + p90, when those two share a bin and the mean does not", () => {
@@ -355,12 +370,11 @@ describe("DistributionSection", () => {
 			screen.getByRole("heading", { name: "Tokens distribution by day" }),
 		).toBeTruthy();
 		expect(screen.getByText(/Tokens are counted, not billed/)).toBeTruthy();
-		expect(readout()).toEqual([
+		// p5 and p95 sit on rounding ties here (1.45k, 9.55k); the recompute test below pins them.
+		expect(readout().filter((figure) => !/^p(5|95) day/.test(figure))).toEqual([
 			"Median day 5.5k",
 			"Mean day 5.5k",
-			"p5 day 1.4k",
 			"p90 day 9.1k",
-			"p95 day 9.5k",
 			"Std dev 2.9k",
 			"Heaviest day 2026-09-10 10.0k",
 		]);

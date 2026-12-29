@@ -69,7 +69,7 @@ export function dailySummary(
 }
 
 /**
- * The histogram in a sentence: how many days it counts, the median and p90 day, the heaviest.
+ * The histogram in a sentence: how many days it counts, the median, mean and p90 day, the heaviest.
  * `counted` completes "days with ..." ("a cost", "usage").
  */
 export function distributionSummary(

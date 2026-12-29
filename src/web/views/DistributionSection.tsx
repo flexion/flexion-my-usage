@@ -57,8 +57,8 @@ interface Mark {
 
 /**
  * The marks as lines: those in the same bin become one, labelled with their names joined in the
- * order given ("Median + Mean"), in the colour of the first, so no two labels print over each
- * other.
+ * order given ("Median + Mean"), in the colour of the first, so marks in one bin never print
+ * their labels over each other. Marks in neighbouring bins still draw separate lines.
  */
 function markLines(marks: Mark[]): Mark[] {
 	const lines: Mark[] = [];

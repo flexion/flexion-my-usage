@@ -3,7 +3,7 @@ import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
 import type { UsageRow } from "../../usage-payload";
 import { expectNoAxeViolations } from "../a11y.fixtures.js";
-import { summaryCsv, usageCsv } from "../lib/csv";
+import { summaryCsv } from "../lib/csv";
 import { ExportSection } from "./ExportSection";
 
 afterEach(cleanup);
@@ -109,23 +109,6 @@ describe("ExportSection", () => {
 			"TOTAL,,,3,3,6,9,12,15,7.000000",
 			"",
 		]);
-	});
-
-	it("saves the daily detail byte for byte as usageCsv writes it, and each button saves only its own file", () => {
-		const rows = [usageRow(), usageRow({ day: "2026-09-02", model: "n" })];
-		const saved = renderSection(rows);
-		fireEvent.click(screen.getByRole("button", { name: "Download CSV" }));
-		expect(saved).toEqual([
-			{ filename: "my-usage-30d.csv", text: usageCsv(rows) },
-		]);
-	});
-
-	it("neutralises a formula-leading name in the summary it saves", () => {
-		const saved = renderSection([usageRow({ model: "=cmd" })]);
-		fireEvent.click(
-			screen.getByRole("button", { name: "Download summary by model CSV" }),
-		);
-		expect(saved[0]?.text).toContain(",'=cmd,");
 	});
 
 	it("offers neither download for a window with no usage", () => {

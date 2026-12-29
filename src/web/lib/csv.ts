@@ -75,8 +75,12 @@ export function usageCsv(rows: UsageRow[]): string {
 /** The summary's columns: the detail's, less the day, which it sums away. */
 const SUMMARY_CSV_HEADER = USAGE_CSV_HEADER.slice(1);
 
-/** Notional cost in millionths of a dollar: the unit the detail file prints, so sums of it add up exactly. */
-const micros = (value: number): number => Math.round(value * 1e6);
+/**
+ * Notional cost in millionths of a dollar, read back from the text the detail file prints for it
+ * (cost rounds the exact binary value, which a float product rounded half-up can disagree with
+ * near a half-micro), so sums of it add up exactly to the detail file's lines.
+ */
+const micros = (value: number): number => Math.round(Number(cost(value)) * 1e6);
 
 /** -1, 0 or 1 by code-unit order, so the order never depends on the machine's locale. */
 const compare = (a: string, b: string): number => Number(a > b) - Number(a < b);

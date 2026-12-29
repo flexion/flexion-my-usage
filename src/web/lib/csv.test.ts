@@ -367,15 +367,17 @@ describe("summaryCsv", () => {
 	it("breaks a tie in cost, tokens and model by source, then provider", () => {
 		const body = parseCsv(
 			summaryCsv([
-				usageRow({ source: "codex", provider: "openai" }),
-				usageRow({ source: "claude", provider: "bedrock" }),
+				usageRow({ source: "codex", provider: "anthropic" }),
+				usageRow({ source: "claude", provider: "openai" }),
 				usageRow({ source: "claude", provider: "anthropic" }),
 			]),
 		).slice(1, -1);
+		// Source first (claude before codex), then provider: provider-first would put codex/anthropic
+		// ahead of claude/openai.
 		expect(body.map((line) => `${line[0]}/${line[1]}`)).toEqual([
 			"claude/anthropic",
-			"claude/bedrock",
-			"codex/openai",
+			"claude/openai",
+			"codex/anthropic",
 		]);
 	});
 
@@ -431,6 +433,9 @@ describe("summaryCsv", () => {
 			["claude", "anthropic", "opus"],
 			["claude", "anthropic", "sonnet"],
 			["codex", "openai", "gpt"],
+			// A cost that sits on a half-micro: the detail file prints each day's 0.000010, so the
+			// summary must add 0.000010s, not round the float sum up to 0.000011 a day.
+			["codex", "openai", "half"],
 		] as const;
 		let n = 1;
 		for (const day of ["2026-09-01", "2026-09-02", "2026-09-03"]) {
@@ -447,7 +452,7 @@ describe("summaryCsv", () => {
 						cacheRead: n * 7,
 						cacheWrite: n * 11,
 						reasoning: n * 13,
-						notionalCost: n / 7,
+						notionalCost: model === "half" ? 35 * 3e-7 : n / 7,
 					}),
 				);
 				n++;

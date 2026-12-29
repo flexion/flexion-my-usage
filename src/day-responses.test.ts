@@ -50,6 +50,14 @@ function row(timestamp: Date, extra: Partial<PricedRow> = {}): PricedRow {
 		},
 		notionalCost: 0.5,
 		unpriced: false,
+		rateCard: {
+			provider: "anthropic",
+			model: "claude-sonnet-4-5",
+			rates: null,
+			tableKey: null,
+			listPrice: false,
+			overridden: false,
+		},
 		...extra,
 	};
 }

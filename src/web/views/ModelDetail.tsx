@@ -14,7 +14,7 @@ import {
 	XAxis,
 	YAxis,
 } from "recharts";
-import type { DayBucket } from "../../usage-payload";
+import type { DayBucket, RateCard } from "../../usage-payload";
 import { ChartTable } from "../components/ChartTable";
 import { Drawer } from "../components/Drawer";
 import { MEASURE_OPTIONS, MeasureToggle } from "../components/MeasureToggle";
@@ -24,6 +24,7 @@ import {
 	NoRateBadge,
 	OverrideBadge,
 } from "../components/RateBadges";
+import { RatesBlock } from "../components/RatesBlock";
 import { type Metric, metricFormatters } from "../lib/chartMeasure";
 import { dailySummary } from "../lib/chartSummary";
 import {
@@ -64,6 +65,7 @@ export function ModelDetail({
 	title,
 	rows,
 	days,
+	rates,
 	labelFor,
 	onClose,
 }: {
@@ -73,6 +75,8 @@ export function ModelDetail({
 	rows: ModelRow[];
 	/** Every day of the window. */
 	days: DayBucket[];
+	/** The data route's rate cards: the rates each model was priced with. */
+	rates: RateCard[];
 	labelFor: (key: string) => string;
 	onClose: () => void;
 }) {
@@ -216,6 +220,7 @@ export function ModelDetail({
 					rows: points.map((point) => [point.day, fmt.value(point.value)]),
 				})}
 			/>
+			<RatesBlock rows={rows} rates={rates} labelFor={labelFor} />
 			{rows.length > 1 && (
 				<>
 					<h4 style={{ margin: "1rem 0 0.25rem", fontSize: "0.8125rem" }}>

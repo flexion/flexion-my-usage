@@ -15,6 +15,7 @@ import {
 	type Warn,
 } from "./pricing-table.js";
 import type { NormalizedUsageRow } from "./sources/types.js";
+import type { RateCard } from "./usage-payload.js";
 
 /**
  * The exact text to show beside a cost that came from the first-party fallback (see
@@ -40,6 +41,12 @@ export interface PricedRow extends NormalizedUsageRow {
 	 * some of them, that priced this row. Absent otherwise, and never set on an unpriced row.
 	 */
 	overridden?: true;
+	/**
+	 * The rates this row's model was priced with and where they came from (myusage-gow.51). Every
+	 * row of a model holds the same record, so a year of rows costs one pointer each. Priced or
+	 * not: an unpriced model's card has no rates.
+	 */
+	rateCard: RateCard;
 }
 
 export interface PriceOptions extends LoadOptions {
@@ -63,6 +70,50 @@ function safeWarn(warn: Warn): Warn {
 		} catch {
 			// Best-effort: a broken warning channel must not crash pricing.
 		}
+	};
+}
+
+const PER_MILLION = 1_000_000;
+
+/** USD per token as USD per million tokens, without the float noise of the multiplication (3e-7 x 1e6). */
+function perMillion(rate: number): number {
+	return Number((rate * PER_MILLION).toPrecision(12));
+}
+
+function perMillionOrNull(rate: number | undefined): number | null {
+	return rate === undefined ? null : perMillion(rate);
+}
+
+/** What the page shows of a model's resolution: its rates per million tokens and where they came from. */
+function rateCardOf(
+	provider: string,
+	model: string,
+	resolution: Resolution | undefined,
+): RateCard {
+	if (!resolution?.ok) {
+		return {
+			provider,
+			model,
+			rates: null,
+			tableKey: null,
+			listPrice: false,
+			overridden: false,
+		};
+	}
+	const { rates } = resolution;
+	return {
+		provider,
+		model,
+		rates: {
+			input: perMillion(rates.input),
+			output: perMillion(rates.output),
+			cacheRead: perMillionOrNull(rates.cacheRead),
+			cacheWrite: perMillionOrNull(rates.cacheWrite),
+			reasoning: perMillionOrNull(rates.reasoning),
+		},
+		tableKey: resolution.tableKey,
+		listPrice: resolution.fallback,
+		overridden: resolution.overridden === true,
 	};
 }
 
@@ -170,25 +221,32 @@ async function pricedWith(
 		// read (the cache folder), which loadPriceTable above has already reported.
 	}
 
-	const resolutionByModel = new Map<string, Resolution | undefined>();
+	// Per model, once: its resolution and the rate card every one of its rows shares.
+	const byModel = new Map<
+		string,
+		{ resolution: Resolution | undefined; rateCard: RateCard }
+	>();
 	return rows.map((row) => {
 		const id = `${row.provider}\u0000${row.model}`;
-		if (!resolutionByModel.has(id)) {
-			resolutionByModel.set(
-				id,
-				applyOverride(
-					table && resolveRates(table, row.provider, row.model),
-					overrides.get(overrideKey(row.provider, row.model)),
-					row.provider,
-				),
+		let found = byModel.get(id);
+		if (found === undefined) {
+			const resolution = applyOverride(
+				table && resolveRates(table, row.provider, row.model),
+				overrides.get(overrideKey(row.provider, row.model)),
+				row.provider,
 			);
+			found = {
+				resolution,
+				rateCard: rateCardOf(row.provider, row.model, resolution),
+			};
+			byModel.set(id, found);
 		}
-		const unpriced = { ...row, notionalCost: 0, unpriced: true };
-		const resolution = resolutionByModel.get(id);
+		const { resolution, rateCard } = found;
+		const unpriced = { ...row, notionalCost: 0, unpriced: true, rateCard };
 		if (!resolution?.ok) return unpriced;
 		const cost = notionalCost(row.tokens, resolution.rates);
 		if (cost === undefined) return unpriced;
-		const priced = { ...row, notionalCost: cost, unpriced: false };
+		const priced = { ...row, notionalCost: cost, unpriced: false, rateCard };
 		if (resolution.overridden) return { ...priced, overridden: true as const };
 		return resolution.fallback
 			? { ...priced, priceLabel: FIRST_PARTY_FALLBACK_LABEL }

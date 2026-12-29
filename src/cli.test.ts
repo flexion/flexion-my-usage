@@ -26,7 +26,7 @@ import {
 } from "./server.js";
 import type { NormalizedUsageRow, SourceHandle } from "./sources/types.js";
 import { DAY_PATH, type DayResponses } from "./usage-day.js";
-import type { UsagePayload } from "./usage-payload.js";
+import type { RateCard, UsagePayload } from "./usage-payload.js";
 import { type UsageVersion, versionChanged } from "./usage-version.js";
 import type { DateRange, UsageWindow } from "./usage-window.js";
 
@@ -54,6 +54,24 @@ function row(messageId: string, input: number): NormalizedUsageRow {
 		sessionId: "ses_test",
 		messageId,
 		tokens: { input, output: 0, reasoning: 0, cacheRead: 0, cacheWrite: 0 },
+	};
+}
+
+/** A rate card for the row's model: `input` USD per million, the other rates a multiple of it. */
+function cardOf(x: NormalizedUsageRow, input = 3): RateCard {
+	return {
+		provider: x.provider,
+		model: x.model,
+		rates: {
+			input,
+			output: input * 5,
+			cacheRead: null,
+			cacheWrite: null,
+			reasoning: null,
+		},
+		tableKey: x.model,
+		listPrice: false,
+		overridden: false,
 	};
 }
 
@@ -137,13 +155,23 @@ function record(overrides: Partial<CliDeps> = {}): Recorded {
 				r.calls.push(`price ${rows.length}`);
 				r.priceOptions = options;
 				return rows.map(
-					(x): PricedRow => ({ ...x, notionalCost: 0.5, unpriced: false }),
+					(x): PricedRow => ({
+						...x,
+						notionalCost: 0.5,
+						unpriced: false,
+						rateCard: cardOf(x),
+					}),
 				);
 			},
 			priceAgain: async (rows) => {
 				r.calls.push(`priceAgain ${rows.length}`);
 				return rows.map(
-					(x): PricedRow => ({ ...x, notionalCost: 0.5, unpriced: false }),
+					(x): PricedRow => ({
+						...x,
+						notionalCost: 0.5,
+						unpriced: false,
+						rateCard: cardOf(x),
+					}),
 				);
 			},
 			serve: async (site, port) => {
@@ -1617,7 +1645,12 @@ describe("runCli: bounded reads (myusage-gow.10)", () => {
 			price: async (rows) => {
 				priced = rows.map((x) => x.messageId);
 				return rows.map(
-					(x): PricedRow => ({ ...x, notionalCost: 0, unpriced: false }),
+					(x): PricedRow => ({
+						...x,
+						notionalCost: 0,
+						unpriced: false,
+						rateCard: cardOf(x),
+					}),
 				);
 			},
 		});
@@ -1658,7 +1691,12 @@ describe("runCli: a response copied across transcripts (myusage-gow.9)", () => {
 			price: async (rows) => {
 				priced = rows;
 				return rows.map(
-					(x): PricedRow => ({ ...x, notionalCost: 1, unpriced: false }),
+					(x): PricedRow => ({
+						...x,
+						notionalCost: 1,
+						unpriced: false,
+						rateCard: cardOf(x),
+					}),
 				);
 			},
 		});
@@ -1681,7 +1719,12 @@ describe("runCli: a response copied across transcripts (myusage-gow.9)", () => {
 			price: async (rows) => {
 				priced = rows;
 				return rows.map(
-					(x): PricedRow => ({ ...x, notionalCost: 1, unpriced: false }),
+					(x): PricedRow => ({
+						...x,
+						notionalCost: 1,
+						unpriced: false,
+						rateCard: cardOf(x),
+					}),
 				);
 			},
 		});
@@ -1704,7 +1747,12 @@ describe("runCli: a response copied across transcripts (myusage-gow.9)", () => {
 			price: async (rows) => {
 				priced = rows;
 				return rows.map(
-					(x): PricedRow => ({ ...x, notionalCost: 1, unpriced: false }),
+					(x): PricedRow => ({
+						...x,
+						notionalCost: 1,
+						unpriced: false,
+						rateCard: cardOf(x),
+					}),
 				);
 			},
 		});
@@ -1725,7 +1773,12 @@ describe("runCli: a response copied across transcripts (myusage-gow.9)", () => {
 			price: async (rows) => {
 				priced = rows;
 				return rows.map(
-					(x): PricedRow => ({ ...x, notionalCost: 1, unpriced: false }),
+					(x): PricedRow => ({
+						...x,
+						notionalCost: 1,
+						unpriced: false,
+						rateCard: cardOf(x),
+					}),
 				);
 			},
 		});
@@ -1748,7 +1801,12 @@ describe("runCli: a response copied across transcripts (myusage-gow.9)", () => {
 			price: async (rows) => {
 				priced = rows;
 				return rows.map(
-					(x): PricedRow => ({ ...x, notionalCost: 1, unpriced: false }),
+					(x): PricedRow => ({
+						...x,
+						notionalCost: 1,
+						unpriced: false,
+						rateCard: cardOf(x),
+					}),
 				);
 			},
 		});
@@ -1770,7 +1828,12 @@ describe("runCli: a response copied across transcripts (myusage-gow.9)", () => {
 			price: async (rows) => {
 				priced = rows;
 				return rows.map(
-					(x): PricedRow => ({ ...x, notionalCost: 1, unpriced: false }),
+					(x): PricedRow => ({
+						...x,
+						notionalCost: 1,
+						unpriced: false,
+						rateCard: cardOf(x),
+					}),
 				);
 			},
 		});
@@ -1778,6 +1841,167 @@ describe("runCli: a response copied across transcripts (myusage-gow.9)", () => {
 		await runCli([], r.deps);
 
 		expect(priced.map((x) => x.source)).toEqual(["claude", "opencode"]);
+	});
+});
+
+// The rates each model was priced with (myusage-gow.51): the pricing pass hands each row its
+// model's rate card, and the data route lists the card of every model with a response in the
+// window it answers, and no other.
+describe("runCli: the rate cards on the data route (myusage-gow.51)", () => {
+	const NOW = new Date(2026, 2, 15, 13);
+	const response = (
+		name: string,
+		model: string,
+		daysAgo: number,
+		source = "opencode",
+	): NormalizedUsageRow => ({
+		...row(name, 10),
+		model,
+		source,
+		timestamp: new Date(2026, 2, 15 - daysAgo, 12),
+	});
+	/** Each model's input rate is its length, so a card that belongs to another model shows. */
+	const rateOf = (x: NormalizedUsageRow) => cardOf(x, x.model.length);
+	const pricedByLength: CliDeps["priceAgain"] = async (rows) =>
+		rows.map(
+			(x): PricedRow => ({
+				...x,
+				notionalCost: 0.5,
+				unpriced: false,
+				rateCard: rateOf(x),
+			}),
+		);
+	const reading = (rows: NormalizedUsageRow[]): Recorded =>
+		record({
+			now: () => NOW,
+			discover: async () => [HANDLE_A],
+			read: async () => rows,
+			price: pricedByLength,
+			priceAgain: pricedByLength,
+		});
+	const cardsOf = (r: Recorded, window: UsageWindow, source?: string) =>
+		servedPayload(r, window, source ?? null)
+			.rates.map((card) => card.model)
+			.sort();
+
+	it("lists a card for each model with a response in the window and for no other, window by window", async () => {
+		const r = reading([
+			response("t", "m-today", 0),
+			response("w", "m-week", 5),
+			response("o", "m-month", 20),
+			// Only in the window just before the 30-day one: the tiles' comparison, not a model of this window.
+			response("p", "m-previous", 40),
+		]);
+		expect(await runCli([], r.deps)).toBe(EXIT_OK);
+		expect(cardsOf(r, "today")).toEqual(["m-today"]);
+		expect(cardsOf(r, "7d")).toEqual(["m-today", "m-week"]);
+		expect(cardsOf(r, "30d")).toEqual(["m-month", "m-today", "m-week"]);
+		expect(cardsOf(r, "90d")).toEqual([
+			"m-month",
+			"m-previous",
+			"m-today",
+			"m-week",
+		]);
+	});
+
+	it("lists a model's card once however many responses and days it has", async () => {
+		const r = reading([
+			response("a", "m-one", 0),
+			response("b", "m-one", 0),
+			response("c", "m-one", 3),
+		]);
+		expect(await runCli([], r.deps)).toBe(EXIT_OK);
+		expect(cardsOf(r, "7d")).toEqual(["m-one"]);
+	});
+
+	it("serves each model's own rates, not another model's", async () => {
+		const r = reading([
+			response("a", "short", 0),
+			response("b", "a-longer-id", 0),
+		]);
+		expect(await runCli([], r.deps)).toBe(EXIT_OK);
+		const byModel = Object.fromEntries(
+			servedPayload(r).rates.map((card) => [card.model, card.rates?.input]),
+		);
+		expect(byModel).toEqual({ short: 5, "a-longer-id": 11 });
+	});
+
+	it("lists only the models of the source it is filtered to", async () => {
+		const r = reading([
+			response("a", "m-open", 0, "opencode"),
+			response("b", "m-claude", 0, "claude"),
+		]);
+		expect(await runCli([], r.deps)).toBe(EXIT_OK);
+		expect(cardsOf(r, "30d", "claude")).toEqual(["m-claude"]);
+		expect(cardsOf(r, "30d", "opencode")).toEqual(["m-open"]);
+		expect(cardsOf(r, "30d")).toEqual(["m-claude", "m-open"]);
+	});
+
+	it("lists a card with no rates for a model nothing priced, so the page can say so", async () => {
+		const r = record({
+			now: () => NOW,
+			discover: async () => [HANDLE_A],
+			read: async () => [response("a", "m-unpriced", 0)],
+			price: async (rows) =>
+				rows.map(
+					(x): PricedRow => ({
+						...x,
+						notionalCost: 0,
+						unpriced: true,
+						rateCard: { ...cardOf(x), rates: null, tableKey: null },
+					}),
+				),
+		});
+		expect(await runCli([], r.deps)).toBe(EXIT_OK);
+		expect(servedPayload(r).rates).toEqual([
+			{
+				provider: "anthropic",
+				model: "m-unpriced",
+				rates: null,
+				tableKey: null,
+				listPrice: false,
+				overridden: false,
+			},
+		]);
+	});
+
+	it("serves the rates of a later look after it, not the first look's", async () => {
+		let input = 3;
+		const r = record({
+			now: () => NOW,
+			discover: async () => [HANDLE_A],
+			read: async () => [response("a", "m-one", 0)],
+			price: async (rows) =>
+				rows.map(
+					(x): PricedRow => ({
+						...x,
+						notionalCost: 0.5,
+						unpriced: false,
+						rateCard: cardOf(x, input),
+					}),
+				),
+			priceAgain: async (rows) =>
+				rows.map(
+					(x): PricedRow => ({
+						...x,
+						notionalCost: 0.5,
+						unpriced: false,
+						rateCard: { ...cardOf(x, input), overridden: true },
+					}),
+				),
+		});
+		expect(await runCli([], r.deps)).toBe(EXIT_OK);
+		const inputs = () =>
+			servedPayload(r).rates.map((card) => [
+				card.rates?.input,
+				card.overridden,
+			]);
+		expect(inputs()).toEqual([[3, false]]);
+
+		// The person edits price-overrides.json; the page's next poll looks again.
+		input = 1;
+		await r.served?.site.version();
+		expect(inputs()).toEqual([[1, true]]);
 	});
 });
 
@@ -1805,7 +2029,14 @@ describe("runCli: the change check", () => {
 	const responses = (r: Recorded) =>
 		servedPayload(r).days.reduce((n, day) => n + day.responses, 0);
 	const priceAll: CliDeps["priceAgain"] = async (rows) =>
-		rows.map((x): PricedRow => ({ ...x, notionalCost: 0.5, unpriced: false }));
+		rows.map(
+			(x): PricedRow => ({
+				...x,
+				notionalCost: 0.5,
+				unpriced: false,
+				rateCard: cardOf(x),
+			}),
+		);
 	/** A promise a test settles by hand. */
 	function deferred() {
 		let release: () => void = () => {};
@@ -1966,7 +2197,14 @@ describe("runCli: the change check", () => {
 		it("shows a response that went from unpriced to priced by an override, at the same cost", async () => {
 			let unpriced = true;
 			const price: CliDeps["priceAgain"] = async (rows) =>
-				rows.map((x): PricedRow => ({ ...x, notionalCost: 0, unpriced }));
+				rows.map(
+					(x): PricedRow => ({
+						...x,
+						notionalCost: 0,
+						unpriced,
+						rateCard: cardOf(x),
+					}),
+				);
 			const r = record({
 				now: () => NOW,
 				discover: async () => [HANDLE_A],
@@ -2412,6 +2650,7 @@ describe("runCli: one day's responses", () => {
 						...x,
 						notionalCost: x.tokens.input / 1_000,
 						unpriced: false,
+						rateCard: cardOf(x),
 					}),
 				),
 		});
@@ -2496,7 +2735,14 @@ describe("runCli: one day's responses", () => {
 				},
 			],
 			price: async (rows) =>
-				rows.map((x): PricedRow => ({ ...x, notionalCost: 0, unpriced: true })),
+				rows.map(
+					(x): PricedRow => ({
+						...x,
+						notionalCost: 0,
+						unpriced: true,
+						rateCard: cardOf(x),
+					}),
+				),
 		});
 		expect(await runCli([], r.deps)).toBe(EXIT_OK);
 		const [only] = (await askDay(r)).responses;

@@ -505,3 +505,123 @@ describe("price overrides: where the file is looked for", () => {
 		expect(row?.overridden).toBe(true);
 	});
 });
+
+describe("price overrides: the rate card a row carries (myusage-gow.51)", () => {
+	const cardOf = async (row: ReturnType<typeof usageRow>, overrides: unknown) =>
+		(await priceWithOverrides([row], overrides)).priced[0]?.rateCard;
+
+	it("an override that gives every rate shows those rates, marked, and names no table key when none of the table's rates remain", async () => {
+		const card = await cardOf(usageRow(), {
+			[SONNET_KEY]: { input: 1, output: 2, cacheRead: 0.1, cacheWrite: 0.5 },
+		});
+		expect(card).toEqual({
+			provider: "anthropic",
+			model: "claude-sonnet-4-5",
+			rates: {
+				input: 1,
+				output: 2,
+				cacheRead: 0.1,
+				cacheWrite: 0.5,
+				reasoning: null,
+			},
+			tableKey: null,
+			listPrice: false,
+			overridden: true,
+		});
+	});
+
+	it("an override that gives one rate shows it over the table entry's, and names the key the rest came from", async () => {
+		const card = await cardOf(usageRow(), { [SONNET_KEY]: { output: 20 } });
+		expect(card).toMatchObject({
+			rates: {
+				input: 3,
+				output: 20,
+				cacheRead: 0.3,
+				cacheWrite: 3.75,
+				reasoning: null,
+			},
+			tableKey: "claude-sonnet-4-5",
+			overridden: true,
+			listPrice: false,
+		});
+	});
+
+	it("names the key even when every settable rate is overridden, if the table's reasoning rate is still the one in effect", async () => {
+		const card = await cardOf(
+			usageRow({ provider: "google", model: "gemini-robotics-er-2-preview" }),
+			{
+				"google/gemini-robotics-er-2-preview": {
+					input: 2,
+					output: 6,
+					cacheRead: 0.2,
+					cacheWrite: 2.5,
+				},
+			},
+		);
+		expect(card?.rates).toEqual({
+			input: 2,
+			output: 6,
+			cacheRead: 0.2,
+			cacheWrite: 2.5,
+			reasoning: 10,
+		});
+		expect(card?.tableKey).toBe("gemini/gemini-robotics-er-2-preview");
+	});
+
+	it("an override with no table entry shows its own rates, a rate it leaves out as none, and no table key", async () => {
+		const card = await cardOf(
+			usageRow({ provider: "example-gateway", model: "example-model" }),
+			{ "example-gateway/example-model": { input: 1, output: 4 } },
+		);
+		expect(card).toEqual({
+			provider: "example-gateway",
+			model: "example-model",
+			rates: {
+				input: 1,
+				output: 4,
+				cacheRead: null,
+				cacheWrite: null,
+				reasoning: null,
+			},
+			tableKey: null,
+			listPrice: false,
+			overridden: true,
+		});
+	});
+
+	it("an override over a list-price fallback is the person's own figure: no longer the list price, and the key it still takes rates from is named", async () => {
+		const card = await cardOf(
+			usageRow({ provider: "github-copilot", model: "claude-opus-5" }),
+			{ "github-copilot/claude-opus-5": { output: 30 } },
+		);
+		expect(card).toMatchObject({
+			rates: { input: 5, output: 30 },
+			tableKey: "claude-opus-5",
+			listPrice: false,
+			overridden: true,
+		});
+	});
+
+	it("an override that cannot price the row (no input or output from either side) leaves the model with no rate set, unmarked", async () => {
+		const card = await cardOf(
+			usageRow({ provider: "example-gateway", model: "example-model" }),
+			{ "example-gateway/example-model": { cacheRead: 0.1 } },
+		);
+		expect(card).toMatchObject({
+			rates: null,
+			tableKey: null,
+			overridden: false,
+		});
+	});
+
+	it("keeps the table's card for a model the file does not name", async () => {
+		const card = await cardOf(usageRow(), {
+			"anthropic/claude-opus-5": { input: 1 },
+		});
+		expect(card).toMatchObject({
+			rates: { input: 3, output: 15 },
+			tableKey: "claude-sonnet-4-5",
+			overridden: false,
+		});
+	});
+});

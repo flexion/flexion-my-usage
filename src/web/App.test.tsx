@@ -76,6 +76,7 @@ const PAYLOAD: UsagePayload = {
 	],
 	previous: { notionalCost: 1, tokens: 400, responses: 2 },
 	previousByModel: [],
+	rates: [],
 	efficiency: {
 		responses: 2,
 		input: 100,
@@ -276,6 +277,51 @@ describe("App", () => {
 		expect(await badge(PAYLOAD)).toBe(
 			"new, nothing before versus the previous 2 days",
 		);
+	});
+
+	it("shows the rates the server priced a model with in its drawer, from the payload's own rate cards (myusage-gow.51)", async () => {
+		const priced: UsagePayload = {
+			...PAYLOAD,
+			rates: [
+				{
+					provider: "p",
+					model: "alpha",
+					rates: {
+						input: 3,
+						output: 15,
+						cacheRead: 0.3,
+						cacheWrite: null,
+						reasoning: null,
+					},
+					tableKey: "claude-sonnet-4-5",
+					listPrice: false,
+					overridden: false,
+				},
+			],
+		};
+		render(
+			<App loadDay={neverLoadDay} save={noSave} load={async () => priced} />,
+		);
+		const models = await screen.findByRole("region", { name: "By model" });
+		fireEvent.click(
+			within(models).getByRole("button", {
+				name: /^alpha, show model details/,
+			}),
+		);
+		const table = within(screen.getByRole("dialog")).getByRole("table", {
+			name: /^Rates for alpha,/,
+		});
+		expect(
+			[...table.querySelectorAll("tbody tr")].map((tr) =>
+				[...tr.querySelectorAll("th, td")].map((cell) => cell.textContent),
+			),
+		).toEqual([
+			["Input", "$3.00"],
+			["Cache read", "$0.30"],
+			["Cache write", "none"],
+			["Output", "$15.00"],
+			["Reasoning", "billed as output"],
+		]);
 	});
 
 	/** What each link's target must hold, so a link can't land on the wrong (or an empty) section. */
@@ -1306,6 +1352,7 @@ function payloadFor(window: WindowSelection, cost: number): UsagePayload {
 		],
 		previous: { notionalCost: cost / 2, tokens: 10, responses: 1 },
 		previousByModel: [],
+		rates: [],
 		efficiency: {
 			responses: 1,
 			input: 10,

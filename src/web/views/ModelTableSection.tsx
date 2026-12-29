@@ -24,7 +24,11 @@ import {
 	type ReactNode,
 	useState,
 } from "react";
-import type { DayBucket, PreviousModelTotals } from "../../usage-payload";
+import type {
+	DayBucket,
+	PreviousModelTotals,
+	RateCard,
+} from "../../usage-payload";
 import { Card } from "../components/Card";
 import { KpiCard } from "../components/KpiCard";
 import { MeasureToggle, type ToggleOption } from "../components/MeasureToggle";
@@ -337,6 +341,7 @@ function MeasureHeader({
 export function ModelTableSection({
 	days,
 	models,
+	rates,
 	labelFor,
 	windowLabel,
 	previous,
@@ -344,6 +349,8 @@ export function ModelTableSection({
 }: {
 	/** Every day of the window: the model drawer draws its series from them. */
 	days: DayBucket[];
+	/** The rates each model was priced with (the data route's rate cards): the drawer shows them. */
+	rates: RateCard[];
 	/** Every model with usage in the window, in any order: the section ranks them itself. */
 	models: ModelRow[];
 	labelFor: (key: string) => string;
@@ -540,6 +547,7 @@ export function ModelTableSection({
 					title={detail.title}
 					rows={detail.rows}
 					days={days}
+					rates={rates}
 					labelFor={labelFor}
 					onClose={() => setOpen(null)}
 				/>

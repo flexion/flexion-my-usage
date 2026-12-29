@@ -14,6 +14,7 @@ const PAYLOAD: UsagePayload = {
 	days: [],
 	previous: { notionalCost: 0, tokens: 0, responses: 0 },
 	previousByModel: [],
+	rates: [],
 	efficiency: {
 		responses: 0,
 		input: 0,

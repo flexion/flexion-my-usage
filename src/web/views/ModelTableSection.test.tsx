@@ -13,6 +13,7 @@ import type {
 	DayBucket,
 	ModelTotals,
 	PreviousModelTotals,
+	RateCard,
 } from "../../usage-payload";
 import { expectNoAxeViolations } from "../a11y.fixtures.js";
 import { WINDOW as FIVE_DAYS } from "../lib/modelSeries.fixtures.js";
@@ -60,6 +61,7 @@ function section(
 		<ModelTableSection
 			days={days}
 			models={models}
+			rates={[]}
 			labelFor={labelFor}
 			windowLabel={WINDOW}
 			previous={previous}
@@ -387,6 +389,7 @@ describe("ModelTableSection", () => {
 			<ModelTableSection
 				days={[]}
 				models={models(1, 9)}
+				rates={[]}
 				labelFor={label}
 				windowLabel={WINDOW}
 				previous={[]}
@@ -865,6 +868,7 @@ function TableAndDay() {
 			<ModelTableSection
 				days={FIVE_DAYS}
 				models={rankModels(FIVE_DAYS)}
+				rates={[]}
 				labelFor={modelLabeler(FIVE_DAYS)}
 				windowLabel="Last 5 days"
 				previous={[]}
@@ -889,6 +893,23 @@ function TableAndDay() {
 // window is the five days in lib/modelSeries.fixtures.ts: opus $7.00, haiku $6.50 and the two
 // Sonnet versions $3.75 together, ranked in that order on cost, each with a daily pattern of its
 // own. The drawer's own content (chart, table, marks) is tested in ModelDetail.test.tsx.
+const DRAWER_RATES: RateCard[] = ["claude-opus-4-1", "claude-haiku-4-5"].map(
+	(model, i) => ({
+		provider: "p",
+		model,
+		rates: {
+			input: 10 + i,
+			output: 50 + i,
+			cacheRead: null,
+			cacheWrite: null,
+			reasoning: null,
+		},
+		tableKey: model,
+		listPrice: false,
+		overridden: false,
+	}),
+);
+
 describe("the model drawer", () => {
 	const OPUS = "claude-opus-4-1";
 	const HAIKU = "claude-haiku-4-5";
@@ -900,6 +921,7 @@ describe("the model drawer", () => {
 			<ModelTableSection
 				days={window}
 				models={rankModels(window)}
+				rates={DRAWER_RATES}
 				labelFor={modelLabeler(window)}
 				windowLabel="Last 5 days"
 				previous={[]}
@@ -942,6 +964,21 @@ describe("the model drawer", () => {
 			[...r.querySelectorAll("th, td")].map((c) => c.textContent ?? ""),
 		);
 	};
+
+	it("opens each model's drawer with that model's rates (myusage-gow.51)", () => {
+		drawerSection();
+		const inputRate = () =>
+			[...drawer().querySelectorAll("tbody tr")]
+				.map((tr) =>
+					[...tr.querySelectorAll("th, td")].map((c) => c.textContent),
+				)
+				.find((cells) => cells[0] === "Input")?.[1];
+		openModel(OPUS);
+		expect(inputRate()).toBe("$10.00");
+		fireEvent.click(within(drawer()).getByRole("button", { name: "Close" }));
+		openModel(HAIKU);
+		expect(inputRate()).toBe("$11.00");
+	});
 
 	it("shows no drawer until a model is opened", () => {
 		drawerSection();
@@ -1208,6 +1245,7 @@ describe("the model drawer", () => {
 				<ModelTableSection
 					days={window}
 					models={rankModels(window)}
+					rates={DRAWER_RATES}
 					labelFor={modelLabeler(window)}
 					windowLabel="Last 5 days"
 					previous={[]}
@@ -1235,6 +1273,7 @@ describe("the model drawer", () => {
 				<ModelTableSection
 					days={days}
 					models={rankModels(days)}
+					rates={DRAWER_RATES}
 					labelFor={modelLabeler(days)}
 					windowLabel="Last 5 days"
 					previous={[]}

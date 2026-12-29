@@ -1161,6 +1161,66 @@ describe("DailyCostSection: its choices in the page URL", () => {
 		expect(entries()).toBe(before + 1);
 	});
 
+	it("a typed date after the window's last day stays in the input as a draft and opens nothing", () => {
+		draw();
+		const before = entries();
+		const input = screen.getByLabelText("Jump to day") as HTMLInputElement;
+		fireEvent.change(input, { target: { value: "2026-12-01" } });
+		expect(input.value).toBe("2026-12-01");
+		expect(window.location.search).toBe("");
+		expect(dialog()).toBeNull();
+		expect(entries()).toBe(before);
+	});
+
+	it("clearing the input after an out-of-window draft empties it", () => {
+		draw();
+		const input = screen.getByLabelText("Jump to day") as HTMLInputElement;
+		fireEvent.change(input, { target: { value: "0202-09-01" } });
+		expect(input.value).toBe("0202-09-01");
+		fireEvent.change(input, { target: { value: "" } });
+		expect(input.value).toBe("");
+		expect(window.location.search).toBe("");
+		expect(dialog()).toBeNull();
+	});
+
+	it("typing the already-open day again after an out-of-window draft shows the open day, not the draft", () => {
+		at("?day=2026-09-01");
+		draw();
+		const input = screen.getByLabelText("Jump to day") as HTMLInputElement;
+		expect(input.value).toBe("2026-09-01");
+		fireEvent.change(input, { target: { value: "0202-09-01" } });
+		expect(input.value).toBe("0202-09-01");
+		fireEvent.change(input, { target: { value: "2026-09-01" } });
+		expect(input.value).toBe("2026-09-01");
+		expect(window.location.search).toBe("?day=2026-09-01");
+		expect(
+			screen.getByRole("dialog", { name: "Usage on 2026-09-01" }),
+		).toBeTruthy();
+	});
+
+	it("typing a date digit by digit leaves the window, source and range in the address alone", () => {
+		at("?window=7d&source=claude&from=2026-09-01&to=2026-09-03&keep=1");
+		draw();
+		const input = screen.getByLabelText("Jump to day") as HTMLInputElement;
+		const kept = {
+			window: "7d",
+			source: "claude",
+			from: "2026-09-01",
+			to: "2026-09-03",
+			keep: "1",
+		};
+		const params = () =>
+			Object.fromEntries(new URLSearchParams(window.location.search));
+		for (const typed of ["0002-09-01", "0020-09-01", "0202-09-01"]) {
+			fireEvent.change(input, { target: { value: typed } });
+			expect(input.value).toBe(typed);
+			expect(params()).toEqual(kept);
+		}
+		fireEvent.change(input, { target: { value: "2026-09-02" } });
+		expect(input.value).toBe("2026-09-02");
+		expect(params()).toEqual({ ...kept, day: "2026-09-02" });
+	});
+
 	it("a day clicked after an out-of-window draft replaces the draft in the input", () => {
 		const { container } = draw();
 		const input = screen.getByLabelText("Jump to day") as HTMLInputElement;

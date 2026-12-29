@@ -1,7 +1,9 @@
 // Test support for the model drawer (myusage-gow.39): a five-day window, 30 Aug to 3 Sep (so the
-// month boundary shows on the axis), in which four models have deliberately different daily
-// patterns. A drawer that drew the whole window's totals, or another model's days, could not
-// match any of them. Shared by the series helper's, the drawer's and the section's tests.
+// month boundary shows on the axis), in which four models (two of them Sonnet versions, one
+// family) each have a daily pattern of their own and the window's day totals match none of them,
+// so a drawer that drew the window's days or another model's days is told from a right one. The
+// window's totals are $17.25, 1,870 tokens and 15 responses. Shared by the series helper's, the
+// drawer's and the section's tests.
 import type { DayBucket, ModelTotals } from "../../usage-payload";
 import { modelKey } from "./modelStacks";
 
@@ -75,9 +77,11 @@ const SONNET_4_5: (Figures | null)[] = [
 	null,
 	null,
 ];
+// Together with SONNET_4_5 the family peaks on 30 Aug ($1.25, 110 tokens), a day neither version
+// peaks on (4.5 on 1 Sep, 4 on 31 Aug), so a heaviest day found per version would be wrong.
 const SONNET_4: (Figures | null)[] = [
-	[0.25, 20, 1],
-	[0.75, 70, 1],
+	[0.75, 60, 1],
+	[1, 70, 1],
 	null,
 	[0.5, 40, 1],
 	null,
@@ -100,6 +104,3 @@ export const WINDOW: DayBucket[] = DAYS.map((date, i) =>
 		}),
 	),
 );
-
-/** The window's cost, tokens and responses over every model, written out. */
-export const WINDOW_TOTALS = { cost: 16.5, tokens: 1830, responses: 15 };

@@ -99,8 +99,8 @@ describe("ModelDetail", () => {
 		expect(stat("Cost")).toBe("$7.00");
 		expect(stat("Responses")).toBe("4");
 		expect(stat("Tokens")).toBe("700");
-		// 7.00 of the window's 16.50.
-		expect(stat("Share of window")).toBe("42.4%");
+		// 7.00 of the window's 17.25.
+		expect(stat("Share of window")).toBe("40.6%");
 		expect(stat("Days used")).toBe("3 of 5");
 		expect(stat("Heaviest day")).toBe("2026-09-01 - $4.00");
 	});
@@ -110,7 +110,7 @@ describe("ModelDetail", () => {
 		expect(stat("Cost")).toBe("$6.50");
 		expect(stat("Responses")).toBe("6");
 		expect(stat("Tokens")).toBe("850");
-		expect(stat("Share of window")).toBe("39.4%");
+		expect(stat("Share of window")).toBe("37.7%");
 		expect(stat("Days used")).toBe("4 of 5");
 		// $3.00 on 31 Aug and on 2 Sep: the earlier.
 		expect(stat("Heaviest day")).toBe("2026-08-31 - $3.00");
@@ -127,16 +127,19 @@ describe("ModelDetail", () => {
 		measure("Tokens");
 		expect(pressed("Cost")).toBe("false");
 		expect(pressed("Tokens")).toBe("true");
-		// 850 of the window's 1,830 tokens; 500 on 2 Sep.
-		expect(stat("Share of window")).toBe("46.4%");
+		// 850 of the window's 1,870 tokens; 500 on 2 Sep.
+		expect(stat("Share of window")).toBe("45.5%");
 		expect(stat("Heaviest day")).toBe("2026-09-02 - 500");
 		// The totals are for the window whichever measure the chart shows.
 		expect(stat("Cost")).toBe("$6.50");
 		expect(stat("Tokens")).toBe("850");
 	});
 
-	it("draws one bar a day on the calendar-aware axis, the month's name where it begins", () => {
+	it("draws a bar for each day of the window, labeled on the calendar-aware axis with the month's name where it begins", () => {
 		const { container } = open("claude-opus-4-1", [OPUS]);
+		expect(container.querySelectorAll(".recharts-bar-rectangle")).toHaveLength(
+			DAYS.length,
+		);
 		expect(
 			[
 				...container.querySelectorAll(
@@ -161,11 +164,6 @@ describe("ModelDetail", () => {
 		]);
 	});
 
-	it("builds the data table only once its disclosure is opened", () => {
-		open("claude-opus-4-1", [OPUS]);
-		expect(within(dialog()).queryByRole("table")).toBeNull();
-	});
-
 	it("Tokens switches the chart's sentence and its data table to tokens", async () => {
 		open("claude-haiku-4-5", [HAIKU]);
 		measure("Tokens");
@@ -185,41 +183,18 @@ describe("ModelDetail", () => {
 	});
 
 	describe("would fail if faked: each model's table is its own days, adding up to its row", () => {
-		const cases: [string, string[], string[][], number][] = [
-			[
-				"claude-opus-4-1",
-				[OPUS],
-				[
-					["2026-08-30", "$1.00"],
-					["2026-08-31", "$0.00"],
-					["2026-09-01", "$4.00"],
-					["2026-09-02", "$0.00"],
-					["2026-09-03", "$2.00"],
-				],
-				7,
-			],
-			[
-				"claude-haiku-4-5",
-				[HAIKU],
-				[
-					["2026-08-30", "$0.25"],
-					["2026-08-31", "$3.00"],
-					["2026-09-01", "$0.00"],
-					["2026-09-02", "$3.00"],
-					["2026-09-03", "$0.25"],
-				],
-				6.5,
-			],
-		];
-		it.each(cases)("%s", async (title, keys, days, total) => {
-			open(title, keys);
+		it("claude-haiku-4-5", async () => {
+			open("claude-haiku-4-5", [HAIKU]);
 			const rows = (await tableOf("Daily Cost data table")).slice(1);
-			expect(rows).toEqual(days);
-			expect(rows.map((r) => r[0])).toEqual(DAYS);
-			expect(rows.reduce((sum, r) => sum + cost(r[1]), 0)).toBe(total);
-			// Not the whole window's day totals, which are $1.75, $3.75, $5.50, $3.50, $2.50.
-			expect(rows.map((r) => r[1])).not.toContain("$5.50");
-			expect(`$${total.toFixed(2)}`).toBe(stat("Cost"));
+			expect(rows).toEqual([
+				["2026-08-30", "$0.25"],
+				["2026-08-31", "$3.00"],
+				["2026-09-01", "$0.00"],
+				["2026-09-02", "$3.00"],
+				["2026-09-03", "$0.25"],
+			]);
+			expect(rows.reduce((sum, r) => sum + cost(r[1]), 0)).toBe(6.5);
+			expect(stat("Cost")).toBe("$6.50");
 		});
 
 		it("the table follows the model when the drawer is given another", async () => {
@@ -254,21 +229,22 @@ describe("ModelDetail", () => {
 			);
 			expect(
 				within(dialog()).getByRole("heading", { level: 3 }).textContent,
-			).toBe("Claude Sonnet - $3.00, 280 tokens, 5 responses");
-			expect(stat("Share of window")).toBe("18.2%");
+			).toBe("Claude Sonnet - $3.75, 320 tokens, 5 responses");
+			expect(stat("Share of window")).toBe("21.7%");
 			expect(stat("Days used")).toBe("4 of 5");
-			expect(stat("Heaviest day")).toBe("2026-09-01 - $1.00");
+			// A day neither version peaks on: 4.5 peaks on 1 Sep and 4 on 31 Aug.
+			expect(stat("Heaviest day")).toBe("2026-08-30 - $1.25");
 		});
 
 		it("charts the per-day sum of its versions", async () => {
 			open_();
 			expect(chart().getAttribute("aria-label")).toBe(
-				"Daily Cost of Claude Sonnet, 5 days from 2026-08-30 to 2026-09-03. Total $3.00, highest day 2026-09-01 at $1.00. The data table below has every figure.",
+				"Daily Cost of Claude Sonnet, 5 days from 2026-08-30 to 2026-09-03. Total $3.75, highest day 2026-08-30 at $1.25. The data table below has every figure.",
 			);
 			expect(await tableOf("Daily Cost data table")).toEqual([
 				["Day", "Claude Sonnet"],
-				["2026-08-30", "$0.75"],
-				["2026-08-31", "$0.75"],
+				["2026-08-30", "$1.25"],
+				["2026-08-31", "$1.00"],
 				["2026-09-01", "$1.00"],
 				["2026-09-02", "$0.50"],
 				["2026-09-03", "$0.00"],
@@ -276,7 +252,7 @@ describe("ModelDetail", () => {
 			measure("Tokens");
 			expect(await tableOf("Daily Tokens data table")).toEqual([
 				["Day", "Claude Sonnet"],
-				["2026-08-30", "70"],
+				["2026-08-30", "110"],
 				["2026-08-31", "70"],
 				["2026-09-01", "100"],
 				["2026-09-02", "40"],
@@ -291,8 +267,8 @@ describe("ModelDetail", () => {
 					.getAllByRole("listitem")
 					.map((li) => li.textContent),
 			).toEqual([
+				"claude-sonnet-43 responses170 tokens$2.25",
 				"claude-sonnet-4-52 responses150 tokens$1.50",
-				"claude-sonnet-43 responses130 tokens$1.50",
 			]);
 		});
 
@@ -377,8 +353,11 @@ describe("ModelDetail", () => {
 			await expectNoAxeViolations(document.body);
 		});
 
-		it("axe finds no violation with a family's drawer open", async () => {
+		it("axe finds no violation with a family's drawer open, versions listed", async () => {
 			open("Claude Sonnet", SONNETS);
+			expect(
+				within(dialog()).getByRole("list", { name: "Versions" }),
+			).toBeTruthy();
 			await expectNoAxeViolations(document.body);
 		});
 

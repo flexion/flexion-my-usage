@@ -62,7 +62,7 @@ await turn();
 const ms = performance.now() - started;
 
 const redrawn = document.querySelector('section[aria-label="Daily Tokens"]');
-// What the year page had drawn before the model drawer was asked for: no drawer, so no series for it.
+// How many drawers were on the page before the click below: the page does not open one itself.
 const drawersBefore = document.querySelectorAll('[role="dialog"]').length;
 const redrawnReport = {
 	sections: document.querySelectorAll("section").length,
@@ -89,6 +89,8 @@ const drawerReport = {
 	label: drawer?.getAttribute("aria-label") ?? null,
 	chart:
 		drawer?.querySelector('[role="img"]')?.getAttribute("aria-label") ?? null,
+	// What was drawn, not just what was announced: one bar rectangle a day.
+	bars: drawer?.querySelectorAll(".recharts-bar-rectangle").length ?? 0,
 };
 process.stdout.write(
 	`${JSON.stringify({

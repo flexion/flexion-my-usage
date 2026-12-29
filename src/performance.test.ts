@@ -213,6 +213,7 @@ describe("the page on a year of heavy usage", () => {
 			dialogs: number;
 			label: string | null;
 			chart: string | null;
+			bars: number;
 		};
 	};
 	let run: Run;
@@ -242,9 +243,9 @@ describe("the page on a year of heavy usage", () => {
 		expect(run.ms).toBeLessThan(PAGE_BUDGET_MS);
 	});
 
-	it(`holds a model's drawer back until it is opened, then opens it over the whole year within ${DRAWER_BUDGET_MS} ms`, () => {
+	it(`opens a model's drawer over the whole year within ${DRAWER_BUDGET_MS} ms`, () => {
 		const { drawer } = run;
-		// The interactive page above carries no drawer: its series is built only when one opens.
+		// No drawer was open before the click: the page does not open one itself.
 		expect(drawer.before).toBe(0);
 		// The first model's button opened one drawer, named for that model...
 		expect(drawer.opener ?? "").toMatch(/, show model details$/);
@@ -254,6 +255,7 @@ describe("the page on a year of heavy usage", () => {
 		);
 		// ...and drew the model across every day of the year, not a truncated window.
 		expect(drawer.chart).toMatch(/365 days from 2025-06-16 to 2026-06-15/);
+		expect(drawer.bars).toBeGreaterThanOrEqual(1);
 		expect(drawer.ms).toBeLessThan(DRAWER_BUDGET_MS);
 	});
 });

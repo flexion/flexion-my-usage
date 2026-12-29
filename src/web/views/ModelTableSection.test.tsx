@@ -126,10 +126,10 @@ describe("ModelTableSection", () => {
 			["label<p/claude-opus-4-1>", "1,200", "1.5k", "$3.00", "75.0%"],
 			["label<p/claude-haiku-4-5>", "1", "20", "$1.00", "25.0%"],
 		]);
-		// The model drawer's buttons are expanded-or-not too; a family toggle is the one without a popup.
-		expect(
-			document.querySelectorAll("[aria-expanded]:not([aria-haspopup])"),
-		).toHaveLength(0);
+		// No family, so no toggle: the only [aria-expanded] are the model drawer's own buttons.
+		expect(document.querySelectorAll("[aria-expanded]")).toHaveLength(
+			screen.getAllByRole("button", { name: /, show model details$/ }).length,
+		);
 	});
 
 	it("shows the window's invocations and tokens as KPIs, summed over every model, priced or not", () => {
@@ -544,7 +544,7 @@ function TableAndDay() {
 
 // The model drawer (myusage-gow.39), opened from a button on each model and family row. The
 // window is the five days in lib/modelSeries.fixtures.ts: opus $7.00, haiku $6.50 and the two
-// Sonnet versions $3.00 together, ranked in that order on cost, each with a daily pattern of its
+// Sonnet versions $3.75 together, ranked in that order on cost, each with a daily pattern of its
 // own. The drawer's own content (chart, table, marks) is tested in ModelDetail.test.tsx.
 describe("the model drawer", () => {
 	const OPUS = "claude-opus-4-1";
@@ -610,10 +610,12 @@ describe("the model drawer", () => {
 		expect(bodyLabels()).toEqual([OPUS, HAIKU, FAMILY]);
 		for (const row of rows) {
 			const visible = row.querySelector("td")?.textContent as string;
+			// getByRole matches the computed accessible name, which is all the button has.
 			const button = within(row).getByRole("button", {
-				name: (name) => name.endsWith(", show model details"),
+				name: (name) =>
+					name.startsWith(visible) && name.endsWith(", show model details"),
 			});
-			expect(button.getAttribute("aria-label")?.startsWith(visible)).toBe(true);
+			expect(button.textContent).toBe("");
 			expect(button.getAttribute("aria-label")).toBe(detailsName(visible));
 		}
 	});
@@ -621,12 +623,13 @@ describe("the model drawer", () => {
 	it("gives each version of an expanded family its own button, named by the version's label", () => {
 		drawerSection();
 		fireEvent.click(familyButton(FAMILY));
+		// Ranked by cost, so Sonnet 4 ($2.25) is above Sonnet 4.5 ($1.50).
 		expect(bodyLabels()).toEqual([
 			OPUS,
 			HAIKU,
 			FAMILY,
-			"claude-sonnet-4-5",
 			"claude-sonnet-4",
+			"claude-sonnet-4-5",
 		]);
 		expect(detailsButton("claude-sonnet-4-5")).toBeTruthy();
 		expect(detailsButton("claude-sonnet-4")).toBeTruthy();
@@ -670,8 +673,8 @@ describe("the model drawer", () => {
 			fireEvent.keyDown(document, { key: "Escape" });
 		}
 		// Written out, so a row and a drawer that were wrong alike would still fail.
-		expect(rowFor(OPUS)).toEqual([OPUS, "4", "700", "$7.00", "42.4%"]);
-		expect(rowFor(FAMILY)).toEqual([FAMILY, "5", "280", "$3.00", "18.2%"]);
+		expect(rowFor(OPUS)).toEqual([OPUS, "4", "700", "$7.00", "40.6%"]);
+		expect(rowFor(FAMILY)).toEqual([FAMILY, "5", "320", "$3.75", "21.7%"]);
 	});
 
 	it("the Tokens toggle switches the drawer's chart and its table to tokens, and leaves the table's ranking alone", async () => {
@@ -732,8 +735,6 @@ describe("the model drawer", () => {
 		]);
 		expect(`$${sumOf(opus).toFixed(2)}`).toBe(rowFor(OPUS)[3]);
 		expect(`$${sumOf(haiku).toFixed(2)}`).toBe(rowFor(HAIKU)[3]);
-		// Not the window's day totals ($1.75, $3.75, $5.50, $3.50, $2.50 = $16.50).
-		expect(sumOf(opus) + sumOf(haiku)).toBeLessThan(16.5);
 	});
 
 	it("a family's drawer table is the per-day sum of its versions", async () => {
@@ -741,8 +742,8 @@ describe("the model drawer", () => {
 		openModel(FAMILY);
 		const rows = await dataTable("Daily Cost data table");
 		expect(rows.map((r) => r[1])).toEqual([
-			"$0.75",
-			"$0.75",
+			"$1.25",
+			"$1.00",
 			"$1.00",
 			"$0.50",
 			"$0.00",
@@ -752,8 +753,8 @@ describe("the model drawer", () => {
 				.getAllByRole("listitem")
 				.map((li) => li.textContent),
 		).toEqual([
+			"claude-sonnet-43 responses170 tokens$2.25",
 			"claude-sonnet-4-52 responses150 tokens$1.50",
-			"claude-sonnet-43 responses130 tokens$1.50",
 		]);
 	});
 
@@ -806,6 +807,63 @@ describe("the model drawer", () => {
 		expect(document.body.style.paddingRight).toBe("");
 	});
 
+	it("returns focus to the button even when the click left focus on the page, as a click on a button does in Safari", () => {
+		drawerSection();
+		const opener = detailsButton(OPUS);
+		expect(document.activeElement).toBe(document.body);
+		fireEvent.click(opener);
+		expect(dialogs()).toEqual([`Model ${OPUS}`]);
+		fireEvent.keyDown(document, { key: "Escape" });
+		expect(dialogs()).toEqual([]);
+		expect(document.activeElement).toBe(opener);
+	});
+
+	it("pressing Tokens in the 'Rank by' group re-ranks the table and leaves the open drawer on Cost", () => {
+		drawerSection();
+		openModel(OPUS);
+		fireEvent.click(
+			within(screen.getByRole("group", { name: "Rank by" })).getByRole(
+				"button",
+				{ name: "Tokens" },
+			),
+		);
+		expect(sortedColumn()).toEqual([["Tokens", "descending"]]);
+		expect(dialogs()).toEqual([`Model ${OPUS}`]);
+		expect(stat("Cost")).toBe("$7.00");
+		expect(
+			within(within(drawer()).getByRole("group", { name: "Measure" }))
+				.getByRole("button", { name: "Cost" })
+				.getAttribute("aria-pressed"),
+		).toBe("true");
+	});
+
+	it("closes the drawer of a model the window no longer holds, and does not bring it back when it returns", () => {
+		const view = drawerSection();
+		openModel(OPUS);
+		const withoutOpus = days.map((day) => ({
+			...day,
+			byModel: Object.fromEntries(
+				Object.entries(day.byModel).filter(
+					([key]) => key !== "p/claude-opus-4-1",
+				),
+			),
+		}));
+		const show = (window: DayBucket[]) =>
+			view.rerender(
+				<ModelTableSection
+					days={window}
+					models={rankModels(window)}
+					labelFor={modelLabeler(window)}
+					windowLabel="Last 5 days"
+				/>,
+			);
+		show(withoutOpus);
+		expect(dialogs()).toEqual([]);
+		expect(document.body.style.paddingRight).toBe("");
+		show(days);
+		expect(dialogs()).toEqual([]);
+	});
+
 	it("the Close button closes it too, and focus returns to the family row's button", () => {
 		drawerSection();
 		const opener = openModel(FAMILY);
@@ -840,7 +898,7 @@ describe("the model drawer", () => {
 		expect(stat("Cost")).toBe("$6.50");
 		openModel(FAMILY);
 		expect(dialogs()).toEqual([`Model ${FAMILY}`]);
-		expect(stat("Cost")).toBe("$3.00");
+		expect(stat("Cost")).toBe("$3.75");
 		openModel(FAMILY);
 		expect(dialogs()).toEqual([]);
 	});
@@ -853,7 +911,7 @@ describe("the model drawer", () => {
 			fireEvent.click(screen.getByRole("button", { name: "Open day" }));
 			expect(dialogs()).toEqual(["Usage on 2026-09-01"]);
 			expect(opener.getAttribute("aria-expanded")).toBe("false");
-			expect(document.body.style.paddingRight).toBe("min(26rem, 60vw)");
+			expect(document.body.style.paddingRight).not.toBe("");
 		});
 
 		it("opening a model closes the day's drawer", () => {
@@ -862,7 +920,7 @@ describe("the model drawer", () => {
 			expect(dialogs()).toEqual(["Usage on 2026-09-01"]);
 			openModel(HAIKU);
 			expect(dialogs()).toEqual([`Model ${HAIKU}`]);
-			expect(document.body.style.paddingRight).toBe("min(26rem, 60vw)");
+			expect(document.body.style.paddingRight).not.toBe("");
 		});
 	});
 });

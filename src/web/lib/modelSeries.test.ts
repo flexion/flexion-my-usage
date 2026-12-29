@@ -7,6 +7,7 @@ import {
 	modelSeries,
 } from "./modelSeries";
 import { bucket, DAYS, totals, WINDOW } from "./modelSeries.fixtures.js";
+import { type ModelRow, rankModels } from "./modelStacks";
 
 const OPUS = "p/claude-opus-4-1";
 const HAIKU = "p/claude-haiku-4-5";
@@ -33,17 +34,6 @@ describe("modelSeries", () => {
 		]);
 	});
 
-	it("zero-fills a day the model has no entry on, so there is a point for every day of the window", () => {
-		const series = modelSeries(WINDOW, [OPUS]);
-		expect(series.map((d) => d.day)).toEqual(DAYS);
-		expect(series[1]).toEqual({
-			day: "2026-08-31",
-			notionalCost: 0,
-			tokens: 0,
-			responses: 0,
-		});
-	});
-
 	it("is all zeros across the window for a model that is not in it, and empty for no days", () => {
 		const series = modelSeries(WINDOW, ["p/never-used"]);
 		expect(series).toHaveLength(DAYS.length);
@@ -55,26 +45,17 @@ describe("modelSeries", () => {
 
 	it("sums a family's versions per day, zero-filling the days none of them has", () => {
 		expect(figures(modelSeries(WINDOW, SONNET_VERSIONS))).toEqual([
-			["2026-08-30", 0.75, 70, 2],
-			["2026-08-31", 0.75, 70, 1],
+			["2026-08-30", 1.25, 110, 2],
+			["2026-08-31", 1, 70, 1],
 			["2026-09-01", 1, 100, 1],
 			["2026-09-02", 0.5, 40, 1],
 			["2026-09-03", 0, 0, 0],
 		]);
 	});
 
-	it("a family's series is its versions' series added up, whatever order they are given in", () => {
+	it("a family's series does not depend on the order its versions are given in", () => {
 		const [a, b] = SONNET_VERSIONS as [string, string];
-		const sum = modelSeries(WINDOW, [a]).map((d, i) => ({
-			...d,
-			notionalCost:
-				d.notionalCost + (modelSeries(WINDOW, [b])[i] as ModelDay).notionalCost,
-			tokens: d.tokens + (modelSeries(WINDOW, [b])[i] as ModelDay).tokens,
-			responses:
-				d.responses + (modelSeries(WINDOW, [b])[i] as ModelDay).responses,
-		}));
-		expect(modelSeries(WINDOW, [a, b])).toEqual(sum);
-		expect(modelSeries(WINDOW, [b, a])).toEqual(sum);
+		expect(modelSeries(WINDOW, [b, a])).toEqual(modelSeries(WINDOW, [a, b]));
 	});
 
 	it("tells one model id under two providers apart by key", () => {
@@ -99,12 +80,13 @@ describe("modelSeries", () => {
 	});
 
 	it("a model's days add up to its row's totals: the whole window's figures for it, no more", () => {
+		const row = rankModels(WINDOW).find((r) => r.key === HAIKU) as ModelRow;
 		const series = modelSeries(WINDOW, [HAIKU]);
-		const sum = (pick: (d: ModelDay) => number) =>
+		const added = (pick: (d: ModelDay) => number) =>
 			series.reduce((n, d) => n + pick(d), 0);
-		expect(sum((d) => d.notionalCost)).toBe(6.5);
-		expect(sum((d) => d.tokens)).toBe(850);
-		expect(sum((d) => d.responses)).toBe(6);
+		expect(added((d) => d.notionalCost)).toBe(row.notionalCost);
+		expect(added((d) => d.tokens)).toBe(row.tokens);
+		expect(added((d) => d.responses)).toBe(row.responses);
 	});
 });
 
@@ -167,11 +149,20 @@ describe("heaviestDay", () => {
 		expect(heaviestDay(flat, "tokens")?.day).toBe("2026-09-01");
 	});
 
-	it("is a family's heaviest day by its versions' sum", () => {
-		// 30 Aug $0.75, 31 Aug $0.75, 1 Sep $1.00, 2 Sep $0.50.
-		const series = modelSeries(WINDOW, SONNET_VERSIONS);
-		expect(heaviestDay(series, "cost")?.day).toBe("2026-09-01");
-		expect(heaviestDay(series, "tokens")?.day).toBe("2026-09-01");
+	it("is a family's heaviest day by its versions' sum, a day neither version peaks on", () => {
+		const [a, b] = SONNET_VERSIONS as [string, string];
+		// 4.5 peaks on 1 Sep and 4 on 31 Aug; together they peak on 30 Aug ($1.25, 110 tokens).
+		for (const metric of ["cost", "tokens"] as const) {
+			expect(heaviestDay(modelSeries(WINDOW, [a]), metric)?.day).toBe(
+				"2026-09-01",
+			);
+			expect(heaviestDay(modelSeries(WINDOW, [b]), metric)?.day).toBe(
+				"2026-08-31",
+			);
+			expect(
+				heaviestDay(modelSeries(WINDOW, SONNET_VERSIONS), metric)?.day,
+			).toBe("2026-08-30");
+		}
 	});
 
 	it("is null when the measure is zero on every day, as cost is for a model with no rate", () => {

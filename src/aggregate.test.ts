@@ -12,7 +12,7 @@ import {
 	type ModelTotals,
 	tabulate,
 } from "./aggregate.js";
-import type { PricedRow } from "./pricing.js";
+import { FIRST_PARTY_FALLBACK_LABEL, type PricedRow } from "./pricing.js";
 import { periodTotals, TOP_SESSIONS, unpricedModels } from "./usage-payload.js";
 import { previousWindowEnd, windowSpan } from "./usage-window.js";
 
@@ -446,6 +446,58 @@ describe("aggregateDaily: totals", () => {
 		expect(sonnet?.overridden).toBe(true);
 		expect(gpt?.model).toBe("gpt-5");
 		expect(gpt).not.toHaveProperty("overridden");
+	});
+
+	it("marks a model's series as list-priced when any of its responses carries the first-party price label, and not otherwise", () => {
+		const [day] = aggregateDaily(
+			[
+				pricedRow({
+					tokens: { input: 100 },
+					notionalCost: 1,
+					priceLabel: FIRST_PARTY_FALLBACK_LABEL,
+				}),
+				pricedRow({ tokens: { input: 100 }, notionalCost: 1 }),
+				pricedRow({
+					provider: "openai",
+					model: "gpt-5",
+					tokens: { input: 10 },
+					notionalCost: 1,
+				}),
+				pricedRow({
+					provider: "mine",
+					model: "gpt-5",
+					tokens: { input: 10 },
+					notionalCost: 1,
+					overridden: true,
+				}),
+			],
+			1,
+			now(),
+		);
+		const byProvider = Object.fromEntries(
+			seriesOf(day).map((s) => [s.provider, s]),
+		);
+		expect(byProvider.anthropic?.listPriced).toBe(true);
+		expect(byProvider.openai).not.toHaveProperty("listPriced");
+		// An override carries its own mark and not this one.
+		expect(byProvider.mine?.overridden).toBe(true);
+		expect(byProvider.mine).not.toHaveProperty("listPriced");
+	});
+
+	it("marks the list price per day: a day without a list-priced response of the model carries no mark", () => {
+		const days = aggregateDaily(
+			[
+				pricedRow({
+					timestamp: at(2026, 9, 18),
+					priceLabel: FIRST_PARTY_FALLBACK_LABEL,
+				}),
+				pricedRow({ timestamp: at(2026, 9, 19) }),
+			],
+			2,
+			now(),
+		);
+		expect(seriesOf(days[0] as DayBucket)[0]?.listPriced).toBe(true);
+		expect(seriesOf(days[1] as DayBucket)[0]).not.toHaveProperty("listPriced");
 	});
 
 	it("keeps unpriced responses' tokens at cost 0 and reports them per model", () => {
@@ -1817,6 +1869,24 @@ describe("aggregateWindow", () => {
 		);
 		expect(days.map((d) => d.responses)).toEqual([1, 0, 0, 0, 1]);
 		expect(previous.responses).toBe(2);
+	});
+
+	it("with a source, marks a model list-priced only when a list-priced response of that source is on show", () => {
+		const rows = [
+			pricedRow({
+				source: "claude",
+				tokens: { input: 10 },
+				priceLabel: FIRST_PARTY_FALLBACK_LABEL,
+			}),
+			pricedRow({ source: "codex", tokens: { input: 10 } }),
+		];
+		const marked = (source: string | null) =>
+			seriesOf(
+				aggregateWindow(tabulate(rows), WINDOW, NOW(), source).days.at(-1),
+			)[0]?.listPriced;
+		expect(marked(null)).toBe(true);
+		expect(marked("claude")).toBe(true);
+		expect(marked("codex")).toBeUndefined();
 	});
 
 	it("with a source, counts only that source's rows, in every section and in the previous window", () => {

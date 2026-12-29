@@ -153,6 +153,7 @@ export function heavyYearPayload(): UsagePayload {
 	return {
 		days,
 		previous: { notionalCost: 0, tokens: 0, responses: 0 },
+		previousByModel: [],
 		efficiency: {
 			responses: total,
 			input: total * 2_000,

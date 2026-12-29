@@ -55,6 +55,7 @@ function payload(generation: number, laterDayResponses = 0): UsagePayload {
 			{ day: "2026-09-02", ...EMPTY_DAY, responses: laterDayResponses },
 		],
 		previous: { notionalCost: 0, tokens: 0, responses: 0 },
+		previousByModel: [],
 		efficiency: {
 			responses: 0,
 			input: 0,

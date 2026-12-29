@@ -145,6 +145,7 @@ function Dashboard({
 	const {
 		days,
 		previous,
+		previousByModel,
 		efficiency,
 		skills,
 		latency,
@@ -191,6 +192,8 @@ function Dashboard({
 				models={rankModels(days)}
 				labelFor={labelFor}
 				windowLabel={selectionLabel(window)}
+				previous={previousByModel}
+				previousDays={days.length}
 			/>
 			<UnpricedSection models={unpricedModels(days)} labelFor={labelFor} />
 			<ProjectsSection

@@ -7,6 +7,7 @@ import {
 	type ModelLatency,
 	type ModelTotals,
 	type PeriodTotals,
+	type PreviousModelTotals,
 	type ProjectTotals,
 	type SessionTotals,
 	type SkillsUsage,
@@ -452,26 +453,48 @@ function dailyCollector(
 /**
  * The totals of the window just before the one being aggregated, summed the way `periodTotals`
  * sums daily buckets (each day's figures first, then the days oldest first) so the answer is the
- * same figure, not merely a close one.
+ * same figure, not merely a close one; and each model's own totals over it (myusage-gow.40), from
+ * the same rows, listed in the order the models first appeared.
  */
 function previousCollector(t: RowTable, dayCount: number) {
 	const cost = new Float64Array(dayCount);
 	const tokens = new Float64Array(dayCount);
 	const responses = new Float64Array(dayCount);
+	const seriesCount = t.seriesInfo.length;
+	const modelCost = new Float64Array(seriesCount);
+	const modelTokens = new Float64Array(seriesCount);
+	const modelResponses = new Float64Array(seriesCount);
 	return {
 		add(i: number, index: number): void {
 			cost[index] = (cost[index] as number) + (t.notionalCost[i] as number);
 			tokens[index] = (tokens[index] as number) + (t.tokens[i] as number);
 			responses[index] = (responses[index] as number) + 1;
+			const series = t.series[i] as number;
+			modelCost[series] =
+				(modelCost[series] as number) + (t.notionalCost[i] as number);
+			modelTokens[series] =
+				(modelTokens[series] as number) + (t.tokens[i] as number);
+			modelResponses[series] = (modelResponses[series] as number) + 1;
 		},
-		finish(): PeriodTotals {
+		finish(): { total: PeriodTotals; byModel: PreviousModelTotals[] } {
 			const total: PeriodTotals = { notionalCost: 0, tokens: 0, responses: 0 };
 			for (let index = 0; index < dayCount; index++) {
 				total.notionalCost += cost[index] as number;
 				total.tokens += tokens[index] as number;
 				total.responses += responses[index] as number;
 			}
-			return total;
+			const byModel: PreviousModelTotals[] = [];
+			t.seriesInfo.forEach(({ provider, model }, id) => {
+				if ((modelResponses[id] as number) === 0) return;
+				byModel.push({
+					provider,
+					model,
+					notionalCost: modelCost[id] as number,
+					tokens: modelTokens[id] as number,
+					responses: modelResponses[id] as number,
+				});
+			});
+			return { total, byModel };
 		},
 	};
 }
@@ -1021,6 +1044,7 @@ export type WindowAggregates = Pick<
 	UsagePayload,
 	| "days"
 	| "previous"
+	| "previousByModel"
 	| "efficiency"
 	| "skills"
 	| "latency"
@@ -1031,8 +1055,9 @@ export type WindowAggregates = Pick<
 
 /**
  * Every section's figures for the window of `windowDays` days ending `now`, and the totals of
- * the window of the same length just before it (for the tiles' change badges, myusage-gow.3), in
- * one pass over the table. With a `source`, only that source's rows count; a name no row carries
+ * the window of the same length just before it, in all (for the tiles' change badges,
+ * myusage-gow.3) and per model (for the By Model table's, myusage-gow.40), in one pass over the
+ * table. With a `source`, only that source's rows count; a name no row carries
  * counts them all, as the data route answers a stale or edited link. Each figure is the one its
  * own `aggregateX` gives.
  */
@@ -1059,9 +1084,11 @@ export function aggregateWindow(
 		[days, efficiency, skills, latency, projects, sessions, breakdown],
 		previous.add,
 	);
+	const earlier = previous.finish();
 	return {
 		days: days.finish(),
-		previous: previous.finish(),
+		previous: earlier.total,
+		previousByModel: earlier.byModel,
 		efficiency: efficiency.finish(),
 		skills: skills.finish(),
 		latency: latency.finish(),

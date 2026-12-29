@@ -94,6 +94,8 @@ interface Answer {
 	days: number;
 	responses: number;
 	previousResponses: number;
+	previousModels: number;
+	previousModelResponses: number;
 	sources: string[];
 	models: number;
 	sessions: number;
@@ -162,6 +164,9 @@ describe("the data route on a year of heavy usage", () => {
 		expect(recent.responses).toBe(60_000);
 		// The 30 days before them hold usage too, for the tiles' change badges.
 		expect(recent.previousResponses).toBe(60_000);
+		// And each model's own share of them, for the By Model table's change column.
+		expect(recent.previousModels).toBe(15);
+		expect(recent.previousModelResponses).toBe(60_000);
 		expect(recent.models).toBe(15);
 		expect(recent.sessions).toBe(10);
 		expect(recent.breakdown).toBe(570);

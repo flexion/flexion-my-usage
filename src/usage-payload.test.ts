@@ -41,6 +41,15 @@ describe("usagePayloadJson", () => {
 				},
 			],
 			previous: { notionalCost: 0.5, tokens: 400, responses: 1 },
+			previousByModel: [
+				{
+					provider: "anthropic",
+					model: "claude-sonnet-4-5",
+					notionalCost: 0.5,
+					tokens: 400,
+					responses: 1,
+				},
+			],
 			efficiency: {
 				responses: 2,
 				input: 600,

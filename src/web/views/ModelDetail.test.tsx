@@ -423,6 +423,8 @@ describe("ModelDetail", () => {
 					models={rankModels(WINDOW)}
 					labelFor={labelFor}
 					windowLabel="Last 5 days"
+					previous={[]}
+					previousDays={5}
 				/>,
 			);
 			fireEvent.click(

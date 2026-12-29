@@ -2,11 +2,15 @@
 // reader picks the measure the models are ranked by (cost, tokens or responses); each row shows
 // its share of that measure's window total as a bar and a percentage, and two KPIs above the
 // table give the window's invocations (responses) and tokens. The dashboard's cost-composition
-// bar and previous-period delta need per-bucket token splits and a comparison period the data
-// route doesn't carry, so they stay out; the same "not real spend" badge treatment that
-// dashboard gave subscription rows is reused for models no published rate covered. Models are
-// grouped into families (see modelFamily): a family with several versions is one collapsed row
-// with summed figures and a toggle that reveals its versions; a family of one model is just that
+// bar needs per-bucket token splits the data route doesn't carry, so it stays out; the same "not
+// real spend" badge treatment that dashboard gave subscription rows is reused for models no
+// published rate covered. The last column, "vs previous" (myusage-gow.40), is each model's change
+// in the measure the table is ranked by against the window of the same length just before it (the
+// data route sends that window's cost, tokens and responses per model): up, down, flat or new by
+// the KPI tiles' own rules, with rising cost the thing flagged, shown as an arrow and words and
+// never as colour alone. A family compares its versions summed in both windows, those the window
+// no longer lists included. Models are grouped into families (see modelFamily): a family with
+// several versions is one collapsed row with summed figures and a toggle that reveals its versions; a family of one model is just that
 // model's plain row. Which families are open is local state keyed by family name, so it survives
 // a re-rank, and so does the chosen measure.
 //
@@ -20,13 +24,19 @@ import {
 	type ReactNode,
 	useState,
 } from "react";
-import type { DayBucket } from "../../usage-payload";
+import type { DayBucket, PreviousModelTotals } from "../../usage-payload";
 import { Card } from "../components/Card";
 import { KpiCard } from "../components/KpiCard";
 import { MeasureToggle, type ToggleOption } from "../components/MeasureToggle";
 import { NoRateBadge, OverrideBadge } from "../components/RateBadges";
 import { SectionHeader } from "../components/SectionHeader";
+import { TrendBadge } from "../components/TrendBadge";
 import { formatCurrency, formatInt, formatTokens } from "../lib/formatters";
+import {
+	changeOf,
+	previousOfFamily,
+	previousOfModel,
+} from "../lib/modelChange";
 import { groupModelFamilies, type ModelFamily } from "../lib/modelFamily";
 import {
 	measureTotal,
@@ -38,6 +48,7 @@ import {
 	sharePct,
 } from "../lib/modelRanking";
 import type { ModelRow } from "../lib/modelStacks";
+import { previousLabel } from "../lib/trend";
 import { SECTION_IDS } from "../sections";
 import { ModelDetail } from "./ModelDetail";
 
@@ -157,6 +168,8 @@ function FigureRow({
 	measure,
 	total,
 	details,
+	before,
+	comparedTo,
 	indent = false,
 }: {
 	label: ReactNode;
@@ -167,9 +180,14 @@ function FigureRow({
 	total: number;
 	/** The button that opens this row's model drawer. */
 	details: DetailsProps;
+	/** What this row made in the previous window, in the same figures. */
+	before: RankFigures;
+	/** The previous window's name, e.g. "previous 30 days", for the change's spoken label. */
+	comparedTo: string;
 	indent?: boolean;
 }) {
 	const value = measureValue(figures, measure);
+	const change = changeOf(figures, before, measure);
 	return (
 		<tr>
 			<td
@@ -218,7 +236,7 @@ function FigureRow({
 			>
 				{formatCurrency(figures.notionalCost)}
 			</td>
-			<td style={{ ...TD, paddingRight: "1.5rem" }}>
+			<td style={TD}>
 				<div
 					style={{
 						display: "flex",
@@ -234,6 +252,13 @@ function FigureRow({
 					/>
 					<span style={{ minWidth: "3.5rem" }}>{sharePct(value, total)}</span>
 				</div>
+			</td>
+			<td style={{ ...TD, paddingRight: "1.5rem", whiteSpace: "nowrap" }}>
+				{change.direction === "none" ? (
+					"-"
+				) : (
+					<TrendBadge trend={change} comparedTo={comparedTo} compact />
+				)}
 			</td>
 		</tr>
 	);
@@ -308,6 +333,8 @@ export function ModelTableSection({
 	models,
 	labelFor,
 	windowLabel,
+	previous,
+	previousDays,
 }: {
 	/** Every day of the window: the model drawer draws its series from them. */
 	days: DayBucket[];
@@ -315,6 +342,10 @@ export function ModelTableSection({
 	models: ModelRow[];
 	labelFor: (key: string) => string;
 	windowLabel: string;
+	/** What each model made in the window of the same length just before: the change column's base. */
+	previous: PreviousModelTotals[];
+	/** How many days that window (and this one) cover, for the change's spoken label. */
+	previousDays: number;
 }) {
 	const [measure, setMeasure] = useState<RankMeasure>("cost");
 	const [openFamilies, setOpenFamilies] = useState<Record<string, boolean>>({});
@@ -335,7 +366,11 @@ export function ModelTableSection({
 			setOpen(open === id ? null : id);
 		},
 	});
-	const rowProps = { measure, total };
+	const rowProps = {
+		measure,
+		total,
+		comparedTo: previousLabel(previousDays),
+	};
 	return (
 		<Card
 			label="By model"
@@ -425,8 +460,11 @@ export function ModelTableSection({
 									<MeasureHeader column="cost" measure={measure}>
 										Notional cost
 									</MeasureHeader>
-									<MeasureHeader column={null} measure={measure} last>
+									<MeasureHeader column={null} measure={measure}>
 										Share
+									</MeasureHeader>
+									<MeasureHeader column={null} measure={measure} last>
+										vs previous ({measure})
 									</MeasureHeader>
 								</tr>
 							</thead>
@@ -441,6 +479,7 @@ export function ModelTableSection({
 												name={labelFor(only.key)}
 												figures={only}
 												details={detailsFor(only.key)}
+												before={previousOfModel(previous, only.key)}
 												{...rowProps}
 											/>
 										);
@@ -464,6 +503,7 @@ export function ModelTableSection({
 											name={family.name}
 											figures={family}
 											details={detailsFor(family.name)}
+											before={previousOfFamily(previous, family.name)}
 											{...rowProps}
 										/>,
 										...(open ? family.models : []).map((row) => (
@@ -473,6 +513,7 @@ export function ModelTableSection({
 												name={labelFor(row.key)}
 												figures={row}
 												details={detailsFor(row.key)}
+												before={previousOfModel(previous, row.key)}
 												indent
 												{...rowProps}
 											/>

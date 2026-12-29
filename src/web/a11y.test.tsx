@@ -14,6 +14,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { UsagePayload } from "../usage-payload";
 import { App, announcement } from "./App";
 import { expectNoAxeViolations, FULL_PAYLOAD } from "./a11y.fixtures.js";
+import { neverLoadDay } from "./loadDay.fixtures.js";
 
 // Each case renders the whole page and runs axe over every node of it; under a parallel coverage
 // run that came within a second of the default 5s.
@@ -54,7 +55,9 @@ const EMPTY: UsagePayload = {
 };
 
 async function renderApp(payload: UsagePayload = FULL_PAYLOAD) {
-	const view = render(<App save={() => {}} load={async () => payload} />);
+	const view = render(
+		<App loadDay={neverLoadDay} save={() => {}} load={async () => payload} />,
+	);
 	await screen.findByRole("region", { name: "Notional Cost" });
 	return view;
 }
@@ -116,14 +119,22 @@ describe("accessibility (axe)", () => {
 
 	it("the loading page", async () => {
 		const view = render(
-			<App save={() => {}} load={() => new Promise<UsagePayload>(() => {})} />,
+			<App
+				loadDay={neverLoadDay}
+				save={() => {}}
+				load={() => new Promise<UsagePayload>(() => {})}
+			/>,
 		);
 		await clean(view);
 	});
 
 	it("the error page", async () => {
 		const view = render(
-			<App save={() => {}} load={() => Promise.reject(new Error("down"))} />,
+			<App
+				loadDay={neverLoadDay}
+				save={() => {}}
+				load={() => Promise.reject(new Error("down"))}
+			/>,
 		);
 		await screen.findByRole("alert");
 		await clean(view);
@@ -411,7 +422,9 @@ describe("live regions", () => {
 		const pending = new Promise<UsagePayload>((r) => {
 			resolve = r;
 		});
-		const { container } = render(<App save={() => {}} load={() => pending} />);
+		const { container } = render(
+			<App loadDay={neverLoadDay} save={() => {}} load={() => pending} />,
+		);
 		expect(liveRegions(container)).toEqual([announcer(container)]);
 		expect(announcer(container).getAttribute("aria-live")).toBe("polite");
 		expect(announcer(container).textContent).toBe("Loading usage");
@@ -428,7 +441,11 @@ describe("live regions", () => {
 
 	it("says nothing of its own when loading fails: the error is its own alert", async () => {
 		const { container } = render(
-			<App save={() => {}} load={() => Promise.reject(new Error("down"))} />,
+			<App
+				loadDay={neverLoadDay}
+				save={() => {}}
+				load={() => Promise.reject(new Error("down"))}
+			/>,
 		);
 		const alert = await screen.findByRole("alert");
 		expect(announcer(container).textContent).toBe("");

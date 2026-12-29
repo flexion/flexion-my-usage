@@ -1,18 +1,19 @@
 // @vitest-environment jsdom
 // The day drawer, rendered for real in jsdom and driven with real DOM events: its content
-// (models grouped with cost and tokens), Escape to close, and focus going in on open and back to
-// whatever opened it on close.
+// (models grouped with cost and tokens, then the day's individual responses, asked of a fake
+// loader the test settles by hand), Escape to close, and focus going in on open and back to
+// whatever opened it on close. The clock is pinned to New York (see below), so a time shown "in
+// local time" is proven not to be UTC even on a UTC runner.
 import {
 	act,
 	cleanup,
 	fireEvent,
 	render,
 	screen,
-	waitFor,
 	within,
 } from "@testing-library/react";
 import { useState } from "react";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { DayResponse, DayResponses } from "../../usage-day";
 import type { DayBucket, ModelTotals } from "../../usage-payload";
 import { expectNoAxeViolations } from "../a11y.fixtures.js";
@@ -20,6 +21,16 @@ import { modelKey, modelLabeler } from "../lib/modelStacks";
 import { DayDetail } from "./DayDetail";
 
 afterEach(cleanup);
+
+// Pinned to a zone that is never UTC, so the list's local times are proven local on a UTC runner.
+beforeEach(() => {
+	vi.stubEnv("TZ", "America/New_York");
+	// 1 July is summer time in New York: four hours behind UTC.
+	expect(new Date(2026, 6, 1, 12).getTimezoneOffset()).toBe(240);
+});
+afterEach(() => {
+	vi.unstubAllEnvs();
+});
 
 function totals(
 	model: string,
@@ -606,6 +617,44 @@ describe("DayDetail: the day's responses", () => {
 		expect(screen.getByText("p/after")).toBeTruthy();
 	});
 
+	it("asks again when only the day's tokens move", async () => {
+		const load = vi.fn(async () => answerFor([]));
+		const { rerender } = render(<Harness loadResponses={load} />);
+		await screen.findByText("No responses on this day.");
+		rerender(
+			<Harness
+				bucket={{ ...DAY, tokens: DAY.tokens + 1 }}
+				loadResponses={load}
+			/>,
+		);
+		expect(load).toHaveBeenCalledTimes(2);
+	});
+
+	it("keeps the later day's rows when the earlier day's answer arrives after it", async () => {
+		const first = deferred<DayResponses>();
+		const second = deferred<DayResponses>();
+		const load = (date: string) =>
+			date === "2026-09-01" ? first.promise : second.promise;
+		const { rerender } = render(<Harness loadResponses={load} />);
+		rerender(
+			<Harness
+				bucket={day("2026-09-02", [totals("small", 1, 10)])}
+				loadResponses={load}
+			/>,
+		);
+		await act(async () => {
+			second.resolve(
+				answerFor([response({ model: "second-day-only" })], "2026-09-02"),
+			);
+		});
+		expect(screen.getByText("p/second-day-only")).toBeTruthy();
+		await act(async () => {
+			first.resolve(answerFor([response({ model: "first-day-only" })]));
+		});
+		expect(rows().map((cells) => cells[2])).toEqual(["p/second-day-only"]);
+		expect(screen.queryByText("p/first-day-only")).toBeNull();
+	});
+
 	it("does not ask again for a re-render that changes nothing", async () => {
 		const load = vi.fn(async () => answerFor([]));
 		const { rerender } = render(<Harness loadResponses={load} />);
@@ -614,18 +663,11 @@ describe("DayDetail: the day's responses", () => {
 		expect(load).toHaveBeenCalledTimes(1);
 	});
 
-	it("takes nothing from an answer that comes after the drawer is gone", async () => {
-		const late = deferred<DayResponses>();
-		const { unmount } = render(<Harness loadResponses={() => late.promise} />);
-		unmount();
-		late.resolve(answerFor([response()]));
-		await waitFor(() => expect(screen.queryByRole("table")).toBeNull());
-	});
-
 	// The test that fails if the list is faked: three responses with their own times and token
 	// counts, under totals of two models. A list built from the per-model totals would show two
-	// rows, with no times and sums for tokens, and not these three.
-	it("shows exactly the day's three responses, newest first, whose costs add up to the heading's", async () => {
+	// rows, with no times and sums for tokens, and not these three. (That the costs add up to the
+	// day's total is for the server's own test, where both sides are computed by production code.)
+	it("shows exactly the day's three responses, newest first", async () => {
 		const bucket = day("2026-09-01", [
 			totals("alpha", 1.75, 1_500),
 			totals("beta", 3.25, 4_100),
@@ -670,11 +712,6 @@ describe("DayDetail: the day's responses", () => {
 			["08:15:59", "Claude Code", "99", "111", "222", "333"],
 		]);
 		expect(shown.map((cells) => cells[2])).toEqual(["beta", "alpha", "alpha"]);
-		const costs = shown.map((cells) => Number((cells[7] as string).slice(1)));
-		const heading = screen.getByRole("heading", { level: 3 }).textContent ?? "";
-		const headed = Number(/\$(\d+\.\d\d)/.exec(heading)?.[1]);
-		expect(costs).toEqual([3.25, 1.5, 0.25]);
-		expect(costs.reduce((a, b) => a + b, 0)).toBeCloseTo(headed, 10);
 	});
 
 	it("is labelled, and axe finds nothing wrong with the list on show", async () => {

@@ -750,8 +750,7 @@ describe("reply: custom date range", () => {
 	});
 });
 
-// The change check (myusage-gow.28): a route the page polls to learn whether new usage landed,
-// answering with the newest timestamp per source and none of the aggregation the data route does.
+// The day route (myusage-gow.32): one local day's individual responses, for the Daily Cost drawer.
 describe("reply: day route", () => {
 	it("passes the checked day and the source on, and answers JSON, no-store", async () => {
 		const r = await reply(
@@ -810,6 +809,8 @@ describe("reply: day route", () => {
 	});
 });
 
+// The change check (myusage-gow.28): a route the page polls to learn whether new usage landed,
+// answering with the newest timestamp per source and none of the aggregation the data route does.
 describe("reply: version route", () => {
 	// A site whose data route must never be reached: the check is meant to be cheap.
 	const cheapSite: Site = {

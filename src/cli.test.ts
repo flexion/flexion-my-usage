@@ -2325,19 +2325,33 @@ describe("runCli: one day's responses", () => {
 		return JSON.parse(answer.body.toString()) as DayResponses;
 	};
 
-	it("answers a day's responses newest first, from the first look's rows", async () => {
+	it("lists the day's three responses newest first, and their costs add up to the data route's total for that day", async () => {
+		// Three responses on the day with their own token counts, priced from them so each has its
+		// own cost; another source's row on the day and a row on the day before are not part of it.
+		const sized = (name: string, source: string, at: Date, input: number) => ({
+			...atTime(name, source, at),
+			tokens: { ...row(name, input).tokens, output: input * 2 },
+		});
 		const r = record({
 			now: () => NOW,
 			discover: async () => [HANDLE_A],
 			read: async () => [
-				atTime("c1", "claude", T1),
-				atTime("c2", "claude", T3),
-				atTime("o1", "opencode", T2),
+				sized("c1", "claude", T1, 7),
+				sized("c2", "claude", T3, 2_500),
+				sized("o1", "opencode", T2, 130),
 				{
-					...atTime("old", "claude", T1),
+					...sized("old", "claude", T1, 99),
 					timestamp: new Date(2026, 2, 14, 12),
 				},
 			],
+			price: async (rows) =>
+				rows.map(
+					(x): PricedRow => ({
+						...x,
+						notionalCost: x.tokens.input / 1_000,
+						unpriced: false,
+					}),
+				),
 		});
 		expect(await runCli([], r.deps)).toBe(EXIT_OK);
 		const answer = await askDay(r);
@@ -2348,7 +2362,27 @@ describe("runCli: one day's responses", () => {
 			T2.toISOString(),
 			T1.toISOString(),
 		]);
-		expect(answer.responses.map((x) => x.cost)).toEqual([0.5, 0.5, 0.5]);
+		expect(answer.responses.map((x) => [x.input, x.output])).toEqual([
+			[2_500, 5_000],
+			[130, 260],
+			[7, 14],
+		]);
+		const costs = answer.responses.map((x) => x.cost as number);
+		expect(costs).toEqual([2.5, 0.13, 0.007]);
+		const data = await reply(
+			"GET",
+			`${DATA_PATH}?window=30d`,
+			"127.0.0.1:1",
+			r.served?.site as Site,
+		);
+		const bucket = (JSON.parse(data.body.toString()) as UsagePayload).days.find(
+			(d) => d.day === THE_DAY,
+		);
+		expect(bucket?.responses).toBe(3);
+		expect(costs.reduce((sum, cost) => sum + cost, 0)).toBeCloseTo(
+			bucket?.notionalCost as number,
+			10,
+		);
 	});
 
 	it("follows the source filter", async () => {

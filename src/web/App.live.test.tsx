@@ -14,11 +14,13 @@ import {
 	within,
 } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { DayResponses } from "../usage-day";
 import type { UsagePayload } from "../usage-payload";
 import type { UsageVersion } from "../usage-version";
 import type { WindowSelection } from "../usage-window";
 import { App } from "./App";
 import { fakePollEnv } from "./lib/livePolling.fixtures";
+import { neverLoadDay } from "./loadDay.fixtures.js";
 
 beforeEach(() => {
 	window.history.replaceState(null, "", "/");
@@ -46,11 +48,11 @@ const EMPTY_DAY = {
  * A quiet window (two days, no usage) whose only mark is the number of databases it says were scanned, so a test can
  * tell which answer is on the page: "1 of 3 databases could not be read" is the third answer.
  */
-function payload(generation: number): UsagePayload {
+function payload(generation: number, laterDayResponses = 0): UsagePayload {
 	return {
 		days: [
 			{ day: "2026-09-01", ...EMPTY_DAY },
-			{ day: "2026-09-02", ...EMPTY_DAY },
+			{ day: "2026-09-02", ...EMPTY_DAY, responses: laterDayResponses },
 		],
 		previous: { notionalCost: 0, tokens: 0, responses: 0 },
 		efficiency: {
@@ -90,11 +92,20 @@ const START = new Date(2026, 2, 15, 12, 0, 0);
 const MINUTE = 60_000;
 
 /** A page with a fake server behind it: `server.version` is what a check will see next. */
-function setup(startHidden = false, failing = false) {
+function setup(
+	startHidden = false,
+	failing = false,
+	loadDay: (
+		day: string,
+		source: string | null,
+	) => Promise<DayResponses> = neverLoadDay,
+) {
 	const fake = fakePollEnv(startHidden);
 	const server = {
 		version: reading({ claude: "t1" }),
 		generation: 1,
+		/** How many responses the answer's second day holds: what a test moves to change that day. */
+		laterDayResponses: 0,
 		/** The change check throws while this is set. */
 		failing,
 		/** A check that has read the version waits for this before answering. */
@@ -104,7 +115,7 @@ function setup(startHidden = false, failing = false) {
 	const loads: [WindowSelection, string | null][] = [];
 	const load = vi.fn(async (window: WindowSelection, source: string | null) => {
 		loads.push([window, source]);
-		return payload(server.generation);
+		return payload(server.generation, server.laterDayResponses);
 	});
 	const loadVersion = vi.fn(async () => {
 		if (server.failing) throw new Error("server went away");
@@ -114,6 +125,7 @@ function setup(startHidden = false, failing = false) {
 	});
 	const view = render(
 		<App
+			loadDay={loadDay}
 			save={noSave}
 			load={load}
 			now={() => clock.now}
@@ -161,6 +173,7 @@ describe("App: live refresh", () => {
 	it("says nothing about freshness while the first answer is still loading", () => {
 		render(
 			<App
+				loadDay={neverLoadDay}
 				save={noSave}
 				load={() => new Promise(() => {})}
 				live={{
@@ -234,6 +247,7 @@ describe("App: live refresh", () => {
 		let version: UsageVersion = reading({ claude: "t1" });
 		render(
 			<App
+				loadDay={neverLoadDay}
 				save={noSave}
 				load={load}
 				live={{ loadVersion: async () => ({ ...version }), env: fake.env }}
@@ -266,6 +280,7 @@ describe("App: live refresh", () => {
 		});
 		render(
 			<App
+				loadDay={neverLoadDay}
 				save={noSave}
 				load={load}
 				live={{ loadVersion: async () => ({ ...version }), env: fake.env }}
@@ -330,6 +345,7 @@ describe("App: live refresh", () => {
 		const load = vi.fn(async () => ({ ...payload(1), sources }));
 		render(
 			<App
+				loadDay={neverLoadDay}
 				save={noSave}
 				load={load}
 				live={{ loadVersion: async () => ({ ...version }), env: fake.env }}
@@ -388,7 +404,13 @@ describe("App: live refresh", () => {
 	});
 
 	it("shows no freshness line when no live check is given", async () => {
-		render(<App save={noSave} load={async () => payload(1)} />);
+		render(
+			<App
+				loadDay={neverLoadDay}
+				save={noSave}
+				load={async () => payload(1)}
+			/>,
+		);
 		await screen.findByText(onPage(1));
 		expect(screen.queryByText(/^Updated /)).toBeNull();
 	});
@@ -422,7 +444,12 @@ describe("App: live refresh", () => {
 		});
 		const load = vi.fn(async () => payload(generation));
 		render(
-			<App save={noSave} load={load} live={{ loadVersion, env: fake.env }} />,
+			<App
+				loadDay={neverLoadDay}
+				save={noSave}
+				load={load}
+				live={{ loadVersion, env: fake.env }}
+			/>,
 		);
 		// Usage lands while the reading is on its way. The payload asked for after it has it; a
 		// payload asked for alongside it (before the reading was in) would not.
@@ -461,6 +488,7 @@ describe("App: live refresh", () => {
 		});
 		render(
 			<App
+				loadDay={neverLoadDay}
 				save={noSave}
 				load={load}
 				live={{ loadVersion: async () => ({ ...version }), env: fake.env }}
@@ -504,6 +532,7 @@ describe("App: live refresh", () => {
 		});
 		render(
 			<App
+				loadDay={neverLoadDay}
 				save={noSave}
 				load={load}
 				live={{ loadVersion: async () => ({ ...version }), env: fake.env }}
@@ -601,6 +630,29 @@ describe("App: live refresh", () => {
 		});
 		expect(t.load).toHaveBeenCalledTimes(1);
 	});
+
+	it("does not ask again for the open day's list when a refresh changes a different day", async () => {
+		window.history.replaceState(null, "", "/?day=2026-09-01");
+		const asked: string[] = [];
+		const t = await ready(
+			setup(false, false, async (day) => {
+				asked.push(day);
+				return { day, total: 0, responses: [] };
+			}),
+		);
+		await screen.findByText("No responses on this day.");
+		expect(asked).toEqual(["2026-09-01"]);
+		// The refresh lands, and the answer it brings changes the other day only.
+		t.server.laterDayResponses = 4;
+		t.land(reading({ claude: "t2" }));
+		await t.minute();
+		await screen.findByText(onPage(2));
+		expect(t.load).toHaveBeenCalledTimes(2);
+		expect(
+			screen.getByRole("dialog", { name: "Usage on 2026-09-01" }),
+		).toBeTruthy();
+		expect(asked).toEqual(["2026-09-01"]);
+	});
 });
 
 // A database that fails to read, or reads again, moves no source's newest usage, yet it changes
@@ -623,7 +675,12 @@ describe("App: live refresh of the unreadable-databases note", () => {
 			reading({ ...NEWEST }, server.skipped, server.total),
 		);
 		render(
-			<App save={noSave} load={load} live={{ loadVersion, env: fake.env }} />,
+			<App
+				loadDay={neverLoadDay}
+				save={noSave}
+				load={load}
+				live={{ loadVersion, env: fake.env }}
+			/>,
 		);
 		const minute = async () => {
 			await act(async () => {

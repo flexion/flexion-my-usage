@@ -76,7 +76,7 @@ export async function loadVersion(
 export async function loadDayResponses(
 	fetchImpl: (url: string) => Promise<Response>,
 	day: string,
-	source: string | null = null,
+	source: string | null,
 ): Promise<DayResponses> {
 	const filter =
 		source === null ? "" : `&${SOURCE_PARAM}=${encodeURIComponent(source)}`;

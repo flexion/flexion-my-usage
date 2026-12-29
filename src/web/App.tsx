@@ -333,13 +333,9 @@ const NO_RANGE: DateRange = { from: "", to: "" };
 /** One day's individual responses, for one source (null: all of them). */
 type LoadDay = (day: string, source: string | null) => Promise<DayResponses>;
 
-/** What a page given no way to ask for a day's responses answers with: it can't, and says so. */
-const cannotLoadDay: LoadDay = () =>
-	Promise.reject(new Error("no way to ask for a day's responses"));
-
 export function App({
 	load,
-	loadDay = cannotLoadDay,
+	loadDay,
 	save,
 	now = realNow,
 	live,
@@ -351,9 +347,9 @@ export function App({
 	) => Promise<UsagePayload>;
 	/**
 	 * One day's individual responses for one source (null: all of them), for the Daily Cost
-	 * drawer's list. Without it the drawer says it could not load them.
+	 * drawer's list.
 	 */
-	loadDay?: LoadDay;
+	loadDay: LoadDay;
 	/** Hands a file to the browser to save (see saveFile.ts); the CSV export's one way out. */
 	save: (filename: string, text: string) => void;
 	/** Today, for checking a custom range's end; the real clock unless a test passes one. */

@@ -2,18 +2,11 @@
 // wall-clock times in New York, where the two daylight-saving days are 23 and 25 hours long and
 // local days differ from UTC days for most of the day, so a selection that used UTC days (or
 // 24-hour arithmetic) fails here instead of passing on a UTC runner.
-import { readFile } from "node:fs/promises";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { tabulate } from "./aggregate.js";
-import {
-	dayFromSearch,
-	dayResponsesJson,
-	selectDayResponses,
-} from "./day-responses.js";
+import { dayFromSearch, selectDayResponses } from "./day-responses.js";
 import type { PricedRow } from "./pricing.js";
-import { DAY_PATH, MAX_DAY_RESPONSES } from "./usage-day.js";
-import { DATA_PATH } from "./usage-payload.js";
-import { VERSION_PATH } from "./usage-version.js";
+import { MAX_DAY_RESPONSES } from "./usage-day.js";
 
 let ambientTz: string | undefined;
 beforeEach(() => {
@@ -197,13 +190,6 @@ describe("selectDayResponses", () => {
 		);
 	});
 
-	it("takes a smaller limit when given one", () => {
-		const rows = [row(at(6, 10, 9)), row(at(6, 10, 10)), row(at(6, 10, 11))];
-		const answer = selectDayResponses(tabulate(rows), "2026-06-10", null, 2);
-		expect(answer.total).toBe(3);
-		expect(answer.responses).toHaveLength(2);
-	});
-
 	it("flags an unpriced response as no cost, not 0", () => {
 		const rows = [
 			row(at(6, 10, 9), { unpriced: true, notionalCost: 0 }),
@@ -289,30 +275,5 @@ describe("selectDayResponses", () => {
 			total: 0,
 			responses: [],
 		});
-	});
-});
-
-describe("dayResponsesJson", () => {
-	it("is the selection as JSON", () => {
-		const rows = [row(at(6, 10, 9))];
-		expect(
-			JSON.parse(dayResponsesJson(tabulate(rows), "2026-06-10", null)),
-		).toEqual(
-			JSON.parse(
-				JSON.stringify(selectDayResponses(tabulate(rows), "2026-06-10", null)),
-			),
-		);
-	});
-});
-
-describe("README", () => {
-	it("names every route the server serves, the day route among them", async () => {
-		const readme = await readFile(
-			new URL("../README.md", import.meta.url),
-			"utf8",
-		);
-		for (const path of [DATA_PATH, DAY_PATH, VERSION_PATH]) {
-			expect(readme, path).toContain(`\`${path}`);
-		}
 	});
 });

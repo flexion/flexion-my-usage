@@ -37,14 +37,14 @@ function dayNumberOf(day: string): number {
 
 /**
  * The responses made on local calendar day `day` (which must pass isDay), newest first, at most
- * `limit` of them, with the day's full count. `source` keeps one source's responses, all of them
- * when null. Responses at the same instant keep the order they were read in.
+ * MAX_DAY_RESPONSES of them, with the day's full count. `source` keeps one source's responses, all
+ * of them when null. Responses at the same instant keep the order they were read in (the sort is
+ * stable).
  */
 export function selectDayResponses(
 	table: RowTable,
 	day: string,
 	source: string | null,
-	limit = MAX_DAY_RESPONSES,
 ): DayResponses {
 	const wanted = dayNumberOf(day);
 	const found: number[] = [];
@@ -58,13 +58,14 @@ export function selectDayResponses(
 		found.push(i);
 	}
 	found.sort(
-		(a, b) =>
-			(table.madeAt[b] as number) - (table.madeAt[a] as number) || a - b,
+		(a, b) => (table.madeAt[b] as number) - (table.madeAt[a] as number),
 	);
 	return {
 		day,
 		total: found.length,
-		responses: found.slice(0, limit).map((i) => responseAt(table, i)),
+		responses: found
+			.slice(0, MAX_DAY_RESPONSES)
+			.map((i) => responseAt(table, i)),
 	};
 }
 

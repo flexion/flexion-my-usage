@@ -182,19 +182,11 @@ describe("loadDayResponses", () => {
 		]);
 	});
 
-	it("asks for all sources when none is given", async () => {
-		const requested: string[] = [];
-		await loadDayResponses(async (url) => {
-			requested.push(url);
-			return new Response(JSON.stringify(ANSWER));
-		}, "2026-03-15");
-		expect(requested).toEqual([`${DAY_PATH}?day=2026-03-15`]);
-	});
-
 	it("rejects on a non-2xx status, naming it, rather than parsing an error page", async () => {
 		const failure = await loadDayResponses(
 			async () => new Response("Not found\n", { status: 404 }),
 			"2026-03-15",
+			null,
 		).catch((error: unknown) => error);
 		expect(failure).toBeInstanceOf(UsageRequestError);
 		expect((failure as UsageRequestError).status).toBe(404);

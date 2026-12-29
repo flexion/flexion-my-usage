@@ -3,6 +3,7 @@
 // the forked dashboard's per-person page order.
 import {
 	type CSSProperties,
+	type ReactNode,
 	useCallback,
 	useEffect,
 	useRef,
@@ -26,11 +27,13 @@ import {
 	type WindowSelection,
 } from "../usage-window";
 import { UsageRequestError } from "./api";
+import { ErrorBoundary } from "./components/ErrorBoundary";
 import { MeasureToggle, type ToggleOption } from "./components/MeasureToggle";
 import { RangeForm } from "./components/RangeForm";
 import { SectionNav } from "./components/SectionNav";
 import { SkeletonChart, SkeletonKpiRow } from "./components/Skeleton";
 import { csvFilename } from "./lib/csv";
+import { errorText } from "./lib/errorText";
 import { type PollEnv, startPolling } from "./lib/livePolling";
 import { modelLabeler, rankModels } from "./lib/modelStacks";
 import { monthProjection } from "./lib/projection";
@@ -89,11 +92,6 @@ function readyState(
 /** The local calendar day of `date` as one number, to tell one day from the next. */
 function dayKey(date: Date): number {
 	return date.getFullYear() * 10000 + date.getMonth() * 100 + date.getDate();
-}
-
-/** An Error's own message, or anything else as text. */
-export function errorText(error: unknown): string {
-	return error instanceof Error ? error.message : String(error);
 }
 
 /**
@@ -166,70 +164,104 @@ function Dashboard({
 		(day: string) => loadDay(day, source),
 		[loadDay, source],
 	);
+	// Each section reads its own figures from the payload inside its own boundary (a function
+	// child), so a payload of an unexpected shape, or a bug in one section, costs that section
+	// only; the payload is the boundary's reset key, a new object for every answer.
+	const guard = (
+		title: string,
+		id: string,
+		draw: () => ReactNode,
+	): ReactNode => (
+		<ErrorBoundary key={id} title={title} id={id} resetKey={payload}>
+			{draw}
+		</ErrorBoundary>
+	);
 	return (
 		<>
 			<SectionNav />
 			<SkipNote skipped={skipped} />
-			<div
-				id={SECTION_IDS.overview}
-				style={{ scrollMarginTop: SECTION_SCROLL_MARGIN }}
-			>
-				<UsageKpis
-					totals={periodTotals(days)}
+			{guard("Overview", SECTION_IDS.overview, () => (
+				<div
+					id={SECTION_IDS.overview}
+					style={{ scrollMarginTop: SECTION_SCROLL_MARGIN }}
+				>
+					<UsageKpis
+						totals={periodTotals(days)}
+						previous={previous}
+						previousDays={days.length}
+						planMonthlyPrice={payload.planMonthlyPrice}
+						windowLabel={selectionLabel(window)}
+						projection={monthProjection(window, days)}
+					/>
+				</div>
+			))}
+			{guard("Daily Cost", SECTION_IDS.dailyCost, () => (
+				<DailyCostSection
+					days={days}
 					previous={previous}
-					previousDays={days.length}
-					planMonthlyPrice={payload.planMonthlyPrice}
+					labelFor={labelFor}
 					windowLabel={selectionLabel(window)}
-					projection={monthProjection(window, days)}
+					sources={payload.sources}
+					loadDay={loadDayOfSource}
 				/>
-			</div>
-			<DailyCostSection
-				days={days}
-				previous={previous}
-				labelFor={labelFor}
-				windowLabel={selectionLabel(window)}
-				sources={payload.sources}
-				loadDay={loadDayOfSource}
-			/>
-			<DistributionSection days={days} windowLabel={selectionLabel(window)} />
-			<ModelTableSection
-				days={days}
-				models={rankModels(days)}
-				labelFor={labelFor}
-				windowLabel={selectionLabel(window)}
-				previous={previousByModel}
-				previousDays={days.length}
-			/>
-			<UnpricedSection models={unpricedModels(days)} labelFor={labelFor} />
-			<ProjectsSection
-				projects={projects}
-				windowLabel={selectionLabel(window)}
-			/>
-			<SessionsSection
-				sessions={sessions}
-				labelFor={labelFor}
-				windowLabel={selectionLabel(window)}
-			/>
-			<EfficiencySection
-				mix={efficiency}
-				windowLabel={selectionLabel(window)}
-			/>
-			<SkillsSection
-				skills={skills}
-				totalResponses={efficiency.responses}
-				windowLabel={selectionLabel(window)}
-			/>
-			<LatencySection
-				latency={latency}
-				labelFor={labelFor}
-				windowLabel={selectionLabel(window)}
-			/>
-			<ExportSection
-				rows={breakdown}
-				filename={csvFilename(window, days, source)}
-				windowLabel={selectionLabel(window)}
-				save={save}
-			/>
+			))}
+			{guard("Cost distribution by day", SECTION_IDS.distribution, () => (
+				<DistributionSection days={days} windowLabel={selectionLabel(window)} />
+			))}
+			{guard("By Model", SECTION_IDS.byModel, () => (
+				<ModelTableSection
+					days={days}
+					models={rankModels(days)}
+					labelFor={labelFor}
+					windowLabel={selectionLabel(window)}
+					previous={previousByModel}
+					previousDays={days.length}
+				/>
+			))}
+			{guard("Needs pricing", SECTION_IDS.needsPricing, () => (
+				<UnpricedSection models={unpricedModels(days)} labelFor={labelFor} />
+			))}
+			{guard("Projects", SECTION_IDS.projects, () => (
+				<ProjectsSection
+					projects={projects}
+					windowLabel={selectionLabel(window)}
+				/>
+			))}
+			{guard("Sessions", SECTION_IDS.sessions, () => (
+				<SessionsSection
+					sessions={sessions}
+					labelFor={labelFor}
+					windowLabel={selectionLabel(window)}
+				/>
+			))}
+			{guard("Efficiency", SECTION_IDS.efficiency, () => (
+				<EfficiencySection
+					mix={efficiency}
+					windowLabel={selectionLabel(window)}
+				/>
+			))}
+			{guard("Skills", SECTION_IDS.skills, () => (
+				<SkillsSection
+					skills={skills}
+					totalResponses={efficiency.responses}
+					windowLabel={selectionLabel(window)}
+				/>
+			))}
+			{guard("Response latency", SECTION_IDS.latency, () => (
+				<LatencySection
+					latency={latency}
+					labelFor={labelFor}
+					windowLabel={selectionLabel(window)}
+				/>
+			))}
+			{guard("Export", SECTION_IDS.export, () => (
+				<ExportSection
+					rows={breakdown}
+					filename={csvFilename(window, days, source)}
+					windowLabel={selectionLabel(window)}
+					save={save}
+				/>
+			))}
 		</>
 	);
 }
@@ -319,14 +351,18 @@ function Body({
 			</p>
 		);
 	}
+	// A failure outside any one section (the days every section's labels are read from, the skipped
+	// note) is caught here, in place of the sections: the header and the pickers are not inside it.
 	return (
-		<Dashboard
-			payload={state.payload}
-			window={state.window}
-			source={source}
-			save={save}
-			loadDay={loadDay}
-		/>
+		<ErrorBoundary title="Usage" resetKey={state.payload}>
+			<Dashboard
+				payload={state.payload}
+				window={state.window}
+				source={source}
+				save={save}
+				loadDay={loadDay}
+			/>
+		</ErrorBoundary>
 	);
 }
 

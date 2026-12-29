@@ -94,6 +94,16 @@ describe("groupModelFamilies", () => {
 		expect(plain).not.toHaveProperty("overridden");
 	});
 
+	it("marks a family list-priced when any of its versions is", () => {
+		const [family] = group([
+			{ ...row("p", "claude-sonnet-4", 1, 10), listPriced: true },
+			row("p", "claude-sonnet-4-5", 3, 10),
+		]);
+		expect(family?.listPriced).toBe(true);
+		const [plain] = group([row("p", "claude-sonnet-4-5", 3, 10)]);
+		expect(plain).not.toHaveProperty("listPriced");
+	});
+
 	it("sums the versions' responses too", () => {
 		const [family] = group([
 			row("p", "claude-sonnet-4-5", 3, 10, 0, 7),

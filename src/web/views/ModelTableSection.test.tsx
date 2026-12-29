@@ -8,7 +8,7 @@ import {
 	within,
 } from "@testing-library/react";
 import { StrictMode, useState } from "react";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import type {
 	DayBucket,
 	ModelTotals,
@@ -16,9 +16,14 @@ import type {
 	RateCard,
 } from "../../usage-payload";
 import { expectNoAxeViolations } from "../a11y.fixtures.js";
-import { WINDOW as FIVE_DAYS } from "../lib/modelSeries.fixtures.js";
+import {
+	bucket,
+	WINDOW as FIVE_DAYS,
+	totals,
+} from "../lib/modelSeries.fixtures.js";
 import { type ModelRow, modelLabeler, rankModels } from "../lib/modelStacks";
 import { neverLoadDay } from "../loadDay.fixtures.js";
+import { pressMatchKey } from "../pressMatch.fixtures.js";
 import { DayDetail } from "./DayDetail";
 import { ModelTableSection } from "./ModelTableSection";
 
@@ -1343,6 +1348,438 @@ describe("the model drawer", () => {
 			openModel(HAIKU);
 			expect(dialogs()).toEqual([`Model ${HAIKU}`]);
 			expect(document.body.style.paddingRight).not.toBe("");
+		});
+	});
+});
+
+// Find a model (myusage-gow.57): a search field in the drawer's heading area that lists the
+// window's models and families, and swaps the drawer to the one pressed. The window is the five
+// days in lib/modelSeries.fixtures.ts: opus $7.00 (700 tokens), haiku $6.50 (850), and the two
+// Sonnet versions $3.75 together (320), ranked in that order on cost.
+describe("the model drawer's Find a model search", () => {
+	const OPUS = "claude-opus-4-1";
+	const HAIKU = "claude-haiku-4-5";
+	const FAMILY = "Claude Sonnet";
+	const SONNET_4_5 = "claude-sonnet-4-5";
+	const SONNET_4 = "claude-sonnet-4";
+
+	const sectionOf = (window: DayBucket[]) =>
+		render(
+			<ModelTableSection
+				days={window}
+				models={rankModels(window)}
+				rates={DRAWER_RATES}
+				labelFor={modelLabeler(window)}
+				windowLabel="Last 5 days"
+				previous={[]}
+				previousDays={5}
+			/>,
+		);
+	const drawer = () => screen.getByRole("dialog");
+	const dialogs = () =>
+		screen.queryAllByRole("dialog").map((d) => d.getAttribute("aria-label"));
+	const detailsButton = (name: string) =>
+		screen.getByRole("button", { name: `${name}, show model details` });
+	const openModel = (name: string) => {
+		const button = detailsButton(name);
+		button.focus();
+		fireEvent.click(button);
+		return button;
+	};
+	const stat = (term: string) =>
+		[...drawer().querySelectorAll("dt")].find((dt) => dt.textContent === term)
+			?.nextElementSibling?.textContent;
+	const field = () =>
+		within(drawer()).getByLabelText("Find a model") as HTMLInputElement;
+	const type = (text: string) => {
+		field().focus();
+		fireEvent.change(field(), { target: { value: text } });
+	};
+	const list = () =>
+		within(drawer()).queryByRole("list", { name: "Matching models" });
+	const matches = () =>
+		list()
+			? within(list() as HTMLElement)
+					.getAllByRole("button")
+					.map((button) => {
+						expect(button).toBeInstanceOf(HTMLButtonElement);
+						return button.textContent;
+					})
+			: [];
+	const match = (name: string) =>
+		within(list() as HTMLElement).getByRole("button", { name });
+	const press = (name: string) => fireEvent.click(match(name));
+	const closeButton = () =>
+		within(drawer()).getByRole("button", { name: "Close" });
+	const heading = () =>
+		within(drawer()).getByRole("heading", { level: 3 }).textContent;
+	const rowFor = (name: string) =>
+		table()
+			.slice(1)
+			.find((cells) => cells[0] === name) as string[];
+	const dataRows = async (name: string) => {
+		const summary = within(drawer()).getByText(name);
+		const details = summary.closest("details") as HTMLDetailsElement;
+		if (!details.open) fireEvent.click(summary);
+		await waitFor(() => expect(details.querySelector("table")).not.toBeNull());
+		return [...details.querySelectorAll("tbody tr")].map((r) =>
+			[...r.querySelectorAll("th, td")].map((c) => c.textContent ?? ""),
+		);
+	};
+
+	it("lists the matches in the table's order, a family ahead of its versions, though the family is collapsed", () => {
+		sectionOf(FIVE_DAYS);
+		openModel(OPUS);
+		type("claude");
+		expect(matches()).toEqual([OPUS, HAIKU, FAMILY, SONNET_4, SONNET_4_5]);
+		expect(bodyLabels()).toEqual([OPUS, HAIKU, FAMILY]);
+	});
+
+	it.each([
+		// Tokens: haiku 850, opus 700, Sonnet 320 (versions 170 and 150).
+		["Tokens", [HAIKU, OPUS, FAMILY, SONNET_4, SONNET_4_5]],
+		// Responses: haiku 6, Sonnet 5 (versions 3 and 2), opus 4.
+		["Responses", [HAIKU, FAMILY, SONNET_4, SONNET_4_5, OPUS]],
+	])(
+		"follows the table's current order when it is ranked by %s",
+		(measure, order) => {
+			sectionOf(FIVE_DAYS);
+			openModel(OPUS);
+			type("claude");
+			fireEvent.click(
+				within(screen.getByRole("group", { name: "Rank by" })).getByRole(
+					"button",
+					{ name: measure },
+				),
+			);
+			expect(matches()).toEqual(order);
+			expect(bodyLabels()).toEqual(
+				order.filter((label) => label !== SONNET_4 && label !== SONNET_4_5),
+			);
+		},
+	);
+
+	it("reads nothing for text that is only separators", () => {
+		sectionOf(FIVE_DAYS);
+		openModel(OPUS);
+		type(" - . ");
+		expect(list()).toBeNull();
+		expect(within(drawer()).queryByText("No model matches")).toBeNull();
+	});
+
+	it("pressing a model shows it in the drawer: its heading and figures are its table row's, its chart and its data table its own days", async () => {
+		sectionOf(FIVE_DAYS);
+		openModel(OPUS);
+		type("haiku");
+		press(HAIKU);
+		const [, responses, tokens, cost, share] = rowFor(HAIKU) as string[];
+		expect(dialogs()).toEqual([`Model ${HAIKU}`]);
+		expect(heading()).toBe(
+			`${HAIKU} - ${cost}, ${tokens} tokens, ${responses} responses`,
+		);
+		expect(stat("Cost")).toBe(cost);
+		expect(stat("Tokens")).toBe(tokens);
+		expect(stat("Responses")).toBe(responses);
+		expect(stat("Share of window")).toBe(share);
+		expect(
+			within(drawer())
+				.getByRole("img", { name: /^Daily Cost of / })
+				.getAttribute("aria-label"),
+		).toMatch(/^Daily Cost of claude-haiku-4-5/);
+		expect((await dataRows("Daily Cost data table"))[0]).toEqual([
+			"2026-08-30",
+			"$0.25",
+		]);
+		// Written out, so a row and a drawer that were wrong alike would still fail.
+		expect([cost, tokens, responses]).toEqual(["$6.50", "850", "6"]);
+	});
+
+	it("starts the model it switches to on Cost, as opening it from the table does", () => {
+		sectionOf(FIVE_DAYS);
+		openModel(OPUS);
+		fireEvent.click(
+			within(
+				within(drawer()).getByRole("group", { name: "Measure" }),
+			).getByRole("button", { name: "Tokens" }),
+		);
+		type("haiku");
+		press(HAIKU);
+		expect(
+			within(within(drawer()).getByRole("group", { name: "Measure" }))
+				.getByRole("button", { name: "Cost" })
+				.getAttribute("aria-pressed"),
+		).toBe("true");
+	});
+
+	it("marks the model now shown as the open one in the table, and not the one before", () => {
+		sectionOf(FIVE_DAYS);
+		openModel(OPUS);
+		type("haiku");
+		press(HAIKU);
+		expect(detailsButton(HAIKU).getAttribute("aria-expanded")).toBe("true");
+		expect(detailsButton(OPUS).getAttribute("aria-expanded")).toBe("false");
+	});
+
+	it("pressing a family opens it, its versions summed and listed", () => {
+		sectionOf(FIVE_DAYS);
+		openModel(OPUS);
+		type("sonnet");
+		press(FAMILY);
+		const [, responses, tokens, cost] = rowFor(FAMILY) as string[];
+		expect(dialogs()).toEqual([`Model ${FAMILY}`]);
+		expect(heading()).toBe(
+			`${FAMILY} - ${cost}, ${tokens} tokens, ${responses} responses`,
+		);
+		expect(
+			within(within(drawer()).getByRole("list", { name: "Versions" }))
+				.getAllByRole("listitem")
+				.map((item) => item.textContent),
+		).toEqual([
+			expect.stringContaining(SONNET_4),
+			expect.stringContaining(SONNET_4_5),
+		]);
+		expect([cost, tokens, responses]).toEqual(["$3.75", "320", "5"]);
+	});
+
+	it("pressing a version of a collapsed family opens that version, and leaves the family collapsed", () => {
+		sectionOf(FIVE_DAYS);
+		openModel(OPUS);
+		type("sonnet 4 5");
+		expect(matches()).toEqual([SONNET_4_5]);
+		press(SONNET_4_5);
+		expect(dialogs()).toEqual([`Model ${SONNET_4_5}`]);
+		expect(stat("Cost")).toBe("$1.50");
+		expect(stat("Tokens")).toBe("150");
+		expect(bodyLabels()).toEqual([OPUS, HAIKU, FAMILY]);
+	});
+
+	it("finds a model of Other, which the table folds with the rest of the non-Claude models", () => {
+		const window = [
+			bucket("2026-09-01", [
+				totals("claude-opus-4-1", [3, 30, 1]),
+				totals("gpt-5.1", [2, 20, 2]),
+				totals("qwen-3", [1, 10, 4]),
+			]),
+		];
+		sectionOf(window);
+		openModel("claude-opus-4-1");
+		type("other");
+		expect(matches()).toEqual(["Other"]);
+		type("qwen");
+		expect(matches()).toEqual(["qwen-3"]);
+		press("qwen-3");
+		expect(dialogs()).toEqual(["Model qwen-3"]);
+		expect(stat("Cost")).toBe("$1.00");
+		expect(stat("Responses")).toBe("4");
+	});
+
+	it.each([
+		["Enter", "Enter" as const],
+		["Space", " " as const],
+	])("%s presses a match", (_name, key) => {
+		sectionOf(FIVE_DAYS);
+		openModel(OPUS);
+		type("haiku");
+		pressMatchKey(match(HAIKU), key);
+		expect(dialogs()).toEqual([`Model ${HAIKU}`]);
+		expect(stat("Cost")).toBe("$6.50");
+	});
+
+	it("pressing the match for the model that is open keeps it open, and clears the field", () => {
+		sectionOf(FIVE_DAYS);
+		openModel(OPUS);
+		type("opus");
+		press(OPUS);
+		expect(dialogs()).toEqual([`Model ${OPUS}`]);
+		expect(stat("Cost")).toBe("$7.00");
+		expect(field().value).toBe("");
+		expect(detailsButton(OPUS).getAttribute("aria-expanded")).toBe("true");
+	});
+
+	it("leaves focus in the field when the match pressed is the model that is open", () => {
+		sectionOf(FIVE_DAYS);
+		openModel(OPUS);
+		type("opus");
+		const button = match(OPUS);
+		button.focus();
+		fireEvent.click(button);
+		expect(button.isConnected).toBe(false);
+		expect(document.activeElement).toBe(field());
+	});
+
+	it("can switch again and again, each time to the model pressed", () => {
+		sectionOf(FIVE_DAYS);
+		openModel(OPUS);
+		type("haiku");
+		press(HAIKU);
+		expect(stat("Cost")).toBe("$6.50");
+		type("sonnet 4 5");
+		press(SONNET_4_5);
+		expect(stat("Cost")).toBe("$1.50");
+		type("opus");
+		press(OPUS);
+		expect(stat("Cost")).toBe("$7.00");
+		expect(dialogs()).toEqual([`Model ${OPUS}`]);
+	});
+
+	describe("would fail if faked: the window has claude-opus-4-8, claude-opus-4-7 and gpt-5.1", () => {
+		const SEARCH_WINDOW = [
+			bucket("2026-09-01", [
+				totals("claude-opus-4-8", [4, 400, 2]),
+				totals("claude-opus-4-7", [2, 200, 1]),
+				totals("gpt-5.1", [1, 50, 3]),
+			]),
+			bucket("2026-09-02", [
+				totals("claude-opus-4-8", [1, 100, 1]),
+				totals("gpt-5.1", [0.5, 25, 1]),
+			]),
+		];
+
+		it("'opus 4.8' lists only claude-opus-4-8, and pressing it shows its own totals, which are its table row's, not the model that was open's", () => {
+			sectionOf(SEARCH_WINDOW);
+			openModel("gpt-5.1");
+			expect(stat("Cost")).toBe("$1.50");
+			type("opus 4.8");
+			expect(matches()).toEqual(["claude-opus-4-8"]);
+			press("claude-opus-4-8");
+			fireEvent.click(screen.getByRole("button", { name: "Claude Opus" }));
+			const [, responses, tokens, cost] = rowFor("claude-opus-4-8") as string[];
+			expect(dialogs()).toEqual(["Model claude-opus-4-8"]);
+			expect(stat("Cost")).toBe(cost);
+			expect(stat("Tokens")).toBe(tokens);
+			expect(stat("Responses")).toBe(responses);
+			expect([cost, tokens, responses]).toEqual(["$5.00", "500", "3"]);
+			expect(heading()).toBe(
+				"claude-opus-4-8 - $5.00, 500 tokens, 3 responses",
+			);
+		});
+
+		it("'5 1' lists gpt-5.1, and pressing it shows gpt-5.1's totals", () => {
+			sectionOf(SEARCH_WINDOW);
+			openModel("Claude Opus");
+			type("5 1");
+			expect(matches()).toEqual(["gpt-5.1"]);
+			press("gpt-5.1");
+			expect(dialogs()).toEqual(["Model gpt-5.1"]);
+			expect(stat("Cost")).toBe("$1.50");
+			expect(stat("Tokens")).toBe("75");
+			expect(stat("Responses")).toBe("4");
+		});
+
+		it("'opus' lists the family and both versions, in the table's order, and not gpt-5.1", () => {
+			sectionOf(SEARCH_WINDOW);
+			openModel("gpt-5.1");
+			type("opus");
+			expect(matches()).toEqual([
+				"Claude Opus",
+				"claude-opus-4-8",
+				"claude-opus-4-7",
+			]);
+		});
+	});
+
+	describe("focus after a switch", () => {
+		it("moves focus to the opener without scrolling the page, so the table does not jump back to its row", () => {
+			sectionOf(FIVE_DAYS);
+			const opener = openModel(OPUS);
+			const focus = vi.spyOn(opener, "focus");
+			type("haiku");
+			const button = match(HAIKU);
+			button.focus();
+			fireEvent.click(button);
+			expect(dialogs()).toEqual([`Model ${HAIKU}`]);
+			expect(focus).toHaveBeenCalled();
+			for (const call of focus.mock.calls)
+				expect(call[0]).toEqual({ preventScroll: true });
+		});
+
+		it("Escape closes the drawer and focus is on the row button that opened it first", () => {
+			sectionOf(FIVE_DAYS);
+			const opener = openModel(OPUS);
+			type("haiku");
+			press(HAIKU);
+			expect(dialogs()).toEqual([`Model ${HAIKU}`]);
+			fireEvent.keyDown(document, { key: "Escape" });
+			expect(dialogs()).toEqual([]);
+			expect(document.activeElement).toBe(opener);
+			expect(document.activeElement).not.toBe(detailsButton(HAIKU));
+		});
+
+		it("so does the Close button", () => {
+			sectionOf(FIVE_DAYS);
+			const opener = openModel(OPUS);
+			type("haiku");
+			press(HAIKU);
+			fireEvent.click(closeButton());
+			expect(dialogs()).toEqual([]);
+			expect(document.activeElement).toBe(opener);
+		});
+
+		it("holds after several switches, and one that lands on a family", () => {
+			sectionOf(FIVE_DAYS);
+			const opener = openModel(OPUS);
+			type("haiku");
+			press(HAIKU);
+			type("sonnet");
+			press(FAMILY);
+			type("sonnet 4 5");
+			press(SONNET_4_5);
+			fireEvent.keyDown(document, { key: "Escape" });
+			expect(dialogs()).toEqual([]);
+			expect(document.activeElement).toBe(opener);
+		});
+
+		it("holds when the press is Enter or Space on the match", () => {
+			sectionOf(FIVE_DAYS);
+			const opener = openModel(OPUS);
+			type("haiku");
+			pressMatchKey(match(HAIKU), "Enter");
+			type("sonnet");
+			pressMatchKey(match(FAMILY), " ");
+			fireEvent.keyDown(document, { key: "Escape" });
+			expect(dialogs()).toEqual([]);
+			expect(document.activeElement).toBe(opener);
+		});
+
+		it("returns to a family row's button when that is what opened the drawer", () => {
+			sectionOf(FIVE_DAYS);
+			const opener = openModel(FAMILY);
+			type("opus");
+			press(OPUS);
+			fireEvent.keyDown(document, { key: "Escape" });
+			expect(dialogs()).toEqual([]);
+			expect(document.activeElement).toBe(opener);
+		});
+
+		it("goes to the button that opens the next drawer, not the one that opened the last", () => {
+			sectionOf(FIVE_DAYS);
+			const first = openModel(OPUS);
+			type("haiku");
+			press(HAIKU);
+			fireEvent.click(closeButton());
+			expect(document.activeElement).toBe(first);
+			const second = openModel(FAMILY);
+			type("haiku");
+			press(HAIKU);
+			fireEvent.keyDown(document, { key: "Escape" });
+			expect(document.activeElement).toBe(second);
+			expect(document.activeElement).not.toBe(first);
+		});
+
+		it("still closes the drawer on Escape when the button that opened it is no longer on the page", () => {
+			sectionOf(FIVE_DAYS);
+			const toggle = familyButton(FAMILY);
+			fireEvent.click(toggle);
+			const opener = openModel(SONNET_4);
+			// Collapsing the family takes its version's button off the page.
+			fireEvent.click(toggle);
+			expect(opener.isConnected).toBe(false);
+			type("haiku");
+			press(HAIKU);
+			fireEvent.keyDown(document, { key: "Escape" });
+			expect(dialogs()).toEqual([]);
+			// Nothing on the page to return to, so focus is left on the body, not on a removed button.
+			expect(document.activeElement).toBe(document.body);
 		});
 	});
 });

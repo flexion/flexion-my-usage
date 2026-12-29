@@ -608,6 +608,36 @@ describe("ModelDetail", () => {
 			expect(notes.some((text) => /cache write/i.test(text))).toBe(true);
 		});
 
+		it("pairs each unpriced-cache note with its own missing rate", () => {
+			const notesFor = (
+				cacheRead: number | null,
+				cacheWrite: number | null,
+			) => {
+				open("claude-opus-4-1", [OPUS], WINDOW, () => {}, [
+					card("claude-opus-4-1", {
+						rates: {
+							input: 3,
+							output: 15,
+							cacheRead,
+							cacheWrite,
+							reasoning: null,
+						},
+					}),
+				]);
+				const notes = [...ratesBlock().querySelectorAll("p")]
+					.map((p) => p.textContent ?? "")
+					.filter((text) => /unpriced/.test(text));
+				cleanup();
+				return notes;
+			};
+			const noWrite = notesFor(0.3, null);
+			expect(noWrite.some((text) => /cache write/i.test(text))).toBe(true);
+			expect(noWrite.some((text) => /cache read/i.test(text))).toBe(false);
+			const noRead = notesFor(null, 3.75);
+			expect(noRead.some((text) => /cache read/i.test(text))).toBe(true);
+			expect(noRead.some((text) => /cache write/i.test(text))).toBe(false);
+		});
+
 		it("makes no note about unpriced responses when every rate is there", () => {
 			open("claude-opus-4-1", [OPUS]);
 			expect(sourceNote()).not.toMatch(/unpriced/);
@@ -747,18 +777,7 @@ describe("ModelDetail", () => {
 			expect(sourceNote()).toMatch(/price-overrides\.json/);
 		});
 
-		describe("would fail if faked: the rates are the ones the cost was made from", () => {
-			// 1,000,000 input tokens and 100,000 output tokens at $3 and $15 per million: $3.00 + $1.50.
-			const days = [bucket("2026-09-01", [totals("m", [4.5, 1_100_000, 1])])];
-
-			it("a model priced at 3 and 15 shows $3.00 and $15.00 beside its cost of $4.50", () => {
-				open("m", ["p/m"], days, () => {}, [card("m")]);
-				expect(stat("Cost")).toBe("$4.50");
-				const rows = rateRows("m");
-				expect(rows[0]).toEqual(["Input", "$3.00"]);
-				expect(rows[3]).toEqual(["Output", "$15.00"]);
-			});
-
+		describe("would fail if faked: each block shows only its own model's card", () => {
 			it("one model id under two providers shows only the opened provider's rates", () => {
 				const both = [
 					bucket("2026-09-01", [

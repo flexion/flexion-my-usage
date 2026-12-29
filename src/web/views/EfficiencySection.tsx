@@ -308,10 +308,11 @@ function EfficiencyTooltip({
 	rows: EfficiencyDay[];
 	shown: SeriesKey[];
 }) {
-	if (!active) return null;
-	const figures = figuresOf(
-		rows.find((row) => row.day === label) as EfficiencyDay,
-	);
+	// On the first render with new rows (a refresh that shifts the days) recharts still passes the
+	// previous day's label, which no row has: draw nothing until its next hover state.
+	const row = rows.find((candidate) => candidate.day === label);
+	if (!active || row === undefined) return null;
+	const figures = figuresOf(row);
 	return (
 		<div
 			style={{

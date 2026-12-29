@@ -5,7 +5,9 @@ import type {
 	LatencySource,
 	LatencyUsage,
 	ModelLatency,
+	OverallLatency,
 } from "../../usage-payload";
+import { expectNoAxeViolations } from "../a11y.fixtures.js";
 import { LatencySection } from "./LatencySection";
 
 afterEach(cleanup);
@@ -29,13 +31,14 @@ const source = (
 	timed: number,
 ): LatencySource => ({ source: name, responses, timed });
 
+// The tiles are the subject of their own tests; the rest leave `overall` out.
 const renderSection = (
-	latency: LatencyUsage,
+	latency: Omit<LatencyUsage, "overall"> & { overall?: OverallLatency | null },
 	labelFor: (key: string) => string = bareId,
 ) =>
 	render(
 		<LatencySection
-			latency={latency}
+			latency={{ overall: null, ...latency }}
 			labelFor={labelFor}
 			windowLabel="Last 30 days"
 		/>,
@@ -172,5 +175,105 @@ describe("LatencySection", () => {
 		expect(section().textContent).not.toContain("No source in this window");
 		expect(section().textContent).not.toContain("not reported");
 		expect(screen.queryByRole("table")).toBeNull();
+	});
+
+	describe("overall tiles", () => {
+		const overall: OverallLatency = {
+			responses: 2_509,
+			p50: 1_000,
+			p95: 12_340,
+			p99: 90_000,
+		};
+		const timedWindow = (extra: Partial<LatencyUsage> = {}) => ({
+			sources: [source("opencode", 3_000, 2_509)],
+			byModel: [model({ model: "m", responses: 2_509 })],
+			overall,
+			...extra,
+		});
+
+		it("shows p50, p95 and p99 over the whole window as three labelled tiles, each saying how many timed responses it is over", () => {
+			renderSection(timedWindow());
+			const tiles = [
+				["Overall p50", "1.0 s"],
+				["Overall p95", "12.3 s"],
+				["Overall p99", "1 min 30 s"],
+			] as const;
+			for (const [name, figure] of tiles) {
+				const tile = within(section()).getByRole("region", { name });
+				expect(within(tile).getByText(figure)).toBeTruthy();
+				expect(tile.textContent).toContain("over 2,509 timed responses");
+			}
+		});
+
+		it("says 'response' for a single timed response", () => {
+			renderSection(
+				timedWindow({
+					overall: { responses: 1, p50: 180, p95: 180, p99: 180 },
+				}),
+			);
+			const tile = within(section()).getByRole("region", {
+				name: "Overall p50",
+			});
+			expect(tile.textContent).toContain("180 ms");
+			expect(tile.textContent).toContain("over 1 timed response");
+			expect(tile.textContent).not.toContain("responses");
+		});
+
+		it("puts the tiles after the caption about sources timing differently and before the table", () => {
+			renderSection(timedWindow());
+			const text = section().textContent as string;
+			const caption = text.indexOf("creation to completion");
+			const firstTile = text.indexOf("Overall p50");
+			expect(caption).toBeGreaterThan(-1);
+			expect(firstTile).toBeGreaterThan(caption);
+			const tile = within(section()).getByRole("region", {
+				name: "Overall p50",
+			});
+			const table = screen.getByRole("table");
+			expect(
+				tile.compareDocumentPosition(table) &
+					Node.DOCUMENT_POSITION_FOLLOWING,
+			).toBeTruthy();
+		});
+
+		it("shows the pooled figures, not a model's row, when the models differ", () => {
+			// 99 responses of 1.0 s on one model and one of 100 s on another.
+			renderSection({
+				sources: [source("opencode", 100, 100)],
+				byModel: [
+					model({ model: "a", responses: 99, p50: 1_000, p99: 1_000 }),
+					model({ model: "b", responses: 1, p50: 100_000, p99: 100_000 }),
+				],
+				overall: { responses: 100, p50: 1_000, p95: 1_000, p99: 1_990 },
+			});
+			const read = (name: string) =>
+				within(section()).getByRole("region", { name }).textContent;
+			expect(read("Overall p50")).toContain("1.0 s");
+			expect(read("Overall p99")).toContain("2.0 s");
+			expect(read("Overall p99")).not.toContain("50.5 s");
+		});
+
+		it("shows no tiles when no source in the window reports a time, and keeps that message", () => {
+			renderSection({
+				sources: [source("claude", 4, 0)],
+				byModel: [],
+				overall: null,
+			});
+			expect(screen.queryByRole("region", { name: /^Overall p/ })).toBeNull();
+			expect(section().textContent).toContain(
+				"No source in this window reports how long a response took",
+			);
+		});
+
+		it("shows no tiles when the window has no responses, and keeps that message", () => {
+			renderSection({ sources: [], byModel: [], overall: null });
+			expect(screen.queryByRole("region", { name: /^Overall p/ })).toBeNull();
+			expect(section().textContent).toContain("No responses in this window");
+		});
+
+		it("passes axe with the tiles on show", async () => {
+			const { container } = renderSection(timedWindow());
+			await expectNoAxeViolations(container);
+		});
 	});
 });

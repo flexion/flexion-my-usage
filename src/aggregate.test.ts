@@ -12,6 +12,7 @@ import {
 	type ModelTotals,
 	tabulate,
 } from "./aggregate.js";
+import { percentile } from "./percentile.js";
 import { FIRST_PARTY_FALLBACK_LABEL, type PricedRow } from "./pricing.js";
 import { periodTotals, TOP_SESSIONS, unpricedModels } from "./usage-payload.js";
 import { previousWindowEnd, windowSpan } from "./usage-window.js";
@@ -1112,7 +1113,7 @@ describe("aggregateLatency", () => {
 		pricedRow({ durationMs, ...over });
 
 	it("has nothing to report for a window with no responses", () => {
-		expect(latency([])).toEqual({ sources: [], byModel: [] });
+		expect(latency([])).toEqual({ sources: [], byModel: [], overall: null });
 	});
 
 	it("takes p50, p95 and p99 of a model's durations by linear interpolation between ranks", () => {
@@ -1234,6 +1235,7 @@ describe("aggregateLatency", () => {
 		expect(latency([pricedRow({ source: "other" })])).toEqual({
 			sources: [{ source: "other", responses: 1, timed: 0 }],
 			byModel: [],
+			overall: null,
 		});
 	});
 
@@ -1251,6 +1253,111 @@ describe("aggregateLatency", () => {
 			{ source: "opencode", responses: 2, timed: 2 },
 		]);
 		expect(out.byModel.map((m) => [m.responses, m.p50])).toEqual([[2, 3_000]]);
+	});
+
+	describe("overall (every timed response in the window, all models pooled)", () => {
+		it("is percentile() over every timed duration of every model, not an average of the models' own", () => {
+			// Sorted: 1s 2s 3s 4s 5s 6s. Ranks 2.5, 4.75 and 4.95 of 0..5.
+			const { overall } = latency([
+				timed(5_000, { model: "a" }),
+				timed(1_000, { model: "a" }),
+				timed(4_000, { model: "b" }),
+				timed(2_000, { model: "b" }),
+				timed(6_000, { provider: "gateway", model: "a" }),
+				timed(3_000, { model: "c" }),
+			]);
+			expect(overall?.responses).toBe(6);
+			expect(overall?.p50).toBeCloseTo(3_500, 6);
+			expect(overall?.p95).toBeCloseTo(5_750, 6);
+			expect(overall?.p99).toBeCloseTo(5_950, 6);
+		});
+
+		it("is not the mean of the models' p99, and not the busiest model's own row", () => {
+			const rows = [
+				...Array.from({ length: 99 }, () => timed(1_000, { model: "a" })),
+				timed(100_000, { model: "b" }),
+			];
+			const out = latency(rows);
+			// Rank 98.01 of 0..99: 1 s plus 1% of the way to 100 s.
+			expect(out.overall?.responses).toBe(100);
+			expect(out.overall?.p50).toBe(1_000);
+			expect(out.overall?.p95).toBe(1_000);
+			expect(out.overall?.p99).toBeCloseTo(1_990, 6);
+			const [a, b] = out.byModel;
+			expect(a?.p99).toBe(1_000);
+			expect(b?.p99).toBe(100_000);
+			expect(((a?.p99 ?? 0) + (b?.p99 ?? 0)) / 2).toBe(50_500);
+		});
+
+		it("gives one timed response as every percentile", () => {
+			expect(latency([timed(1_234)]).overall).toEqual({
+				responses: 1,
+				p50: 1_234,
+				p95: 1_234,
+				p99: 1_234,
+			});
+		});
+
+		it("leaves an untimed response out, never counting it as 0", () => {
+			const { overall } = latency([
+				timed(2_000),
+				pricedRow(),
+				pricedRow({ model: "untimed" }),
+				timed(4_000, { model: "other" }),
+			]);
+			expect(overall?.responses).toBe(2);
+			expect(overall?.p50).toBe(3_000);
+			expect(overall?.p95).toBeCloseTo(3_900, 6);
+			expect(overall?.p99).toBeCloseTo(3_980, 6);
+		});
+
+		it("is null, not zeros, when responses exist but none is timed", () => {
+			expect(latency([pricedRow(), pricedRow({ source: "other" })]).overall).toBeNull();
+		});
+
+		it("covers the same window as the daily buckets", () => {
+			const { overall } = latency(
+				[
+					timed(1_000, { timestamp: at(2026, 9, 16, 23) }),
+					timed(2_000, { timestamp: at(2026, 9, 17, 0) }),
+					timed(4_000, { model: "b", timestamp: at(2026, 9, 19, 23) }),
+					timed(9_000, { timestamp: at(2026, 9, 20, 0) }),
+				],
+				3,
+			);
+			expect(overall).toMatchObject({ responses: 2, p50: 3_000 });
+		});
+
+		it("is the same whatever order the rows come in", () => {
+			const rows = [7, 1, 9, 3, 5, 2, 8].map((s, i) =>
+				timed(s * 1_000, { model: i % 3 === 0 ? "a" : i % 3 === 1 ? "b" : "c" }),
+			);
+			const forward = latency(rows).overall;
+			expect(latency([...rows].reverse()).overall).toEqual(forward);
+			expect(
+				latency([rows[3], rows[0], rows[6], rows[1], rows[5], rows[2], rows[4]] as PricedRow[])
+					.overall,
+			).toEqual(forward);
+			expect(forward?.p50).toBe(5_000);
+		});
+
+		it("merges many models of uneven sizes into the same figures as sorting every duration together", () => {
+			const rows: PricedRow[] = [];
+			const all: number[] = [];
+			for (let m = 0; m < 7; m += 1) {
+				for (let n = 0; n < 1 + m * 3; n += 1) {
+					const ms = ((m + 1) * 7919 + n * 104_729) % 20_011;
+					rows.push(timed(ms, { model: `m${m}` }));
+					all.push(ms);
+				}
+			}
+			all.sort((a, b) => a - b);
+			const { overall } = latency(rows);
+			expect(overall?.responses).toBe(all.length);
+			expect(overall?.p50).toBeCloseTo(percentile(all, 0.5), 6);
+			expect(overall?.p95).toBeCloseTo(percentile(all, 0.95), 6);
+			expect(overall?.p99).toBeCloseTo(percentile(all, 0.99), 6);
+		});
 	});
 });
 
@@ -1913,6 +2020,27 @@ describe("aggregateWindow", () => {
 				Object.keys(d.bySource).every((k) => k === "claude"),
 			),
 		).toBe(true);
+	});
+
+	it("with a source, the overall latency is over that source's timed responses alone", () => {
+		const rows = variedRows();
+		const inWindow = (r: PricedRow) =>
+			r.timestamp >= at(2026, 9, 15) && r.timestamp < at(2026, 9, 20);
+		const durations = (keep: (r: PricedRow) => boolean) =>
+			rows
+				.filter((r) => inWindow(r) && keep(r) && r.durationMs !== undefined)
+				.map((r) => r.durationMs as number)
+				.sort((a, b) => a - b);
+		const claude = durations((r) => r.source === "claude");
+		const everyone = durations(() => true);
+		const got = aggregateWindow(tabulate(rows), WINDOW, NOW(), "claude").latency;
+		const all = aggregateWindow(tabulate(rows), WINDOW, NOW(), null).latency;
+		expect(got.overall?.responses).toBe(claude.length);
+		expect(got.overall?.p50).toBeCloseTo(percentile(claude, 0.5), 6);
+		expect(got.overall?.p99).toBeCloseTo(percentile(claude, 0.99), 6);
+		expect(all.overall?.responses).toBe(everyone.length);
+		expect(all.overall?.p95).toBeCloseTo(percentile(everyone, 0.95), 6);
+		expect(claude.length).toBeLessThan(everyone.length);
 	});
 
 	it("a source no row carries is all of them, as the data route answers an edited link", () => {

@@ -1,6 +1,6 @@
 // The distribution of a window's days by notional cost (or tokens), for the Distribution section.
 // The idea is the forked dashboard's Distribution view (lib/distribution.js), cut down to one
-// person: a histogram of days, with the median and p90 day marked so a heavy day stands out from
+// person: a histogram of days, with the median, mean and p90 day marked so a heavy day stands out from
 // a typical one. Plain data in, plain data out: no React, so the section only draws what this
 // returns.
 import { percentile } from "../../percentile";
@@ -23,9 +23,16 @@ export interface Distribution {
 	activeDays: number;
 	bins: DistributionBin[];
 	median: number;
+	/** The average day over the days with usage: the figure a budget is made from. */
+	mean: number;
+	p5: number;
 	p90: number;
-	/** Index into `bins` of the bin holding the median / p90 day's value. */
+	p95: number;
+	/** Population standard deviation of the days with usage (divides by their count). */
+	stdDev: number;
+	/** Index into `bins` of the bin holding the median / mean / p90 day's value. */
 	medianBin: number;
+	meanBin: number;
 	p90Bin: number;
 	heaviest: { day: string; value: number };
 }
@@ -70,12 +77,20 @@ export function dayDistribution(
 
 	const median = percentile(sorted, 0.5);
 	const p90 = percentile(sorted, 0.9);
+	const mean = sorted.reduce((sum, v) => sum + v, 0) / sorted.length;
+	const variance =
+		sorted.reduce((sum, v) => sum + (v - mean) ** 2, 0) / sorted.length;
 	return {
 		activeDays: active.length,
 		bins,
 		median,
+		mean,
+		p5: percentile(sorted, 0.05),
 		p90,
+		p95: percentile(sorted, 0.95),
+		stdDev: Math.sqrt(variance),
 		medianBin: binOf(median),
+		meanBin: binOf(mean),
 		p90Bin: binOf(p90),
 		heaviest,
 	};

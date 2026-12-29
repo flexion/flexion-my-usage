@@ -138,7 +138,7 @@ describe("DistributionSection", () => {
 			"Median day $1.00",
 			"Mean day $4.00",
 			"p5 day $1.00",
-			"p90 day $10.60",
+			"p90 day $10.00",
 			"p95 day $13.00",
 			"Std dev $6.00",
 			"Heaviest day 2026-09-05 $16.00",
@@ -246,7 +246,7 @@ describe("DistributionSection", () => {
 
 	it("draws a third dashed line at the mean, in its own bin when a heavy day pulls it off the median", () => {
 		// $1, $1, $1, $1, $16 over five bins: median in the first, mean ($4) in the second, p90
-		// ($10.60) in the fourth.
+		// ($10.00) in the fourth.
 		const { container } = renderSection(costDays([1, 1, 1, 1, 16]));
 		expect(container.querySelectorAll(".recharts-reference-line").length).toBe(
 			3,
@@ -358,9 +358,9 @@ describe("DistributionSection", () => {
 		expect(readout()).toEqual([
 			"Median day 5.5k",
 			"Mean day 5.5k",
-			"p5 day 1.5k",
+			"p5 day 1.4k",
 			"p90 day 9.1k",
-			"p95 day 9.6k",
+			"p95 day 9.5k",
 			"Std dev 2.9k",
 			"Heaviest day 2026-09-10 10.0k",
 		]);

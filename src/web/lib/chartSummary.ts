@@ -78,7 +78,7 @@ export function distributionSummary(
 	counted: string,
 	format: (value: number) => string,
 ): string {
-	return `${title}: a histogram of ${dayCount(dist.activeDays)} with ${counted}, median ${format(dist.median)}, p90 ${format(dist.p90)}, heaviest day ${dist.heaviest.day} at ${format(dist.heaviest.value)}. The data table below has every bin.`;
+	return `${title}: a histogram of ${dayCount(dist.activeDays)} with ${counted}, median ${format(dist.median)}, mean ${format(dist.mean)}, p90 ${format(dist.p90)}, heaviest day ${dist.heaviest.day} at ${format(dist.heaviest.value)}. The data table below has every bin.`;
 }
 
 /** A table as the chart's text alternative: a header row, and rows whose first cell names them. */

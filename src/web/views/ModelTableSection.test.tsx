@@ -1112,7 +1112,7 @@ describe("the model drawer", () => {
 	it("carries 'list price' to the drawer of a model with a list-priced response, and of its family, and to no other", () => {
 		const first = FIVE_DAYS[0] as DayBucket;
 		const key = "p\u0000claude-sonnet-4-5";
-		const withListPrice = [
+		const withListPrice: DayBucket[] = [
 			{
 				...first,
 				byModel: {

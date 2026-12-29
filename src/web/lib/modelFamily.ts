@@ -13,6 +13,8 @@ export interface ModelFamily {
 	responses: number;
 	/** True when any version in the family was priced from a local override. */
 	overridden?: true;
+	/** True when any version in the family was priced at the maker's list price. */
+	listPriced?: true;
 }
 
 const OTHER = "Other";
@@ -58,6 +60,7 @@ export function groupModelFamilies(
 		family.unpricedTokens += row.unpricedTokens;
 		family.responses += row.responses;
 		if (row.overridden) family.overridden = true;
+		if (row.listPriced) family.listPriced = true;
 		families.set(name, family);
 	}
 	const compare = compareByMeasure(measure);

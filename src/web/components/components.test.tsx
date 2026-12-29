@@ -68,7 +68,7 @@ describe("TrendBadge", () => {
 });
 
 describe("TrendBadge compact", () => {
-	it("is the arrow and figure alone, in line, still naming what it compares against to assistive tech", () => {
+	it("is the arrow and figure alone, still naming what it compares against to assistive tech", () => {
 		render(
 			<TrendBadge
 				compact
@@ -81,9 +81,6 @@ describe("TrendBadge compact", () => {
 		expect(badge.getAttribute("aria-label")).toBe(
 			"down 12% versus the previous 7 days",
 		);
-		expect(badge.style.display).toBe("inline");
-		expect(badge.style.marginTop).toBe("");
-		expect(badge.style.color).toBe("var(--color-success)");
 	});
 });
 

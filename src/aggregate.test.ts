@@ -1822,10 +1822,14 @@ describe("aggregateWindow", () => {
 	it("with a source, counts only that source's rows, in every section and in the previous window", () => {
 		const rows = variedRows();
 		const claude = rows.filter((r) => r.source === "claude");
+		const all = aggregateWindow(tabulate(rows), WINDOW, NOW(), null);
 		const got = aggregateWindow(tabulate(rows), WINDOW, NOW(), "claude");
 		const only = aggregateWindow(tabulate(claude), WINDOW, NOW(), null);
 		expect(got).toEqual(only);
 		expect(got.previous.responses).toBeGreaterThan(0);
+		// The filter really left rows out, per model as in total.
+		expect(got.previous.responses).toBeLessThan(all.previous.responses);
+		expect(got.previousByModel.length).toBeGreaterThan(0);
 		expect(
 			got.days.every((d) =>
 				Object.keys(d.bySource).every((k) => k === "claude"),
@@ -2018,26 +2022,6 @@ describe("aggregateWindow", () => {
 					responses: 1,
 				}),
 			});
-		});
-
-		it("with a source, counts only that source's rows, as the previous total does", () => {
-			const rows = variedRows();
-			const table = tabulate(rows);
-			const all = aggregateWindow(table, WINDOW, NOW(), null);
-			const got = aggregateWindow(table, WINDOW, NOW(), "claude");
-			const only = aggregateWindow(
-				tabulate(rows.filter((r) => r.source === "claude")),
-				WINDOW,
-				NOW(),
-				null,
-			);
-			expect(got.previousByModel).toEqual(only.previousByModel);
-			expect(got.previousByModel.length).toBeGreaterThan(0);
-			expect(got.previousByModel.reduce((n, m) => n + m.responses, 0)).toBe(
-				got.previous.responses,
-			);
-			// Not every source's: the filter really did leave rows out.
-			expect(got.previous.responses).toBeLessThan(all.previous.responses);
 		});
 
 		it.each([

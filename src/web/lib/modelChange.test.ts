@@ -112,7 +112,7 @@ describe("changeOf", () => {
 		});
 	});
 
-	it("compares tokens and responses by the tiles' plain rules: no tone, no cent floor", () => {
+	it("compares tokens and responses by the tiles' plain rules, with no tone to flag", () => {
 		expect(changeOf(figures(1, 150, 0), figures(99, 100, 0), "tokens")).toEqual(
 			{ direction: "up", percent: 50, tone: "neutral" },
 		);

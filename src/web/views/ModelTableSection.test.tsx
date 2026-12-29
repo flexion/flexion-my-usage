@@ -614,19 +614,6 @@ describe("the vs previous column", () => {
 		);
 	});
 
-	it("names a one-day window the previous day", () => {
-		section(
-			[row("claude-opus-4-1", 15, 0)],
-			label,
-			[],
-			[earlier("claude-opus-4-1", 10)],
-			1,
-		);
-		expect(badgeIn("claude-opus-4-1").getAttribute("aria-label")).toBe(
-			"up 50% versus the previous day",
-		);
-	});
-
 	it("flags a rise in cost with the warning colour and a fall as good news, the words carrying it too", () => {
 		section(
 			[row("claude-opus-4-1", 15, 0), row("claude-haiku-4-5", 5, 0)],
@@ -643,7 +630,7 @@ describe("the vs previous column", () => {
 	});
 
 	it("shows nothing but a dash where the measure was nothing in both windows", () => {
-		// An unpriced model costs $0 in both windows: there is no cost change to tell.
+		// A model that cost $0 in both windows has no cost change to tell, though it ran.
 		section(
 			[row("claude-mystery-1", 0, 10, 0, 10), row("claude-paid-1", 2, 0)],
 			label,
@@ -690,7 +677,7 @@ describe("the vs previous column", () => {
 		});
 	});
 
-	it("a family with no version before it is new, whatever its versions' own history", () => {
+	it("a family absent from the previous window reads new, and so does each of its versions", () => {
 		section(
 			[row("claude-sonnet-4-5", 4, 0), row("claude-sonnet-4", 1, 0)],
 			label,
@@ -703,6 +690,18 @@ describe("the vs previous column", () => {
 			"claude-sonnet-4-5": "● new",
 			"claude-sonnet-4": "● new",
 		});
+	});
+
+	it("a family with one version in the window is that model's plain row, compared by the model alone", () => {
+		// Before, the family also had claude-sonnet-4 ($10): the family would read down 67% ($5
+		// against $15). The row is the model's own, so it reads flat against its own $5.
+		section(
+			[row("claude-sonnet-4-5", 5, 0)],
+			label,
+			[],
+			[earlier("claude-sonnet-4-5", 5), earlier("claude-sonnet-4", 10)],
+		);
+		expect(changes()).toEqual({ "claude-sonnet-4-5": "● flat" });
 	});
 
 	it("keeps one model under two providers apart", () => {

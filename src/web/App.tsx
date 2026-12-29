@@ -86,6 +86,11 @@ function readyState(
 	};
 }
 
+/** The local calendar day of `date` as one number, to tell one day from the next. */
+function dayKey(date: Date): number {
+	return date.getFullYear() * 10000 + date.getMonth() * 100 + date.getDate();
+}
+
 /** An Error's own message, or anything else as text. */
 export function errorText(error: unknown): string {
 	return error instanceof Error ? error.message : String(error);
@@ -397,6 +402,9 @@ export function App({
 	// (and what the clock said at the last check, so the line keeps ageing when a check finds
 	// nothing or fails).
 	const known = useRef<UsageVersion | null>(null);
+	// The local calendar day the payload on show was asked for on: the fixed windows end today, so
+	// when the day moves on the next check refetches them though no usage landed (myusage-gow.59).
+	const loadedDay = useRef(0);
 	const [loadedAt, setLoadedAt] = useState(0);
 	const [checkedAt, setCheckedAt] = useState(0);
 	useEffect(() => {
@@ -415,6 +423,7 @@ export function App({
 		// doing at every window or source the reader picks): readings are compared by difference,
 		// so a later payload that is newer than the reading is at worst refetched once. A baseline
 		// that can't be had is no reading, and the first check refetches.
+		const day = dayKey(now());
 		const answer = async () => ({
 			version:
 				loadVersion === undefined || known.current !== null
@@ -426,6 +435,7 @@ export function App({
 			({ version, payload }) => {
 				if (!current) return;
 				known.current = version;
+				loadedDay.current = day;
 				const stamp = now().getTime();
 				setLoadedAt(stamp);
 				setCheckedAt(stamp);
@@ -464,12 +474,23 @@ export function App({
 				const version = await loadVersion();
 				// The tab was hidden, or the page went, while this was in flight: nobody is looking.
 				if (!active || env.hidden()) return;
-				if (known.current !== null && !versionChanged(known.current, version)) {
+				// A fixed window ends today, so a new day changes it though no usage landed; a custom
+				// range has fixed days. A refetch that fails leaves loadedDay alone, so the next
+				// check still sees the day change.
+				const day = dayKey(now());
+				const dayMoved =
+					typeof selection === "string" && loadedDay.current !== day;
+				if (
+					!dayMoved &&
+					known.current !== null &&
+					!versionChanged(known.current, version)
+				) {
 					return;
 				}
 				const payload = await load(selection, requestedSource);
 				if (!active) return;
 				known.current = version;
+				loadedDay.current = day;
 				const stamp = now().getTime();
 				setLoadedAt(stamp);
 				setCheckedAt(stamp);

@@ -2,6 +2,7 @@
 // the text before the first colon, when two or more do, collapse into one `ns:*` row. A name with
 // no colon, one that starts with a colon, and a prefix with a single skill stay ordinary rows.
 import type { SkillTotals } from "../../usage-payload";
+import { nextSort, type TableSort } from "./tableSort";
 
 /** A skill inside a group: its full name, and the name without the prefix. */
 export interface GroupMember extends SkillTotals {
@@ -63,4 +64,30 @@ export function skillRows(bySkill: readonly SkillTotals[]): SkillRow[] {
 	return rows.sort(
 		(a, b) => rankOrder(a, b) || label(a).localeCompare(label(b)),
 	);
+}
+
+/** A column of the Skills table that can be sorted. */
+export type SkillSortKey =
+	"skill" | "invocations" | "responses" | "notionalCost";
+
+export type SkillSort = TableSort<SkillSortKey>;
+
+/** The sort a press of a header gives: Skill A to Z, figures largest first. */
+export function nextSkillSort(
+	current: SkillSort | null,
+	key: SkillSortKey,
+): SkillSort {
+	return nextSort(current, key);
+}
+
+/**
+ * `rows` (from skillRows) in the order `sort` gives: a group by its summed figures or its prefix,
+ * and the members of each group the same way. A tie keeps skillRows' order, whichever way the
+ * column runs. Returns new rows; the figures are the ones given.
+ */
+export function sortSkillRows(
+	rows: readonly SkillRow[],
+	_sort: SkillSort | null,
+): SkillRow[] {
+	return [...rows];
 }

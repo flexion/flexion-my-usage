@@ -1,5 +1,11 @@
 // @vitest-environment jsdom
-import { cleanup, render, screen, within } from "@testing-library/react";
+import {
+	cleanup,
+	fireEvent,
+	render,
+	screen,
+	within,
+} from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
 import type {
 	LatencySource,
@@ -8,6 +14,7 @@ import type {
 	OverallLatency,
 } from "../../usage-payload";
 import { expectNoAxeViolations } from "../a11y.fixtures.js";
+import { pressKey } from "../sortPress.fixtures.js";
 import { LatencySection } from "./LatencySection";
 
 afterEach(cleanup);
@@ -261,4 +268,194 @@ describe("LatencySection", () => {
 			await expectNoAxeViolations(container);
 		});
 	});
+});
+
+// Four models, most timed responses first, each column ranking them differently (see
+// latency.test.ts for the same set). The model with the fewest responses, delta, has the highest
+// p95. The page's labeler names them so that A to Z by name is no order the ids or figures give.
+const SORTABLE: LatencyUsage = {
+	sources: [source("opencode", 210, 210)],
+	byModel: [
+		model({
+			model: "alpha",
+			responses: 100,
+			p50: 500,
+			p95: 1_000,
+			p99: 1_500,
+		}),
+		model({
+			model: "bravo",
+			responses: 50,
+			p50: 200,
+			p95: 5_000,
+			p99: 10_000,
+		}),
+		model({
+			model: "charlie",
+			responses: 50,
+			p50: 900,
+			p95: 1_000,
+			p99: 2_000,
+		}),
+		model({
+			model: "delta",
+			responses: 10,
+			p50: 200,
+			p95: 9_000,
+			p99: 9_500,
+		}),
+	],
+	overall: { responses: 210, p50: 500, p95: 2_000, p99: 9_000 },
+};
+const NAMES: Record<string, string> = {
+	"p/alpha": "Zulu",
+	"p/bravo": "Bravo",
+	"p/charlie": "alpha",
+	"p/delta": "Delta",
+};
+const nameOf = (key: string) => NAMES[key] ?? key;
+const BY_NAME = {
+	Zulu: "alpha",
+	Bravo: "bravo",
+	alpha: "charlie",
+	Delta: "delta",
+};
+const LATENCY_COLUMNS = ["Model", "Responses", "p50", "p95", "p99"] as const;
+
+const header = (name: string) =>
+	within(section()).getByRole("columnheader", { name });
+const sortButton = (name: string) =>
+	within(header(name)).getByRole("button", { name });
+const dataRows = () => screen.getAllByRole("row").slice(1);
+const cellsOf = (row: HTMLElement) =>
+	within(row)
+		.getAllByRole("cell")
+		.map((cell) => cell.textContent ?? "");
+const shown = () =>
+	dataRows().map(
+		(row) => BY_NAME[cellsOf(row)[0] as keyof typeof BY_NAME] as string,
+	);
+
+describe("LatencySection, sorting", () => {
+	it("starts in the order given, most responses first, with no header sorted", () => {
+		renderSection(SORTABLE, nameOf);
+		expect(shown()).toEqual(["alpha", "bravo", "charlie", "delta"]);
+		for (const cell of screen.getAllByRole("columnheader")) {
+			expect(cell.getAttribute("aria-sort")).toBeNull();
+		}
+	});
+
+	it("makes a button of each of the five headers, named by its visible text", () => {
+		renderSection(SORTABLE, nameOf);
+		for (const name of LATENCY_COLUMNS) {
+			expect(within(header(name)).getAllByRole("button")).toHaveLength(1);
+			fireEvent.click(sortButton(name));
+			expect(sortButton(name).textContent?.startsWith(name)).toBe(true);
+			expect(sortButton(name).getAttribute("aria-label")).toBeNull();
+		}
+	});
+
+	it.each([
+		["Model", "ascending", ["charlie", "bravo", "delta", "alpha"]],
+		["Responses", "descending", ["alpha", "bravo", "charlie", "delta"]],
+		["p50", "descending", ["charlie", "alpha", "bravo", "delta"]],
+		["p95", "descending", ["delta", "bravo", "alpha", "charlie"]],
+		["p99", "descending", ["bravo", "delta", "charlie", "alpha"]],
+	] as const)(
+		"sorts by %s on the first press (A to Z for the model, largest first for figures), ties in the given order",
+		(name, aria, expected) => {
+			renderSection(SORTABLE, nameOf);
+			fireEvent.click(sortButton(name));
+			expect(header(name).getAttribute("aria-sort")).toBe(aria);
+			expect(shown()).toEqual(expected);
+		},
+	);
+
+	it.each([
+		["Model", "descending", ["alpha", "delta", "bravo", "charlie"]],
+		["Responses", "ascending", ["delta", "bravo", "charlie", "alpha"]],
+		["p50", "ascending", ["bravo", "delta", "alpha", "charlie"]],
+		["p95", "ascending", ["alpha", "charlie", "bravo", "delta"]],
+		["p99", "ascending", ["alpha", "charlie", "delta", "bravo"]],
+	] as const)(
+		"reverses %s on the next press, ties still in the given order",
+		(name, aria, expected) => {
+			renderSection(SORTABLE, nameOf);
+			fireEvent.click(sortButton(name));
+			fireEvent.click(sortButton(name));
+			expect(header(name).getAttribute("aria-sort")).toBe(aria);
+			expect(shown()).toEqual(expected);
+		},
+	);
+
+	it("puts the model with the fewest responses and the highest p95 last by default and first after one press of p95", () => {
+		renderSection(SORTABLE, nameOf);
+		expect(shown().at(-1)).toBe("delta");
+		fireEvent.click(sortButton("p95"));
+		expect(shown()[0]).toBe("delta");
+	});
+
+	it("shows an arrow on the sorted header only, up for ascending and down for descending", () => {
+		renderSection(SORTABLE, nameOf);
+		fireEvent.click(sortButton("p50"));
+		expect(sortButton("p50").textContent).toContain("\u25BC");
+		fireEvent.click(sortButton("p50"));
+		expect(sortButton("p50").textContent).toContain("\u25B2");
+		for (const name of LATENCY_COLUMNS.filter((n) => n !== "p50")) {
+			expect(sortButton(name).textContent).toBe(name);
+		}
+	});
+
+	it("moves aria-sort to the header last pressed, and starts it at its own first direction", () => {
+		renderSection(SORTABLE, nameOf);
+		fireEvent.click(sortButton("p99"));
+		fireEvent.click(sortButton("p99"));
+		fireEvent.click(sortButton("Model"));
+		expect(header("p99").getAttribute("aria-sort")).toBeNull();
+		expect(header("Model").getAttribute("aria-sort")).toBe("ascending");
+		fireEvent.click(sortButton("p99"));
+		expect(header("p99").getAttribute("aria-sort")).toBe("descending");
+	});
+
+	it.each([
+		["Enter", "Enter"],
+		["Space", " "],
+	] as const)("sorts with %s and keeps focus on the header", (_name, key) => {
+		renderSection(SORTABLE, nameOf);
+		pressKey(sortButton("p95"), key);
+		expect(header("p95").getAttribute("aria-sort")).toBe("descending");
+		expect(shown()[0]).toBe("delta");
+		expect(document.activeElement).toBe(sortButton("p95"));
+		pressKey(sortButton("p95"), key);
+		expect(header("p95").getAttribute("aria-sort")).toBe("ascending");
+		expect(shown()[0]).toBe("alpha");
+		expect(document.activeElement).toBe(sortButton("p95"));
+	});
+
+	it("shows the same models with the same figures in every order, and leaves the tiles alone", () => {
+		renderSection(SORTABLE, nameOf);
+		const key = (row: HTMLElement) => cellsOf(row).join("|");
+		const before = dataRows().map(key).sort();
+		expect(before).toHaveLength(4);
+		const tiles = () =>
+			screen
+				.getAllByRole("region", { name: /^Overall p/ })
+				.map((tile) => tile.textContent);
+		const tilesBefore = tiles();
+		for (const name of LATENCY_COLUMNS) {
+			for (let press = 0; press < 2; press += 1) {
+				fireEvent.click(sortButton(name));
+				expect(dataRows().map(key).sort()).toEqual(before);
+				expect(tiles()).toEqual(tilesBefore);
+			}
+		}
+	});
+
+	it("has no axe violation with a column sorted", async () => {
+		const { container } = renderSection(SORTABLE, nameOf);
+		fireEvent.click(sortButton("p95"));
+		await expectNoAxeViolations(container);
+		fireEvent.click(sortButton("Model"));
+		await expectNoAxeViolations(container);
+	}, 20_000);
 });

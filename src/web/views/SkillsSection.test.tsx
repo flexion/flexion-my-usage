@@ -9,6 +9,7 @@ import {
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { SkillsUsage, SkillTotals } from "../../usage-payload";
 import { expectNoAxeViolations } from "../a11y.fixtures.js";
+import { pressKey } from "../sortPress.fixtures.js";
 import { SkillsSection } from "./SkillsSection";
 
 afterEach(cleanup);
@@ -532,4 +533,277 @@ describe("SkillsSection, grouped by namespace", () => {
 		fireEvent.click(groupButton("plugin"));
 		await expectNoAxeViolations(view.container);
 	});
+});
+
+// A group whose members are each small and whose sum is the largest, a plain skill bigger than any
+// member, a smaller group and a lone skill. Every column ranks them differently (see
+// skillGroups.test.ts for the same set).
+const SORTABLE: SkillsUsage = {
+	reportingResponses: 100,
+	bySkill: [
+		skill({ skill: "pdf", invocations: 3, responses: 12, notionalCost: 4.5 }),
+		skill({
+			skill: "plugin:review",
+			invocations: 2,
+			responses: 6,
+			notionalCost: 2.5,
+		}),
+		skill({
+			skill: "plugin:lint",
+			invocations: 1,
+			responses: 3,
+			notionalCost: 2,
+		}),
+		skill({
+			skill: "plugin:fmt",
+			invocations: 4,
+			responses: 1,
+			notionalCost: 0.5,
+		}),
+		skill({
+			skill: "other:a",
+			invocations: 1,
+			responses: 2,
+			notionalCost: 0.75,
+		}),
+		skill({
+			skill: "other:b",
+			invocations: 1,
+			responses: 1,
+			notionalCost: 0.25,
+		}),
+		skill({
+			skill: "lonely",
+			invocations: 2,
+			responses: 0,
+			notionalCost: 0.4,
+		}),
+	],
+};
+
+const SKILL_COLUMNS = ["Skill", "Invocations", "Responses", "Notional cost"];
+
+const header = (name: string) =>
+	within(section()).getByRole("columnheader", { name });
+const sortButton = (name: string) =>
+	within(header(name)).getByRole("button", { name });
+const groupToggle = (prefix: string) =>
+	screen.getByRole("button", { name: new RegExp(`^${prefix}:\\*`) });
+const dataRows = () => screen.getAllByRole("row").slice(1);
+/** A row's name: a plain skill's, a group's `prefix:*`, a member's short name. */
+const names = () =>
+	dataRows().map((row) => {
+		const cell = within(row).getAllByRole("cell")[0] as HTMLElement;
+		const button = within(cell).queryByRole("button");
+		return button
+			? (button.textContent ?? "").replace(/^[\u25b8\u25be]\s*/, "")
+			: (cell.textContent ?? "");
+	});
+const figuresOf = () =>
+	new Map(
+		names().map((name, at) => [
+			name,
+			within(dataRows()[at] as HTMLElement)
+				.getAllByRole("cell")
+				.slice(1)
+				.map((cell) => cell.textContent),
+		]),
+	);
+
+describe("SkillsSection, sorting", () => {
+	it("starts costliest first with no header sorted, groups above their skills", () => {
+		renderSection(SORTABLE);
+		expect(names()).toEqual(["plugin:*", "pdf", "other:*", "lonely"]);
+		for (const cell of screen.getAllByRole("columnheader")) {
+			expect(cell.getAttribute("aria-sort")).toBeNull();
+		}
+		fireEvent.click(groupToggle("plugin"));
+		expect(names()).toEqual([
+			"plugin:*",
+			"review",
+			"lint",
+			"fmt",
+			"pdf",
+			"other:*",
+			"lonely",
+		]);
+	});
+
+	it("makes a button of each of the four headers, named by its visible text", () => {
+		renderSection(SORTABLE);
+		for (const name of SKILL_COLUMNS) {
+			expect(within(header(name)).getAllByRole("button")).toHaveLength(1);
+			fireEvent.click(sortButton(name));
+			expect(sortButton(name).textContent?.startsWith(name)).toBe(true);
+			expect(sortButton(name).getAttribute("aria-label")).toBeNull();
+		}
+	});
+
+	it.each([
+		["Skill", "ascending", ["lonely", "other:*", "pdf", "plugin:*"]],
+		["Invocations", "descending", ["plugin:*", "pdf", "other:*", "lonely"]],
+		["Responses", "descending", ["pdf", "plugin:*", "other:*", "lonely"]],
+		["Notional cost", "descending", ["plugin:*", "pdf", "other:*", "lonely"]],
+	] as const)(
+		"sorts by %s on the first press, a group by its summed figures or prefix, ties in the cost order",
+		(name, aria, expected) => {
+			renderSection(SORTABLE);
+			fireEvent.click(sortButton(name));
+			expect(header(name).getAttribute("aria-sort")).toBe(aria);
+			expect(names()).toEqual(expected);
+		},
+	);
+
+	it.each([
+		["Skill", "descending", ["plugin:*", "pdf", "other:*", "lonely"]],
+		["Invocations", "ascending", ["other:*", "lonely", "pdf", "plugin:*"]],
+		["Responses", "ascending", ["lonely", "other:*", "plugin:*", "pdf"]],
+		["Notional cost", "ascending", ["lonely", "other:*", "pdf", "plugin:*"]],
+	] as const)("reverses %s on the next press", (name, aria, expected) => {
+		renderSection(SORTABLE);
+		fireEvent.click(sortButton(name));
+		fireEvent.click(sortButton(name));
+		expect(header(name).getAttribute("aria-sort")).toBe(aria);
+		expect(names()).toEqual(expected);
+	});
+
+	it("sorts a group by its summed cost, though each of its members costs less than the plain skill, and its members among themselves", () => {
+		renderSection(SORTABLE);
+		fireEvent.click(groupToggle("plugin"));
+		fireEvent.click(sortButton("Notional cost"));
+		expect(names().slice(0, 4)).toEqual(["plugin:*", "review", "lint", "fmt"]);
+		expect(names()[4]).toBe("pdf");
+		fireEvent.click(sortButton("Notional cost"));
+		expect(names()).toEqual([
+			"lonely",
+			"other:*",
+			"pdf",
+			"plugin:*",
+			"fmt",
+			"lint",
+			"review",
+		]);
+	});
+
+	it("orders an open group's skills by the sorted column too", () => {
+		renderSection(SORTABLE);
+		fireEvent.click(groupToggle("plugin"));
+		fireEvent.click(groupToggle("other"));
+		fireEvent.click(sortButton("Invocations"));
+		expect(names()).toEqual([
+			"plugin:*",
+			"fmt",
+			"review",
+			"lint",
+			"pdf",
+			"other:*",
+			"a",
+			"b",
+			"lonely",
+		]);
+		fireEvent.click(sortButton("Skill"));
+		expect(names()).toEqual([
+			"lonely",
+			"other:*",
+			"a",
+			"b",
+			"pdf",
+			"plugin:*",
+			"fmt",
+			"lint",
+			"review",
+		]);
+		fireEvent.click(sortButton("Skill"));
+		expect(names()).toEqual([
+			"plugin:*",
+			"review",
+			"lint",
+			"fmt",
+			"pdf",
+			"other:*",
+			"b",
+			"a",
+			"lonely",
+		]);
+	});
+
+	it("keeps an open group open, and a closed one closed, across a re-sort, and toggling still works", () => {
+		renderSection(SORTABLE);
+		fireEvent.click(groupToggle("plugin"));
+		fireEvent.click(sortButton("Responses"));
+		fireEvent.click(sortButton("Skill"));
+		expect(groupToggle("plugin").getAttribute("aria-expanded")).toBe("true");
+		expect(groupToggle("other").getAttribute("aria-expanded")).toBe("false");
+		expect(names()).toContain("fmt");
+		expect(names()).not.toContain("a");
+		fireEvent.click(groupToggle("plugin"));
+		expect(names()).toEqual(["lonely", "other:*", "pdf", "plugin:*"]);
+		expect(header("Skill").getAttribute("aria-sort")).toBe("ascending");
+	});
+
+	it("moves aria-sort to the header last pressed", () => {
+		renderSection(SORTABLE);
+		fireEvent.click(sortButton("Responses"));
+		fireEvent.click(sortButton("Skill"));
+		expect(header("Responses").getAttribute("aria-sort")).toBeNull();
+		expect(header("Skill").getAttribute("aria-sort")).toBe("ascending");
+		expect(sortButton("Skill").textContent).toContain("\u25B2");
+		expect(sortButton("Responses").textContent).toBe("Responses");
+	});
+
+	it.each([
+		["Enter", "Enter"],
+		["Space", " "],
+	] as const)("sorts with %s and keeps focus on the header", (_name, key) => {
+		renderSection(SORTABLE);
+		pressKey(sortButton("Responses"), key);
+		expect(header("Responses").getAttribute("aria-sort")).toBe("descending");
+		expect(names()[0]).toBe("pdf");
+		expect(document.activeElement).toBe(sortButton("Responses"));
+		pressKey(sortButton("Responses"), key);
+		expect(header("Responses").getAttribute("aria-sort")).toBe("ascending");
+		expect(names()[0]).toBe("lonely");
+		expect(document.activeElement).toBe(sortButton("Responses"));
+	});
+
+	it("shows the same rows with the same figures in every order", () => {
+		renderSection(SORTABLE);
+		fireEvent.click(groupToggle("plugin"));
+		fireEvent.click(groupToggle("other"));
+		const before = figuresOf();
+		expect(before.get("plugin:*")).toEqual(["7", "10", "$5.00"]);
+		expect(before.get("fmt")).toEqual(["4", "1", "$0.50"]);
+		for (const name of SKILL_COLUMNS) {
+			for (let press = 0; press < 2; press += 1) {
+				fireEvent.click(sortButton(name));
+				expect(figuresOf()).toEqual(before);
+				expect(names()).toHaveLength(9);
+			}
+		}
+	});
+
+	it("keeps skills with no group sortable, as plain rows", () => {
+		renderSection({
+			reportingResponses: 10,
+			bySkill: [
+				skill({ skill: "b", invocations: 1, responses: 9, notionalCost: 3 }),
+				skill({ skill: "a", invocations: 5, responses: 1, notionalCost: 2 }),
+				skill({ skill: "c", invocations: 3, responses: 5, notionalCost: 1 }),
+			],
+		});
+		expect(names()).toEqual(["b", "a", "c"]);
+		fireEvent.click(sortButton("Invocations"));
+		expect(names()).toEqual(["a", "c", "b"]);
+		fireEvent.click(sortButton("Skill"));
+		expect(names()).toEqual(["a", "b", "c"]);
+	});
+
+	it("has no axe violation with a column sorted, a group open or closed", async () => {
+		const view = renderSection(SORTABLE);
+		fireEvent.click(sortButton("Notional cost"));
+		await expectNoAxeViolations(view.container);
+		fireEvent.click(groupToggle("plugin"));
+		fireEvent.click(sortButton("Skill"));
+		await expectNoAxeViolations(view.container);
+	}, 20_000);
 });

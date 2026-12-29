@@ -1,6 +1,11 @@
 import { describe, expect, it } from "vitest";
 import type { SkillTotals } from "../../usage-payload";
-import { skillRows } from "./skillGroups";
+import {
+	nextSkillSort,
+	type SkillSortKey,
+	skillRows,
+	sortSkillRows,
+} from "./skillGroups";
 
 const skill = (
 	name: string,
@@ -213,5 +218,207 @@ describe("skillRows", () => {
 		const copy = structuredClone(input);
 		skillRows(input);
 		expect(input).toEqual(copy);
+	});
+});
+
+// The table the section tests draw: a group whose members are each small but whose sum is the
+// largest, a plain skill bigger than any member, and a second, smaller group.
+const SORTABLE: SkillTotals[] = [
+	skill("pdf", 4.5, { invocations: 3, responses: 12 }),
+	skill("plugin:review", 2.5, { invocations: 2, responses: 6 }),
+	skill("plugin:lint", 2, { invocations: 1, responses: 3 }),
+	skill("plugin:fmt", 0.5, { invocations: 4, responses: 1 }),
+	skill("other:a", 0.75, { invocations: 1, responses: 2 }),
+	skill("other:b", 0.25, { invocations: 1, responses: 1 }),
+	skill("lonely", 0.4, { invocations: 2, responses: 0 }),
+];
+
+/** A row's label, and for a group its members' short names in the order shown. */
+const shape = (rows: ReturnType<typeof skillRows>) =>
+	rows.map((row) =>
+		row.kind === "group"
+			? [`${row.prefix}:*`, ...row.skills.map((member) => member.name)]
+			: row.skill,
+	);
+
+const sortedShape = (key: SkillSortKey, direction: "asc" | "desc") =>
+	shape(sortSkillRows(skillRows(SORTABLE), { key, direction }));
+
+describe("nextSkillSort", () => {
+	it.each([
+		["skill", "asc"],
+		["invocations", "desc"],
+		["responses", "desc"],
+		["notionalCost", "desc"],
+	] as const)(
+		"runs %s %s on the first press: A to Z for the name, largest first for figures",
+		(key, direction) => {
+			expect(nextSkillSort(null, key)).toEqual({ key, direction });
+		},
+	);
+
+	it("reverses on the next press of the same column, and starts another over", () => {
+		expect(nextSkillSort({ key: "skill", direction: "asc" }, "skill")).toEqual({
+			key: "skill",
+			direction: "desc",
+		});
+		expect(
+			nextSkillSort({ key: "responses", direction: "desc" }, "responses"),
+		).toEqual({ key: "responses", direction: "asc" });
+		expect(
+			nextSkillSort({ key: "responses", direction: "asc" }, "skill"),
+		).toEqual({ key: "skill", direction: "asc" });
+		expect(
+			nextSkillSort({ key: "skill", direction: "desc" }, "invocations"),
+		).toEqual({ key: "invocations", direction: "desc" });
+	});
+});
+
+describe("sortSkillRows", () => {
+	it("keeps the cost order, groups and members alike, when there is no sort", () => {
+		const rows = skillRows(SORTABLE);
+		const out = sortSkillRows(rows, null);
+		expect(shape(out)).toEqual([
+			["plugin:*", "review", "lint", "fmt"],
+			"pdf",
+			["other:*", "a", "b"],
+			"lonely",
+		]);
+		expect(out).not.toBe(rows);
+	});
+
+	it("sorts by cost, a group by the sum of its members, and its members among themselves", () => {
+		expect(sortedShape("notionalCost", "desc")).toEqual([
+			["plugin:*", "review", "lint", "fmt"],
+			"pdf",
+			["other:*", "a", "b"],
+			"lonely",
+		]);
+		expect(sortedShape("notionalCost", "asc")).toEqual([
+			"lonely",
+			["other:*", "b", "a"],
+			"pdf",
+			["plugin:*", "fmt", "lint", "review"],
+		]);
+	});
+
+	it("puts a group of small members first by cost when their sum is the largest", () => {
+		const out = sortSkillRows(skillRows(SORTABLE), {
+			key: "notionalCost",
+			direction: "desc",
+		});
+		const first = out[0];
+		expect(first?.kind).toBe("group");
+		expect(first?.notionalCost).toBe(5);
+		// Every member alone costs less than the plain skill that follows it.
+		expect(
+			first?.kind === "group" &&
+				Math.max(...first.skills.map((m) => m.notionalCost)),
+		).toBeLessThan(4.5);
+	});
+
+	it("sorts by invocations, with ties in the cost order", () => {
+		// other and lonely are both 2 invocations: other costs more, so it stays first either way.
+		expect(sortedShape("invocations", "desc")).toEqual([
+			["plugin:*", "fmt", "review", "lint"],
+			"pdf",
+			["other:*", "a", "b"],
+			"lonely",
+		]);
+		expect(sortedShape("invocations", "asc")).toEqual([
+			["other:*", "a", "b"],
+			"lonely",
+			"pdf",
+			["plugin:*", "lint", "review", "fmt"],
+		]);
+	});
+
+	it("sorts by responses, a group by the sum of its members' responses", () => {
+		expect(sortedShape("responses", "desc")).toEqual([
+			"pdf",
+			["plugin:*", "review", "lint", "fmt"],
+			["other:*", "a", "b"],
+			"lonely",
+		]);
+		expect(sortedShape("responses", "asc")).toEqual([
+			"lonely",
+			["other:*", "b", "a"],
+			["plugin:*", "fmt", "lint", "review"],
+			"pdf",
+		]);
+	});
+
+	it("sorts by name, a group by its prefix and its members A to Z", () => {
+		expect(sortedShape("skill", "asc")).toEqual([
+			"lonely",
+			["other:*", "a", "b"],
+			"pdf",
+			["plugin:*", "fmt", "lint", "review"],
+		]);
+		expect(sortedShape("skill", "desc")).toEqual([
+			["plugin:*", "review", "lint", "fmt"],
+			"pdf",
+			["other:*", "b", "a"],
+			"lonely",
+		]);
+	});
+
+	it("keeps rows that tie in the cost order, whichever way the column runs", () => {
+		const tied = [
+			skill("a", 3, { responses: 5 }),
+			skill("b", 2, { responses: 5 }),
+			skill("g:x", 1.5, { responses: 2 }),
+			skill("g:y", 1, { responses: 2 }),
+			skill("c", 0.5, { responses: 5 }),
+		];
+		const rows = skillRows(tied);
+		for (const direction of ["desc", "asc"] as const) {
+			const out = sortSkillRows(rows, { key: "responses", direction });
+			expect(shape(out).filter((row) => !Array.isArray(row))).toEqual([
+				"a",
+				"b",
+				"c",
+			]);
+			const group = out.find((row) => row.kind === "group");
+			expect(
+				group?.kind === "group" && group.skills.map((m) => m.name),
+			).toEqual(["x", "y"]);
+		}
+	});
+
+	it("keeps every row and member once, with its own figures, and leaves the rows given alone", () => {
+		const rows = skillRows(SORTABLE);
+		const before = structuredClone(rows);
+		const byLabel = (list: ReturnType<typeof skillRows>) =>
+			Object.fromEntries(
+				list.map((row) => [
+					row.kind === "group" ? row.prefix : row.skill,
+					row.kind === "group"
+						? {
+								...row,
+								skills: [...row.skills].sort((a, b) =>
+									a.skill.localeCompare(b.skill),
+								),
+							}
+						: row,
+				]),
+			);
+		for (const key of [
+			"skill",
+			"invocations",
+			"responses",
+			"notionalCost",
+		] as const) {
+			for (const direction of ["asc", "desc"] as const) {
+				expect(byLabel(sortSkillRows(rows, { key, direction }))).toEqual(
+					byLabel(before),
+				);
+			}
+		}
+		expect(rows).toEqual(before);
+	});
+
+	it("sorts no rows to none", () => {
+		expect(sortSkillRows([], { key: "skill", direction: "asc" })).toEqual([]);
 	});
 });

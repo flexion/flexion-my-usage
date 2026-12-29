@@ -3,6 +3,7 @@
 // Plain data in, plain data out, like the other lib modules.
 import type { SessionTotals } from "../../usage-payload";
 import { type ModelRow, modelKey } from "./modelStacks";
+import { nextSort, type TableSort } from "./tableSort";
 
 /** A session's key: one source's session id (two sources may reuse an id). */
 export function sessionKey(session: SessionTotals): string {
@@ -22,4 +23,29 @@ export function formatStart(iso: string): string {
 /** The session's models as table rows, in the payload's order (costliest first). */
 export function sessionModelRows(session: SessionTotals): ModelRow[] {
 	return session.models.map((totals) => ({ ...totals, key: modelKey(totals) }));
+}
+
+/** A column of the Sessions table that can be sorted; Models is a list, so it cannot. */
+export type SessionSortKey =
+	"start" | "source" | "project" | "responses" | "tokens" | "notionalCost";
+
+export type SessionSort = TableSort<SessionSortKey>;
+
+/** The sort a press of a header gives: Start newest first, Source and Project A to Z, figures largest first. */
+export function nextSessionSort(
+	current: SessionSort | null,
+	key: SessionSortKey,
+): SessionSort {
+	return nextSort(current, key);
+}
+
+/**
+ * The sessions, which come costliest first, in the order `sort` gives. Source and Project sort by
+ * the name the table shows. A tie keeps the costliest-first order, whichever way the column runs.
+ */
+export function sortSessions(
+	sessions: readonly SessionTotals[],
+	_sort: SessionSort | null,
+): SessionTotals[] {
+	return [...sessions];
 }

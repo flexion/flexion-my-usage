@@ -1484,6 +1484,43 @@ describe("DailyCostSection: the previous period's daily average", () => {
 		expect(Math.max(...yTicks(low.container))).toBeLessThan(100);
 	});
 
+	it("draws the line at the average's height on the y axis, not at the previous total or any other multiple", () => {
+		// 7.20 over three days is $2.40 a day, between the $3 axis top and the ticks below it.
+		const { container } = draw({ ...PREVIOUS, notionalCost: 7.2 });
+		click("Total");
+		const ticks = [
+			...container.querySelectorAll(
+				".recharts-yAxis-tick-labels .recharts-cartesian-axis-tick-value",
+			),
+		].map((t) => ({
+			value: Number((t.textContent ?? "").replace("$", "")),
+			y: Number(t.getAttribute("y")),
+		}));
+		const line = lines(container)[0];
+		const lineY = Number(line?.getAttribute("y1"));
+		expect(line?.getAttribute("y2")).toBe(line?.getAttribute("y1"));
+		expect(ticks.length).toBeGreaterThan(2);
+		// The axis starts at zero and the top tick is the largest value: a linear map from value to y.
+		const top = ticks.reduce((a, b) => (b.value > a.value ? b : a));
+		const bottom = ticks.reduce((a, b) => (b.value < a.value ? b : a));
+		expect(bottom.value).toBe(0);
+		expect(top.value).toBeGreaterThan(2.4);
+		expect(top.value).toBeLessThan(7.2);
+		const expectedY =
+			bottom.y + ((top.y - bottom.y) * (2.4 - bottom.value)) / top.value;
+		expect(lineY).toBeCloseTo(expectedY, 0);
+		// Above the tick just below $2.40 and below the one just above it.
+		const below = Math.max(
+			...ticks.filter((t) => t.value <= 2.4).map((t) => t.value),
+		);
+		const above = Math.min(
+			...ticks.filter((t) => t.value > 2.4).map((t) => t.value),
+		);
+		const yOf = (v: number) => ticks.find((t) => t.value === v)?.y as number;
+		expect(lineY).toBeLessThanOrEqual(yOf(below));
+		expect(lineY).toBeGreaterThanOrEqual(yOf(above));
+	});
+
 	it("names the previous average in the chart's accessible summary, and has no axe violation", async () => {
 		const { container } = draw();
 		const names = (line: string) => (name: string) =>

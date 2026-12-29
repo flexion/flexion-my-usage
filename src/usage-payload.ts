@@ -347,7 +347,8 @@ export interface UsagePayload {
 	days: DayBucket[];
 	/**
 	 * The totals of the window of the same length just before this one (myusage-gow.3): what the
-	 * KPI tiles' change badges compare against. Totals only - the page draws no chart for it.
+	 * KPI tiles' change badges compare against. Totals only: the Daily Cost chart also draws its
+	 * per-day average (the total over the window's day count) as a dashed reference line.
 	 */
 	previous: PeriodTotals;
 	/** The window's token mix, for the Efficiency section (myusage-gow.4). */

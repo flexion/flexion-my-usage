@@ -3,7 +3,7 @@
 // The arrow and words carry the direction, so colour is never the only signal.
 import { describeTrend, type Trend, type TrendTone } from "../lib/trend";
 
-const TONE_COLOR: Record<TrendTone, string> = {
+export const TONE_COLOR: Record<TrendTone, string> = {
 	alert: "var(--color-warning)",
 	good: "var(--color-success)",
 	neutral: "var(--color-text-muted)",

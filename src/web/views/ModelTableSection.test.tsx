@@ -505,6 +505,68 @@ describe("ModelTableSection", () => {
 		expect(within(rows[3] as HTMLElement).getByText("override")).toBeTruthy();
 	});
 
+	it("badges a list-priced model, saying what that means and how far it can be off, and a collapsed family holding one", () => {
+		section([
+			row("claude-opus-4-1", 1, 10),
+			{ ...row("claude-haiku-4-5", 2, 2_000), listPriced: true },
+		]);
+		const badge = screen.getByText("list price");
+		expect(badge.getAttribute("title")).toContain("model maker's list price");
+		expect(badge.getAttribute("title")).toContain("10%");
+		expect(badge.closest("tr")?.textContent).toContain("claude-haiku-4-5");
+		expect(screen.getAllByText("list price")).toHaveLength(1);
+		expect(screen.queryByText("override")).toBeNull();
+		cleanup();
+
+		section([
+			row("claude-sonnet-4-5", 3, 10),
+			{ ...row("claude-sonnet-4", 1, 20), listPriced: true },
+		]);
+		expect(screen.getByText("list price").closest("tr")?.textContent).toContain(
+			"Claude Sonnet",
+		);
+		fireEvent.click(familyButton("Claude Sonnet"));
+		const rows = within(modelTable()).getAllByRole("row");
+		expect(within(rows[1] as HTMLElement).getByText("list price")).toBeTruthy();
+		expect(within(rows[2] as HTMLElement).queryByText("list price")).toBeNull();
+		expect(within(rows[3] as HTMLElement).getByText("list price")).toBeTruthy();
+	});
+
+	it("badges a model with both unpriced tokens and a list-priced response as 'no rate' and 'list price'", () => {
+		section([
+			row("claude-opus-4-1", 1, 10),
+			{ ...row("claude-haiku-4-5", 1, 2_000, 60), listPriced: true },
+		]);
+		const noRate = screen.getByText("no rate");
+		const listPrice = screen.getByText("list price");
+		expect(noRate.getAttribute("title")).toBe(
+			"60 tokens had no published rate",
+		);
+		expect(listPrice.getAttribute("title")).toContain("10%");
+		expect(noRate.closest("tr")).toBe(listPrice.closest("tr"));
+		expect(noRate.closest("tr")?.textContent).toContain("claude-haiku-4-5");
+		expect(screen.queryByText("override")).toBeNull();
+	});
+
+	it("shows no list-price badge on a model priced by its own provider's rule or by an override", () => {
+		section([
+			row("claude-opus-4-1", 1, 10),
+			{ ...row("claude-haiku-4-5", 2, 2_000), overridden: true },
+		]);
+		expect(screen.queryByText("list price")).toBeNull();
+		expect(screen.getByText("override")).toBeTruthy();
+	});
+
+	it("explains 'list price' in the caption, beside 'no rate' and 'override'", () => {
+		section([row("claude-opus-4-1", 1, 10)]);
+		const caption = screen.getByText(/Models ranked over the window/);
+		expect(caption.textContent).toContain('Models marked "list price"');
+		expect(caption.textContent).toContain("model maker's list price");
+		expect(caption.textContent).toContain("can differ by 10% or more");
+		expect(caption.textContent).toContain('"no rate"');
+		expect(caption.textContent).toContain('"override"');
+	});
+
 	it("an all-unpriced family shows '-' for cost share and an empty bar, rather than dividing by zero; ranking by tokens gives it a share", () => {
 		section([
 			row("claude-sonnet-4-5", 0, 5, 5, 2),
@@ -782,6 +844,19 @@ describe("the vs previous column", () => {
 	});
 });
 
+describe("ModelTableSection: the list-price badge", () => {
+	it("leaves axe nothing to report with the badge on show, on a row and in a family", async () => {
+		const { container } = section([
+			{ ...row("claude-sonnet-4-5", 3, 1_000), listPriced: true },
+			{ ...row("claude-sonnet-4", 1, 500), listPriced: true },
+			{ ...row("gpt-5", 2, 700), listPriced: true },
+		]);
+		expect(screen.getAllByText("list price").length).toBeGreaterThan(0);
+		fireEvent.click(familyButton("Claude Sonnet"));
+		await expectNoAxeViolations(container);
+	});
+});
+
 /** The By Model table with a button that opens a day's drawer beside it, as the page has both. */
 function TableAndDay() {
 	const [day, setDay] = useState<DayBucket | null>(null);
@@ -1048,6 +1123,30 @@ describe("the model drawer", () => {
 		fireEvent.keyDown(document, { key: "Escape" });
 		openModel(FAMILY);
 		expect(marks()).toEqual({ noRate: undefined, override: false });
+	});
+
+	it("carries 'list price' to the drawer of a model with a list-priced response, and of its family, and to no other", () => {
+		const first = FIVE_DAYS[0] as DayBucket;
+		const key = "p\u0000claude-sonnet-4-5";
+		const withListPrice: DayBucket[] = [
+			{
+				...first,
+				byModel: {
+					...first.byModel,
+					[key]: { ...(first.byModel[key] as ModelTotals), listPriced: true },
+				},
+			},
+			...FIVE_DAYS.slice(1),
+		];
+		drawerSection(withListPrice);
+		const badge = () => within(drawer()).queryByText("list price");
+		openModel(OPUS);
+		expect(badge()).toBeNull();
+		fireEvent.keyDown(document, { key: "Escape" });
+		openModel(FAMILY);
+		expect(badge()).not.toBeNull();
+		expect(badge()?.getAttribute("title")).toContain("10%");
+		expect(within(drawer()).queryByText("override")).toBeNull();
 	});
 
 	it("Escape closes the drawer and focus returns to the button that opened it", () => {

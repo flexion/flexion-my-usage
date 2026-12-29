@@ -28,7 +28,11 @@ import type { DayBucket, PreviousModelTotals } from "../../usage-payload";
 import { Card } from "../components/Card";
 import { KpiCard } from "../components/KpiCard";
 import { MeasureToggle, type ToggleOption } from "../components/MeasureToggle";
-import { NoRateBadge, OverrideBadge } from "../components/RateBadges";
+import {
+	ListPriceBadge,
+	NoRateBadge,
+	OverrideBadge,
+} from "../components/RateBadges";
 import { SectionHeader } from "../components/SectionHeader";
 import { TrendBadge } from "../components/TrendBadge";
 import { formatCurrency, formatInt, formatTokens } from "../lib/formatters";
@@ -174,7 +178,8 @@ function FigureRow({
 }: {
 	label: ReactNode;
 	name: string;
-	figures: RankFigures & Pick<ModelRow, "unpricedTokens" | "overridden">;
+	figures: RankFigures &
+		Pick<ModelRow, "unpricedTokens" | "overridden" | "listPriced">;
 	measure: RankMeasure;
 	/** The window's total of `measure`, which every row's share divides by. */
 	total: number;
@@ -217,6 +222,7 @@ function FigureRow({
 							<NoRateBadge tokens={figures.unpricedTokens} />
 						)}
 						{figures.overridden && <OverrideBadge />}
+						{figures.listPriced && <ListPriceBadge />}
 					</span>
 					<DetailsButton name={name} {...details} />
 				</div>
@@ -407,7 +413,10 @@ export function ModelTableSection({
 					Models ranked over the window, each with its share of the measure
 					picked. Models marked "no rate" have no published price, so their
 					tokens count but their cost reads $0. Models marked "override" are
-					priced from your own price-overrides.json.
+					priced from your own price-overrides.json. Models marked "list price"
+					are priced at the model maker's list price because their provider has
+					no price of its own here, so the provider's actual price can differ by
+					10% or more.
 				</p>
 			</div>
 			{models.length === 0 ? (

@@ -6,6 +6,7 @@
 // and say that they do.
 import type { CSSProperties } from "react";
 import type { LatencyUsage } from "../../usage-payload";
+import { sourceLabel } from "../../usage-source";
 import { Card } from "../components/Card";
 import { KpiCard } from "../components/KpiCard";
 import { SectionHeader } from "../components/SectionHeader";
@@ -57,7 +58,7 @@ export function LatencySection({
 		<ul style={SOURCES}>
 			{sources.map((entry) => (
 				<li key={entry.source}>
-					{entry.source}:{" "}
+					{sourceLabel(entry.source)}:{" "}
 					{entry.timed === 0
 						? "not reported"
 						: `${formatInt(entry.timed)} of ${formatInt(entry.responses)} responses`}

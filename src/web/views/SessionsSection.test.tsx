@@ -9,6 +9,7 @@ import {
 import { StrictMode } from "react";
 import { afterEach, describe, expect, it } from "vitest";
 import type { ModelTotals, SessionTotals } from "../../usage-payload";
+import { sourceLabel } from "../../usage-source";
 import { SessionsSection } from "./SessionsSection";
 
 afterEach(cleanup);
@@ -114,7 +115,7 @@ describe("SessionsSection", () => {
 		expect(bodyRows().map(cells)).toEqual([
 			[
 				"2026-09-19 09:05",
-				"claude",
+				"Claude Code",
 				"code/app",
 				"[p/alpha], [p/beta]",
 				"1,234",
@@ -123,7 +124,7 @@ describe("SessionsSection", () => {
 			],
 			[
 				"2026-09-18 14:30",
-				"codex",
+				"Codex",
 				"unknown",
 				"[p/gamma]",
 				"3",
@@ -154,6 +155,30 @@ describe("SessionsSection", () => {
 		expect(section().textContent).toContain("never message text");
 	});
 
+	it("names each source as the rest of the page does, one name per source", () => {
+		renderSection([
+			session("a", { source: "claude" }),
+			session("b", { source: "codex" }),
+			session("c", { source: "opencode" }),
+		]);
+		const names = bodyRows().map((row) => cells(row)[1]);
+		expect(names).toEqual([
+			sourceLabel("claude"),
+			sourceLabel("codex"),
+			sourceLabel("opencode"),
+		]);
+		expect(new Set(names).size).toBe(3);
+	});
+
+	it("shows a source the page does not know as its id, in the table and the drawer", () => {
+		renderSection([session("ses_x", { source: "zed", project: "/home/me/p" })]);
+		expect(cells(bodyRows()[0] as HTMLElement)[1]).toBe("zed");
+		fireEvent.click(bodyRows()[0] as HTMLElement);
+		expect(screen.getByRole("dialog").textContent).toContain(
+			"zed session ses_x in /home/me/p",
+		);
+	});
+
 	describe("the session drawer", () => {
 		const open = (row: number) => {
 			const button = within(bodyRows()[row] as HTMLElement).getByRole("button");
@@ -171,7 +196,7 @@ describe("SessionsSection", () => {
 				within(dialog).getByRole("heading", { level: 3 }).textContent,
 			).toBe("2026-09-19 09:05 - $7.50, 2.50M tokens, 1,234 responses");
 			expect(dialog.textContent).toContain(
-				"claude session ses_big in /home/me/deep/code/app",
+				"Claude Code session ses_big in /home/me/deep/code/app",
 			);
 			expect(
 				within(within(dialog).getByRole("list", { name: "Models" }))
@@ -226,7 +251,7 @@ describe("SessionsSection", () => {
 				),
 			).toEqual(["false", "true"]);
 			expect(screen.getByRole("dialog").textContent).toContain(
-				"codex session ses_same in /home/me/other",
+				"Codex session ses_same in /home/me/other",
 			);
 		});
 

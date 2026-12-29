@@ -11,6 +11,7 @@ import {
 	useState,
 } from "react";
 import type { SessionTotals } from "../../usage-payload";
+import { sourceLabel } from "../../usage-source";
 import { Card } from "../components/Card";
 import { Drawer } from "../components/Drawer";
 import { ModelList } from "../components/ModelList";
@@ -87,7 +88,8 @@ function SessionDetail({
 			fallbackFocus={fallbackFocus}
 		>
 			<p style={{ ...NOTE, margin: "0 0 0.75rem", overflowWrap: "anywhere" }}>
-				{session.source} session {session.sessionId} in {session.project}
+				{sourceLabel(session.source)} session {session.sessionId} in{" "}
+				{session.project}
 			</p>
 			<ModelList
 				models={sessionModelRows(session)}
@@ -171,7 +173,9 @@ export function SessionsSection({
 												{formatStart(session.start)}
 											</button>
 										</td>
-										<td style={{ ...TD, ...LEFT }}>{session.source}</td>
+										<td style={{ ...TD, ...LEFT }}>
+											{sourceLabel(session.source)}
+										</td>
 										<td title={session.project} style={{ ...TD, ...LEFT }}>
 											{projectLabel(session.project)}
 										</td>

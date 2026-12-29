@@ -132,7 +132,7 @@ describe("LatencySection", () => {
 			sources: [source("claude", 12, 9), source("opencode", 3_000, 2_500)],
 			byModel: [model({ model: "m", responses: 2_509 })],
 		});
-		expect(section().textContent).toContain("claude: 9 of 12 responses");
+		expect(section().textContent).toContain("Claude Code: 9 of 12 responses");
 		expect(section().textContent).toContain(
 			"opencode: 2,500 of 3,000 responses",
 		);
@@ -148,6 +148,14 @@ describe("LatencySection", () => {
 		expect(section().textContent).not.toMatch(/NaN/);
 		// No figures appear next to "other": nothing after its name but the note.
 		expect(section().textContent).not.toMatch(/other\s*:?\s*\d/);
+	});
+
+	it("shows a source the page does not know as its id", () => {
+		renderSection({
+			sources: [source("zed", 4, 3)],
+			byModel: [model({ model: "m", responses: 3 })],
+		});
+		expect(section().textContent).toContain("zed: 3 of 4 responses");
 	});
 
 	it("says the figures pool every source, and that sources time a response differently", () => {
@@ -171,7 +179,7 @@ describe("LatencySection", () => {
 		expect(section().textContent).toContain(
 			"No source in this window reports how long a response took",
 		);
-		expect(section().textContent).toContain("claude: not reported");
+		expect(section().textContent).toContain("Claude Code: not reported");
 		expect(section().textContent).toContain("other: not reported");
 		expect(section().textContent).not.toContain("0 of 4");
 		expect(screen.queryByRole("table")).toBeNull();

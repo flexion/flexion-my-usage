@@ -2,6 +2,7 @@
 // segments, merged where two folders share a label, and cut to the top few with the tail folded
 // into one Other row. Plain data in, plain data out, like the other lib modules.
 import type { ProjectTotals } from "../../usage-payload";
+import { nextSort, type TableSort } from "./tableSort";
 
 /** Named rows before the rest fold into Other. */
 export const PROJECT_TOP_N = 8;
@@ -50,10 +51,7 @@ function addTo(into: Figures, add: Figures): void {
 /** A column the table can be sorted by. */
 export type ProjectSortKey = "label" | "responses" | "tokens" | "notionalCost";
 
-export interface ProjectSort {
-	key: ProjectSortKey;
-	direction: "asc" | "desc";
-}
+export type ProjectSort = TableSort<ProjectSortKey>;
 
 /**
  * The sort a press of a header gives: the first press of a column sorts largest first (A to Z for
@@ -64,10 +62,7 @@ export function nextProjectSort(
 	current: ProjectSort | null,
 	key: ProjectSortKey,
 ): ProjectSort {
-	if (current?.key === key) {
-		return { key, direction: current.direction === "asc" ? "desc" : "asc" };
-	}
-	return { key, direction: key === "label" ? "asc" : "desc" };
+	return nextSort(current, key, key === "label" ? "asc" : "desc");
 }
 
 export interface ProjectRowsOptions {

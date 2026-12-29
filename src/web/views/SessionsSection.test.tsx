@@ -10,6 +10,9 @@ import { StrictMode } from "react";
 import { afterEach, describe, expect, it } from "vitest";
 import type { ModelTotals, SessionTotals } from "../../usage-payload";
 import { sourceLabel } from "../../usage-source";
+import { expectNoAxeViolations } from "../a11y.fixtures.js";
+import { SORTABLE_SESSIONS } from "../lib/sessions.fixtures.js";
+import { pressKey } from "../sortPress.fixtures.js";
 import { SessionsSection } from "./SessionsSection";
 
 afterEach(cleanup);
@@ -338,4 +341,150 @@ describe("SessionsSection", () => {
 			expect(screen.queryByRole("dialog")).toBeNull();
 		});
 	});
+});
+
+const SORTABLE = SORTABLE_SESSIONS;
+
+// Each session's Responses and Tokens cells tell the rows apart: no two share both.
+const BY_FIGURES: Record<string, string> = {
+	"10|500": "s1",
+	"30|100": "s2",
+	"20|900": "s3",
+	"20|300": "s4",
+	"5|100": "a5",
+};
+const shown = () =>
+	bodyRows().map(
+		(row) => BY_FIGURES[`${cells(row)[4]}|${cells(row)[5]}`] as string,
+	);
+
+const header = (name: string) =>
+	within(section()).getByRole("columnheader", { name });
+const sortButton = (name: string) =>
+	within(header(name)).getByRole("button", { name });
+const SORTABLE_COLUMNS = [
+	"Start",
+	"Source",
+	"Project",
+	"Responses",
+	"Tokens",
+	"Notional cost",
+] as const;
+
+describe("SessionsSection, sorting", () => {
+	it("starts costliest first with no header sorted", () => {
+		renderSection(SORTABLE);
+		expect(shown()).toEqual(["s1", "s2", "s3", "s4", "a5"]);
+		for (const cell of screen.getAllByRole("columnheader")) {
+			expect(cell.getAttribute("aria-sort")).toBeNull();
+		}
+	});
+
+	it("makes a button of every header but Models, which is a list", () => {
+		renderSection(SORTABLE);
+		for (const name of SORTABLE_COLUMNS) {
+			expect(within(header(name)).getAllByRole("button")).toHaveLength(1);
+		}
+		expect(within(header("Models")).queryByRole("button")).toBeNull();
+	});
+
+	it.each([
+		["Start", "descending", ["s2", "s3", "a5", "s4", "s1"]],
+		["Source", "ascending", ["s2", "s4", "s1", "a5", "s3"]],
+		["Project", "ascending", ["s2", "a5", "s3", "s4", "s1"]],
+		["Responses", "descending", ["s2", "s3", "s4", "s1", "a5"]],
+		["Tokens", "descending", ["s3", "s1", "s4", "s2", "a5"]],
+		["Notional cost", "descending", ["s1", "s2", "s3", "s4", "a5"]],
+	] as const)(
+		"sorts by %s on the first press (newest first, A to Z for text, largest first), keeping ties costliest first",
+		(name, aria, expected) => {
+			renderSection(SORTABLE);
+			fireEvent.click(sortButton(name));
+			expect(header(name).getAttribute("aria-sort")).toBe(aria);
+			expect(shown()).toEqual(expected);
+		},
+	);
+
+	it("reverses Start on the next press, ties still costliest first, and the press after goes back to the first order", () => {
+		renderSection(SORTABLE);
+		fireEvent.click(sortButton("Start"));
+		expect(shown()).toEqual(["s2", "s3", "a5", "s4", "s1"]);
+		fireEvent.click(sortButton("Start"));
+		expect(header("Start").getAttribute("aria-sort")).toBe("ascending");
+		expect(shown()).toEqual(["s1", "s4", "s3", "a5", "s2"]);
+		fireEvent.click(sortButton("Start"));
+		expect(header("Start").getAttribute("aria-sort")).toBe("descending");
+		expect(shown()).toEqual(["s2", "s3", "a5", "s4", "s1"]);
+	});
+
+	it("moves aria-sort to the header last pressed, and starts it at its own first direction", () => {
+		renderSection(SORTABLE);
+		fireEvent.click(sortButton("Tokens"));
+		fireEvent.click(sortButton("Tokens"));
+		fireEvent.click(sortButton("Start"));
+		expect(header("Tokens").getAttribute("aria-sort")).toBeNull();
+		expect(header("Start").getAttribute("aria-sort")).toBe("descending");
+		fireEvent.click(sortButton("Tokens"));
+		expect(header("Tokens").getAttribute("aria-sort")).toBe("descending");
+	});
+
+	it.each([
+		["Enter", "Enter"],
+		["Space", " "],
+	] as const)("sorts with %s and keeps focus on the header", (_name, key) => {
+		renderSection(SORTABLE);
+		pressKey(sortButton("Tokens"), key);
+		expect(header("Tokens").getAttribute("aria-sort")).toBe("descending");
+		expect(shown()[0]).toBe("s3");
+		expect(document.activeElement).toBe(sortButton("Tokens"));
+		pressKey(sortButton("Tokens"), key);
+		expect(header("Tokens").getAttribute("aria-sort")).toBe("ascending");
+		expect(shown()[0]).toBe("s2");
+		expect(document.activeElement).toBe(sortButton("Tokens"));
+	});
+
+	it("shows the same sessions with the same figures in every order", () => {
+		renderSection(SORTABLE);
+		const key = (row: HTMLElement) => cells(row).join("|");
+		const before = bodyRows().map(key).sort();
+		for (const name of SORTABLE_COLUMNS) {
+			for (let press = 0; press < 2; press += 1) {
+				fireEvent.click(sortButton(name));
+				expect(bodyRows().map(key).sort()).toEqual(before);
+			}
+		}
+	});
+
+	it("keeps the open drawer, and its row marked, when the rows are re-sorted", () => {
+		renderSection(SORTABLE);
+		fireEvent.click(within(bodyRows()[0] as HTMLElement).getByRole("button"));
+		expect(screen.getByRole("dialog", { name: "Session s1" })).toBeTruthy();
+		fireEvent.click(sortButton("Start"));
+		expect(shown().at(-1)).toBe("s1");
+		expect(screen.getByRole("dialog", { name: "Session s1" })).toBeTruthy();
+		expect(
+			bodyRows().map((row) =>
+				within(row).getByRole("button").getAttribute("aria-expanded"),
+			),
+		).toEqual(["false", "false", "false", "false", "true"]);
+		fireEvent.click(sortButton("Start"));
+		expect(screen.getByRole("dialog", { name: "Session s1" })).toBeTruthy();
+		expect(shown()[0]).toBe("s1");
+	});
+
+	it("opens the right session after a re-sort", () => {
+		renderSection(SORTABLE);
+		fireEvent.click(sortButton("Start"));
+		fireEvent.click(bodyRows()[0] as HTMLElement);
+		expect(screen.getByRole("dialog", { name: "Session s2" })).toBeTruthy();
+	});
+
+	it("has no axe violation with a column sorted, with the drawer open", async () => {
+		const view = renderSection(SORTABLE);
+		fireEvent.click(sortButton("Source"));
+		await expectNoAxeViolations(view.container);
+		fireEvent.click(sortButton("Source"));
+		fireEvent.click(within(bodyRows()[0] as HTMLElement).getByRole("button"));
+		await expectNoAxeViolations(view.container);
+	}, 20_000);
 });

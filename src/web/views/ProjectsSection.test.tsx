@@ -15,6 +15,7 @@ import {
 	unlikeOrders,
 	unlikeRankings,
 } from "../lib/projects.fixtures.js";
+import { pressKey } from "../sortPress.fixtures.js";
 import { ProjectsSection } from "./ProjectsSection";
 
 afterEach(cleanup);
@@ -198,16 +199,6 @@ const sortButton = (name: string) =>
 	within(header(name)).getByRole("button", { name });
 const showAll = () =>
 	screen.getByRole("button", { name: /^Show all \d+ projects$/ });
-
-// A native button is activated by Enter on keydown and Space on keyup, which jsdom does not do for
-// us: do what a browser does unless the page cancelled the key, and say which key it was.
-function pressKey(element: HTMLElement, key: "Enter" | " ") {
-	element.focus();
-	const down = fireEvent.keyDown(element, { key });
-	const up = fireEvent.keyUp(element, { key });
-	if (key === "Enter" && down) fireEvent.click(element);
-	if (key === " " && up) fireEvent.click(element);
-}
 
 describe("ProjectsSection, show all", () => {
 	it("names the count on a button that replaces the Other row with its projects", () => {

@@ -16,10 +16,19 @@ import { Card } from "../components/Card";
 import { Drawer } from "../components/Drawer";
 import { ModelList } from "../components/ModelList";
 import { SectionHeader } from "../components/SectionHeader";
+import { SortHeader } from "../components/SortHeader";
 import { formatCurrency, formatInt, formatTokens } from "../lib/formatters";
 import { modelKey } from "../lib/modelStacks";
 import { projectLabel } from "../lib/projects";
-import { formatStart, sessionKey, sessionModelRows } from "../lib/sessions";
+import {
+	formatStart,
+	nextSessionSort,
+	type SessionSort,
+	type SessionSortKey,
+	sessionKey,
+	sessionModelRows,
+	sortSessions,
+} from "../lib/sessions";
 import { SECTION_IDS } from "../sections";
 
 const TH: CSSProperties = {
@@ -42,6 +51,15 @@ const TD: CSSProperties = {
 };
 
 const LEFT: CSSProperties = { textAlign: "left" };
+
+const COLUMNS: { key: SessionSortKey; title: string; left?: boolean }[] = [
+	{ key: "start", title: "Start", left: true },
+	{ key: "source", title: "Source", left: true },
+	{ key: "project", title: "Project", left: true },
+	{ key: "responses", title: "Responses" },
+	{ key: "tokens", title: "Tokens" },
+	{ key: "notionalCost", title: "Notional cost" },
+];
 
 const NOTE: CSSProperties = {
 	margin: "0.25rem 0 0",
@@ -111,7 +129,25 @@ export function SessionsSection({
 	windowLabel: string;
 }) {
 	const [selected, setSelected] = useState<string | null>(null);
+	const [sort, setSort] = useState<SessionSort | null>(null);
 	const detail = sessions.find((session) => sessionKey(session) === selected);
+	const sortHeader = ({
+		key,
+		title,
+		left,
+	}: {
+		key: SessionSortKey;
+		title: string;
+		left?: boolean;
+	}) => (
+		<SortHeader
+			key={key}
+			title={title}
+			left={left}
+			direction={sort?.key === key ? sort.direction : null}
+			onSort={() => setSort(nextSessionSort(sort, key))}
+		/>
+	);
 	const closeDetail = useCallback(() => setSelected(null), []);
 	// A click on the row, off its button, focuses nothing, so the table (focusable by script only)
 	// is where focus comes back to on close.
@@ -142,17 +178,13 @@ export function SessionsSection({
 					>
 						<thead>
 							<tr>
-								<th style={{ ...TH, ...LEFT }}>Start</th>
-								<th style={{ ...TH, ...LEFT }}>Source</th>
-								<th style={{ ...TH, ...LEFT }}>Project</th>
+								{COLUMNS.slice(0, 3).map(sortHeader)}
 								<th style={{ ...TH, ...LEFT }}>Models</th>
-								<th style={TH}>Responses</th>
-								<th style={TH}>Tokens</th>
-								<th style={TH}>Notional cost</th>
+								{COLUMNS.slice(3).map(sortHeader)}
 							</tr>
 						</thead>
 						<tbody>
-							{sessions.map((session) => {
+							{sortSessions(sessions, sort).map((session) => {
 								const key = sessionKey(session);
 								return (
 									<tr

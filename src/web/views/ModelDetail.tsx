@@ -19,7 +19,11 @@ import { ChartTable } from "../components/ChartTable";
 import { Drawer } from "../components/Drawer";
 import { MEASURE_OPTIONS, MeasureToggle } from "../components/MeasureToggle";
 import { ModelList } from "../components/ModelList";
-import { NoRateBadge, OverrideBadge } from "../components/RateBadges";
+import {
+	ListPriceBadge,
+	NoRateBadge,
+	OverrideBadge,
+} from "../components/RateBadges";
 import { type Metric, metricFormatters } from "../lib/chartMeasure";
 import { dailySummary } from "../lib/chartSummary";
 import {
@@ -93,6 +97,7 @@ export function ModelDetail({
 	const responses = sum((row) => row.responses);
 	const unpriced = sum((row) => row.unpricedTokens);
 	const overridden = rows.some((row) => row.overridden);
+	const listPriced = rows.some((row) => row.listPriced);
 	const windowTotal = days.reduce(
 		(total, day) =>
 			total + (metric === "tokens" ? day.tokens : day.notionalCost),
@@ -133,10 +138,11 @@ export function ModelDetail({
 			}
 			onClose={onClose}
 		>
-			{(unpriced > 0 || overridden) && (
+			{(unpriced > 0 || overridden || listPriced) && (
 				<p style={{ margin: "0 0 0.5rem" }}>
 					{unpriced > 0 && <NoRateBadge tokens={unpriced} />}
 					{overridden && <OverrideBadge />}
+					{listPriced && <ListPriceBadge />}
 				</p>
 			)}
 			<dl

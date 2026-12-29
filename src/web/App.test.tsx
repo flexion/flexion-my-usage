@@ -13,10 +13,12 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { DayResponses } from "../usage-day";
 import type { DayBucket, SessionTotals, UsagePayload } from "../usage-payload";
 import type { UsageWindow, WindowSelection } from "../usage-window";
-import { App, errorText } from "./App";
-import { loadUsage } from "./api";
+import { App } from "./App";
+import { loadDayResponses, loadUsage } from "./api";
+import { holdCaughtErrorReports } from "./caughtErrors.fixtures.js";
 import { evenCosts, monthDays } from "./lib/projection.fixtures.js";
 import { neverLoadDay } from "./loadDay.fixtures.js";
+import { SECTION_IDS } from "./sections";
 
 beforeEach(() => {
 	window.history.replaceState(null, "", "/");
@@ -156,13 +158,6 @@ const PAYLOAD: UsagePayload = {
 	planMonthlyPrice: null,
 	skipped: { skipped: 0, total: 1 },
 };
-
-describe("errorText", () => {
-	it("an Error's message, or anything else as text", () => {
-		expect(errorText(new Error("boom"))).toBe("boom");
-		expect(errorText("plain")).toBe("plain");
-	});
-});
 
 describe("App", () => {
 	it("shows no Plan Value tile when no subscription price was given", async () => {
@@ -988,6 +983,292 @@ describe("App", () => {
 			"couldn't load (HTTP 500) - is the my-usage process still running?",
 		);
 		expect(screen.queryByLabelText("Loading usage")).toBeNull();
+	});
+
+	describe("a section that fails to draw", () => {
+		/** React reports every caught render error on console.error: each test expects that report, and no other call. */
+		const { caught } = holdCaughtErrorReports();
+
+		const WELL_FORMED_SKILLS = {
+			reportingResponses: 2,
+			bySkill: [
+				{ skill: "pdf", invocations: 1, responses: 1, notionalCost: 0.5 },
+			],
+		};
+
+		/**
+		 * The real loader over a fetch whose answer, as JSON on the wire, is `answer(window)`: a raw
+		 * object, so a figure of the wrong shape needs no cast.
+		 */
+		const overTheWire =
+			(answer: (window: WindowSelection) => object) =>
+			(selection: WindowSelection) =>
+				loadUsage(
+					async () => new Response(JSON.stringify(answer(selection))),
+					selection,
+				);
+
+		/** An answer whose skills is null where `bad` says so, and well-formed (with a skill) elsewhere. */
+		const skillsNullWhen =
+			(bad: (window: WindowSelection) => boolean) =>
+			(window: WindowSelection) => ({
+				...payloadFor(window, costFor(window)),
+				skills: bad(window) ? null : WELL_FORMED_SKILLS,
+			});
+
+		const skillsCard = () => screen.getByRole("region", { name: "Skills" });
+		const MESSAGE = "This section could not be drawn.";
+
+		/** The anchor ids of the cards showing a message, in page order. */
+		const alertedSections = () =>
+			screen.getAllByRole("alert").map((alert) => alert.closest("section")?.id);
+
+		/** The header and the pickers are drawn, and every section has its anchor, message or not. */
+		function expectPageKept() {
+			expect(screen.getByRole("heading", { name: "my-usage" })).toBeTruthy();
+			expect(screen.getByRole("group", { name: "Time window" })).toBeTruthy();
+			for (const id of Object.values(SECTION_IDS)) {
+				expect(document.getElementById(id), `anchor ${id}`).not.toBeNull();
+			}
+		}
+
+		it("shows a message in the Skills card when skills is null, and draws the other ten sections", async () => {
+			render(
+				<App
+					loadDay={neverLoadDay}
+					save={noSave}
+					load={overTheWire(skillsNullWhen(() => true))}
+				/>,
+			);
+			await kpiCost("$30.00");
+			const { targets } = await navTargets();
+			expect(targets).toHaveLength(11);
+			for (const { id, target } of targets) {
+				expect(target).not.toBeNull();
+				if (id === "skills") continue;
+				SECTION_CONTENT[id]?.(target as HTMLElement);
+			}
+			const alert = within(skillsCard()).getByRole("alert");
+			expect(alert.textContent).toContain(MESSAGE);
+			expect(alert.textContent).toMatch(/null/);
+			expect(alert.textContent).toContain(
+				"The rest of the page is unaffected.",
+			);
+			// Only the Skills section failed.
+			expect(screen.getAllByRole("alert")).toHaveLength(1);
+			expect(caught.length).toBeGreaterThan(0);
+		});
+
+		it("keeps the header, the pickers and the section nav working, with a link to every section and the Skills link landing on its card", async () => {
+			render(
+				<App
+					loadDay={neverLoadDay}
+					save={noSave}
+					load={overTheWire(skillsNullWhen((w) => w === "30d"))}
+				/>,
+			);
+			await kpiCost("$30.00");
+			expect(screen.getByRole("heading", { name: "my-usage" })).toBeTruthy();
+			const { links, targets } = await navTargets();
+			expect(links).toHaveLength(11);
+			const skills = targets.find(({ id }) => id === "skills");
+			expect(skills?.target).toBe(skillsCard());
+			expect(
+				links.find((link) => link.getAttribute("href") === "#skills")
+					?.textContent,
+			).toBe("Skills");
+			fireEvent.click(screen.getByRole("button", { name: "7 days" }));
+			await kpiCost("$7.00");
+			expect(pressed("7 days")).toBe("true");
+		});
+
+		it("draws the Skills table once a later window answers well, and shows the message again when a later answer is bad", async () => {
+			// A new window is a new answer here, but so is a new section: that this is the boundary
+			// resetting (not the section mounting afresh) is proven by App.live.test.tsx, where the
+			// same window is refreshed in place.
+			render(
+				<App
+					loadDay={neverLoadDay}
+					save={noSave}
+					load={overTheWire(skillsNullWhen((w) => w !== "7d"))}
+				/>,
+			);
+			await kpiCost("$30.00");
+			expect(within(skillsCard()).getByRole("alert")).toBeTruthy();
+
+			fireEvent.click(screen.getByRole("button", { name: "7 days" }));
+			await kpiCost("$7.00");
+			expect(within(skillsCard()).queryByRole("alert")).toBeNull();
+			expect(within(skillsCard()).getByRole("table").textContent).toContain(
+				"pdf",
+			);
+			expect(screen.queryByText(MESSAGE)).toBeNull();
+
+			fireEvent.click(screen.getByRole("button", { name: "90 days" }));
+			await kpiCost("$90.00");
+			expect(within(skillsCard()).getByRole("alert").textContent).toContain(
+				MESSAGE,
+			);
+			expect(within(skillsCard()).queryByRole("table")).toBeNull();
+		});
+
+		it("shows messages in the Efficiency and Skills cards when efficiency is null, since both read it inside their own boundary", async () => {
+			render(
+				<App
+					loadDay={neverLoadDay}
+					save={noSave}
+					load={overTheWire((window) => ({
+						...payloadFor(window, costFor(window)),
+						efficiency: null,
+					}))}
+				/>,
+			);
+			await screen.findByRole("navigation", { name: "Sections" });
+			expect(alertedSections()).toEqual([
+				SECTION_IDS.efficiency,
+				SECTION_IDS.skills,
+			]);
+			expect(screen.getAllByRole("alert")).toHaveLength(2);
+			expectPageKept();
+		});
+
+		it.each([
+			{
+				fault: "previous is null",
+				bad: { previous: null },
+				failed: [SECTION_IDS.overview, SECTION_IDS.dailyCost],
+			},
+			{
+				fault: "previousByModel is null",
+				bad: { previousByModel: null },
+				failed: [SECTION_IDS.byModel],
+			},
+			{
+				fault: "efficiency.toolCalls is null",
+				bad: {
+					efficiency: { ...payloadFor("30d", 30).efficiency, toolCalls: null },
+				},
+				failed: [SECTION_IDS.efficiency],
+			},
+			{
+				fault: "skills is null",
+				bad: { skills: null },
+				failed: [SECTION_IDS.skills],
+			},
+			{
+				fault: "latency is null",
+				bad: { latency: null },
+				failed: [SECTION_IDS.latency],
+			},
+			{
+				fault: "projects is null",
+				bad: { projects: null },
+				failed: [SECTION_IDS.projects],
+			},
+			{
+				fault: "sessions is null",
+				bad: { sessions: null },
+				failed: [SECTION_IDS.sessions],
+			},
+			{
+				fault: "breakdown is null",
+				bad: { breakdown: null },
+				failed: [SECTION_IDS.export],
+			},
+			{
+				fault: "a day's bySource is null",
+				bad: (window: WindowSelection) => ({
+					days: payloadFor(window, costFor(window)).days.map((day, i) =>
+						i === 0 ? { ...day, bySource: null } : day,
+					),
+				}),
+				failed: [SECTION_IDS.dailyCost],
+			},
+		])(
+			"when $fault, only the card(s) that read it show a message, and the header and the other sections stay",
+			async ({ bad, failed }) => {
+				render(
+					<App
+						loadDay={neverLoadDay}
+						save={noSave}
+						load={overTheWire((window) => ({
+							...payloadFor(window, costFor(window)),
+							...(typeof bad === "function" ? bad(window) : bad),
+						}))}
+					/>,
+				);
+				await screen.findByRole("navigation", { name: "Sections" });
+				expect(alertedSections()).toEqual(failed);
+				expect(screen.getAllByRole("alert")).toHaveLength(failed.length);
+				expect(caught.length).toBeGreaterThan(0);
+				expectPageKept();
+			},
+		);
+
+		it("catches a failure outside any section in one outer message, keeping the header and the pickers, and draws the sections once a window answers well", async () => {
+			render(
+				<App
+					loadDay={neverLoadDay}
+					save={noSave}
+					load={overTheWire((window) => ({
+						...payloadFor(window, costFor(window)),
+						// Dashboard reads the days for the model labels before any section draws.
+						days:
+							window === "30d" ? {} : payloadFor(window, costFor(window)).days,
+					}))}
+				/>,
+			);
+			const alert = await screen.findByRole("alert");
+			expect(alert.textContent).toContain(MESSAGE);
+			expect(screen.getAllByRole("alert")).toHaveLength(1);
+			expect(
+				screen.queryByRole("region", { name: "Notional Cost" }),
+			).toBeNull();
+			expect(screen.getByRole("heading", { name: "my-usage" })).toBeTruthy();
+			expect(screen.getByRole("group", { name: "Time window" })).toBeTruthy();
+
+			fireEvent.click(screen.getByRole("button", { name: "7 days" }));
+			await kpiCost("$7.00");
+			expect(screen.queryByRole("alert")).toBeNull();
+			expect(
+				within(screen.getByRole("region", { name: "By model" })).getByRole(
+					"table",
+				),
+			).toBeTruthy();
+		});
+
+		it("shows the message in the Daily Cost card when its day drawer throws, and the other sections stay", async () => {
+			window.history.replaceState(null, "", "/?day=2026-09-01");
+			render(
+				<App
+					loadDay={(day, source) =>
+						loadDayResponses(
+							// A list that is not one: the drawer reads its length while drawing.
+							async () =>
+								new Response(
+									JSON.stringify({ day, responses: null, total: 0 }),
+								),
+							day,
+							source,
+						)
+					}
+					save={noSave}
+					load={async () => PAYLOAD}
+				/>,
+			);
+			// The drawer asks for its list once it is open, and throws when the answer arrives.
+			const alert = await screen.findByRole("alert");
+			const card = screen.getByRole("region", { name: "Daily Cost" });
+			expect(within(card).getByRole("alert")).toBe(alert);
+			expect(alert.textContent).toContain(MESSAGE);
+			expect(
+				within(screen.getByRole("region", { name: "Skills" })).getByRole(
+					"table",
+				),
+			).toBeTruthy();
+			expect(screen.getAllByRole("alert")).toHaveLength(1);
+			expect(card.id).toBe("daily-cost");
+		});
 	});
 });
 

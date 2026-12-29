@@ -97,6 +97,8 @@ const HAS_SKILL_DATA = 64;
 const TIMED = 128;
 /** Names the folder it was made in. */
 const HAS_PROJECT = 256;
+/** Priced at the model maker's list price, the row's provider having no rule of its own. */
+const LIST_PRICED = 512;
 
 /** A (provider, model) pair seen in the rows: its group key and where it is in `RowTable.series`. */
 interface SeriesInfo {
@@ -239,6 +241,7 @@ export function tabulate(rows: readonly PricedRow[]): RowTable {
 		let flags = 0;
 		if (row.unpriced) flags |= UNPRICED;
 		if (row.overridden) flags |= OVERRIDDEN;
+		if (row.priceLabel !== undefined) flags |= LIST_PRICED;
 		if (row.reasoningUnreported) flags |= REASONING_UNREPORTED;
 		if (row.toolsReported) {
 			flags |= TOOLS_REPORTED;
@@ -357,6 +360,7 @@ function dailyCollector(
 	const modelTokens = new Float64Array(dayCount * seriesCount);
 	const modelUnpriced = new Float64Array(dayCount * seriesCount);
 	const modelOverridden = new Uint8Array(dayCount * seriesCount);
+	const modelListPriced = new Uint8Array(dayCount * seriesCount);
 	const modelsSeen: number[][] = Array.from({ length: dayCount }, () => []);
 	const sourceResponses = new Float64Array(dayCount * sourceCount);
 	const sourceCost = new Float64Array(dayCount * sourceCount);
@@ -400,6 +404,7 @@ function dailyCollector(
 				modelUnpriced[model] = (modelUnpriced[model] as number) + total;
 			}
 			if (flags & OVERRIDDEN) modelOverridden[model] = 1;
+			if (flags & LIST_PRICED) modelListPriced[model] = 1;
 		},
 		finish() {
 			const days: DayBucket[] = [];
@@ -417,6 +422,7 @@ function dailyCollector(
 						responses: modelResponses[cell] as number,
 					};
 					if (modelOverridden[cell]) totals.overridden = true;
+					if (modelListPriced[cell]) totals.listPriced = true;
 					byModel[key] = totals;
 				}
 				// No prototype, so any name is safe as a key: "__proto__" or "constructor" is just a key here.

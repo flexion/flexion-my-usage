@@ -19,6 +19,12 @@ export interface ModelTotals {
 	responses: number;
 	/** True when a local price override priced some of these responses; absent otherwise. */
 	overridden?: true;
+	/**
+	 * True when some of these responses were priced at the model maker's list price because the
+	 * provider has no rule of its own (a gateway, a subscription plan); absent otherwise. A
+	 * response priced by an override is `overridden`, never this.
+	 */
+	listPriced?: true;
 }
 
 /**

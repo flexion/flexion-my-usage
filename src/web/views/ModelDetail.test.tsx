@@ -318,6 +318,7 @@ describe("ModelDetail", () => {
 		];
 		const noRate = () => within(dialog()).queryByText("no rate");
 		const override = () => within(dialog()).queryByText("override");
+		const listPrice = () => within(dialog()).queryByText("list price");
 
 		it("a model with tokens no rate covered says 'no rate' and how many, and not 'override'", () => {
 			open("claude-sonnet-4-5", ["p/claude-sonnet-4-5"], days);
@@ -335,6 +336,40 @@ describe("ModelDetail", () => {
 			expect(noRate()).toBeNull();
 		});
 
+		it("a model with a list-priced response says 'list price', what that means and how far off it can be, and nothing else", () => {
+			const listed = [
+				bucket("2026-09-01", [
+					totals("claude-sonnet-4", [1, 60, 1], { listPriced: true }),
+				]),
+				bucket("2026-09-02", [totals("claude-sonnet-4", [1, 60, 1])]),
+			];
+			open("claude-sonnet-4", ["p/claude-sonnet-4"], listed);
+			const title = listPrice()?.getAttribute("title");
+			expect(title).toContain("model maker's list price");
+			expect(title).toContain("10% or more");
+			expect(noRate()).toBeNull();
+			expect(override()).toBeNull();
+		});
+
+		it("a model priced from an override, or by its own provider's rule, does not say 'list price'", () => {
+			open("claude-sonnet-4", ["p/claude-sonnet-4"], days);
+			expect(listPrice()).toBeNull();
+			cleanup();
+			open("claude-opus-4-1", [OPUS], days);
+			expect(listPrice()).toBeNull();
+		});
+
+		it("a family says 'list price' when any of its versions does", () => {
+			const listed = [
+				bucket("2026-09-01", [
+					totals("claude-sonnet-4-5", [1, 60, 1], { listPriced: true }),
+					totals("claude-sonnet-4", [1, 60, 1]),
+				]),
+			];
+			open("Claude Sonnet", SONNETS, listed);
+			expect(listPrice()).toBeTruthy();
+		});
+
 		it("a model can carry both marks", () => {
 			const both = [
 				bucket("2026-09-01", [
@@ -349,6 +384,23 @@ describe("ModelDetail", () => {
 				"60 tokens had no published rate",
 			);
 			expect(override()).toBeTruthy();
+		});
+
+		it("a model with tokens no rate covered and a list-priced response says both 'no rate' and 'list price'", () => {
+			const both = [
+				bucket("2026-09-01", [
+					totals("claude-sonnet-4", [0, 60, 1], {
+						unpricedTokens: 60,
+						listPriced: true,
+					}),
+				]),
+			];
+			open("claude-sonnet-4", ["p/claude-sonnet-4"], both);
+			expect(noRate()?.getAttribute("title")).toBe(
+				"60 tokens had no published rate",
+			);
+			expect(listPrice()).toBeTruthy();
+			expect(override()).toBeNull();
 		});
 
 		it("a family carries each mark when any of its versions does, though no one version has both", () => {

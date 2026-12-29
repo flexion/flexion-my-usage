@@ -212,6 +212,17 @@ describe("rankModels", () => {
 		expect(byKey["p/b"]).not.toHaveProperty("overridden");
 	});
 
+	it("marks a model list-priced when any day's totals were, and leaves the others unmarked", () => {
+		const rows = rankModels([
+			day("d1", [totals("p", "a", 1, 1), totals("p", "b", 1, 1)]),
+			day("d2", [{ ...totals("p", "a", 1, 1), listPriced: true }]),
+			day("d3", [totals("p", "a", 1, 1)]),
+		]);
+		const byKey = Object.fromEntries(rows.map((row) => [row.key, row]));
+		expect(byKey["p/a"]?.listPriced).toBe(true);
+		expect(byKey["p/b"]).not.toHaveProperty("listPriced");
+	});
+
 	it("ranks equal-cost (e.g. unpriced) models by tokens, then by key", () => {
 		const rows = rankModels([
 			day("d1", [

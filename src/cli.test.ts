@@ -241,7 +241,7 @@ describe("runCli: usage by source", () => {
 			at("x1", "codex", 20),
 		]);
 		expect(await runCli([], r.deps)).toBe(EXIT_OK);
-		for (const window of ["7d", "30d", "90d", "mtd"] as const) {
+		for (const window of ["today", "7d", "30d", "90d", "mtd"] as const) {
 			expect(servedPayload(r, window).sources, window).toEqual([
 				"opencode",
 				"claude",
@@ -253,6 +253,7 @@ describe("runCli: usage by source", () => {
 				(n, d) => n + (d.bySource.codex?.responses ?? 0),
 				0,
 			);
+		expect(codexResponses("today")).toBe(0);
 		expect(codexResponses("7d")).toBe(0);
 		expect(codexResponses("mtd")).toBe(0);
 		expect(codexResponses("30d")).toBe(1);
@@ -357,7 +358,7 @@ describe("runCli: --plan", () => {
 	it("hands the monthly price to the page in every window's payload", async () => {
 		const r = record();
 		expect(await runCli(["--plan", "20"], r.deps)).toBe(EXIT_OK);
-		for (const window of ["7d", "30d", "90d", "mtd"] as const) {
+		for (const window of ["today", "7d", "30d", "90d", "mtd"] as const) {
 			expect(servedPayload(r, window).planMonthlyPrice, window).toBe(20);
 		}
 	});
@@ -447,7 +448,7 @@ describe("runCli: the happy path", () => {
 		expect(total("30d")).toBe(17);
 		expect(servedPayload(r, "90d").days).toHaveLength(90);
 		expect(total("90d")).toBe(26);
-		for (const window of ["7d", "30d", "90d", "mtd"] as const) {
+		for (const window of ["today", "7d", "30d", "90d", "mtd"] as const) {
 			expect(servedPayload(r, window).skipped, window).toEqual({
 				skipped: 1,
 				total: 2,
@@ -483,6 +484,60 @@ describe("runCli: the happy path", () => {
 		// ...though the 30-day window, reaching back to 14 February, still has it.
 		expect(total("30d")).toBe(20);
 		expect(total("7d")).toBe(10);
+	});
+
+	it("today is the local calendar day from midnight to now, not the last 24 hours, and its previous window is yesterday", async () => {
+		// Local wall-clock times, so the days are the same in any zone. It is 15:00 on 15 March.
+		const at = (id: string, input: number, when: Date) => {
+			const x = row(id, input);
+			x.timestamp = when;
+			return x;
+		};
+		const r = record({
+			now: () => new Date(2026, 2, 15, 15),
+			discover: async () => [HANDLE_A],
+			read: async () => [
+				at("two-days-ago", 1000, new Date(2026, 2, 13, 12)),
+				at("last-second-of-yesterday", 10, new Date(2026, 2, 14, 23, 59, 59)),
+				at("just-after-midnight", 20, new Date(2026, 2, 15, 0, 0, 1)),
+				at("an-hour-ago", 40, new Date(2026, 2, 15, 14)),
+			],
+		});
+		expect(await runCli([], r.deps)).toBe(EXIT_OK);
+		const { days, previous } = servedPayload(r, "today");
+		expect(days).toHaveLength(1);
+		expect(days[0]).toMatchObject({
+			day: "2026-03-15",
+			tokens: 60,
+			responses: 2,
+		});
+		// Yesterday's one response, not the one from two days ago and not today's.
+		expect(previous).toMatchObject({ tokens: 10, responses: 1 });
+		// Not seven days under another name: the 7-day window still holds the earlier ones.
+		expect(
+			servedPayload(r, "7d").days.reduce((sum, d) => sum + d.tokens, 0),
+		).toBe(1070);
+	});
+
+	it("today follows the clock: a request made after midnight answers the new day", async () => {
+		const evening = row("evening", 10);
+		evening.timestamp = new Date(2026, 2, 15, 23, 0);
+		const morning = row("morning", 5);
+		morning.timestamp = new Date(2026, 2, 16, 0, 30);
+		let clock = new Date(2026, 2, 15, 23, 59);
+		const r = record({
+			now: () => clock,
+			discover: async () => [HANDLE_A],
+			read: async () => [evening, morning],
+		});
+		expect(await runCli([], r.deps)).toBe(EXIT_OK);
+		expect(servedPayload(r, "today").days.map((d) => d.day)).toEqual([
+			"2026-03-15",
+		]);
+		clock = new Date(2026, 2, 16, 1);
+		const { days, previous } = servedPayload(r, "today");
+		expect(days.map((d) => [d.day, d.tokens])).toEqual([["2026-03-16", 5]]);
+		expect(previous).toMatchObject({ tokens: 10, responses: 1 });
 	});
 
 	it("serves each window's token mix: responses and the five token buckets summed over its days", async () => {

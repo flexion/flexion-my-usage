@@ -15,6 +15,7 @@ import {
 
 describe("parseWindow", () => {
 	it.each([
+		["today", "today"],
 		["7d", "7d"],
 		["30d", "30d"],
 		["90d", "90d"],
@@ -59,6 +60,13 @@ describe("windowDayCount", () => {
 	// A function, not a value: built inside each test, after beforeEach has set TZ.
 	const midMonth = () => new Date(2026, 2, 15, 12);
 
+	it("today is one day whatever the date or the hour", () => {
+		expect(windowDayCount("today", midMonth())).toBe(1);
+		expect(windowDayCount("today", new Date(2026, 2, 1, 0, 5))).toBe(1);
+		expect(windowDayCount("today", new Date(2026, 0, 31, 23, 55))).toBe(1);
+		expect(windowDayCount("today", new Date(2026, 11, 31, 12))).toBe(1);
+	});
+
 	it("rolling windows are their own length, whatever the date", () => {
 		expect(windowDayCount("7d", midMonth())).toBe(7);
 		expect(windowDayCount("30d", midMonth())).toBe(30);
@@ -82,6 +90,7 @@ describe("selectionFromSearch: the fixed windows", () => {
 	const chose = (selection: UsageWindow) => ({ ok: true, selection });
 
 	it("reads the window query parameter, ignoring the rest", () => {
+		expect(read("?window=today")).toEqual(chose("today"));
 		expect(read("?window=7d")).toEqual(chose("7d"));
 		expect(read("?a=1&window=mtd&b=2")).toEqual(chose("mtd"));
 	});
@@ -98,6 +107,15 @@ describe("selectionFromSearch: the fixed windows", () => {
 });
 
 describe("windowSearch", () => {
+	it("round-trips Today through the address", () => {
+		const search = windowSearch("?a=1", "today");
+		expect(search).toBe("?a=1&window=today");
+		expect(selectionFromSearch(search, new Date(2026, 2, 15, 12))).toEqual({
+			ok: true,
+			selection: "today",
+		});
+	});
+
 	it("sets the window, keeping other parameters", () => {
 		expect(windowSearch("", "7d")).toBe("?window=7d");
 		expect(windowSearch("?a=1", "90d")).toBe("?a=1&window=90d");
@@ -148,6 +166,20 @@ describe("previousWindowEnd", () => {
 		expect(dayOf(previousWindowEnd(new Date(2026, 0, 5, 12), 5))).toEqual([
 			2025, 12, 31,
 		]);
+	});
+
+	it("for the one day of Today, is yesterday: across a month end, a year end and a daylight-saving change", () => {
+		const dayBefore = (now: Date) =>
+			dayOf(previousWindowEnd(now, windowDayCount("today", now)));
+		expect(dayBefore(new Date(2026, 2, 15, 12))).toEqual([2026, 3, 14]);
+		expect(dayBefore(new Date(2026, 2, 1, 0, 5))).toEqual([2026, 2, 28]);
+		expect(dayBefore(new Date(2026, 0, 1, 23, 55))).toEqual([2025, 12, 31]);
+		// New York springs forward on 8 March 2026 (a 23-hour day) and falls back on 1 November
+		// (a 25-hour one): yesterday is still the day before, early or late.
+		expect(dayBefore(new Date(2026, 2, 9, 0, 5))).toEqual([2026, 3, 8]);
+		expect(dayBefore(new Date(2026, 2, 8, 23, 55))).toEqual([2026, 3, 7]);
+		expect(dayBefore(new Date(2026, 10, 2, 0, 5))).toEqual([2026, 11, 1]);
+		expect(dayBefore(new Date(2026, 10, 1, 23, 55))).toEqual([2026, 10, 31]);
 	});
 
 	it("goes by calendar days across a daylight-saving change, whatever the hour", () => {
@@ -408,6 +440,7 @@ describe("custom date ranges", () => {
 
 	describe("selectionLabel", () => {
 		it("names a fixed window as before and a custom range by its two days", () => {
+			expect(selectionLabel("today")).toBe("Today");
 			expect(selectionLabel("7d")).toBe("Last 7 days");
 			expect(selectionLabel("mtd")).toBe("Month to date");
 			expect(selectionLabel({ from: "2026-03-01", to: "2026-03-10" })).toBe(

@@ -838,3 +838,238 @@ describe("App: live refresh of what failed to draw (myusage-gow.55)", () => {
 		expect(caught.length).toBeGreaterThan(0);
 	});
 });
+
+// A page left open past midnight (myusage-gow.59): the fixed windows end today, so when the local
+// calendar day changes the next check refetches them though no usage landed. The fake server
+// answers with days that end on the page's clock's day, so a page that merely re-renders its old
+// answer shows the wrong day.
+describe("App: a day change while the page is open", () => {
+	// Pinned to a zone behind UTC, so a day taken from UTC dates instead of local ones disagrees with
+	// the local calendar: 23:30 and 00:30 local fall on one UTC day, and a UTC key would not see
+	// midnight pass. A runner that ignores TZ fails the guard instead of passing vacuously (same
+	// guard as usage-window.test.ts).
+	beforeEach(() => {
+		vi.stubEnv("TZ", "America/New_York");
+		// 1 July is summer time in New York: four hours behind UTC.
+		expect(new Date(2026, 6, 1, 12).getTimezoneOffset()).toBe(240);
+	});
+	afterEach(() => {
+		vi.unstubAllEnvs();
+	});
+
+	// Functions, not values: built inside each test, after beforeEach has set TZ.
+	const late = () => new Date(2026, 8, 1, 23, 30, 0);
+	const nextDay = () => new Date(2026, 8, 2, 0, 30, 0);
+	const dayAfter = () => new Date(2026, 8, 3, 0, 30, 0);
+	const sameDayLater = () => new Date(2026, 8, 2, 8, 30, 0);
+
+	const localDay = (date: Date, back = 0) => {
+		const d = new Date(
+			date.getFullYear(),
+			date.getMonth(),
+			date.getDate() - back,
+		);
+		return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+	};
+
+	/** A day with one priced response, so the Daily Cost chart draws rather than saying there is none. */
+	const usedDay = (day: string) => ({
+		...EMPTY_DAY,
+		day,
+		notionalCost: 1,
+		tokens: 10,
+		responses: 1,
+		byModel: {
+			"anthropic/m": {
+				provider: "anthropic",
+				model: "m",
+				notionalCost: 1,
+				tokens: 10,
+				unpricedTokens: 0,
+				responses: 1,
+			},
+		},
+	});
+
+	/** The two days that end on the clock's day, as the server answers a request made now. */
+	function endingOn(date: Date): UsagePayload {
+		return {
+			...payload(1),
+			days: [usedDay(localDay(date, 1)), usedDay(localDay(date))],
+		};
+	}
+
+	/**
+	 * `hold` is a request that stays in flight until the test lets it answer: the answer is the one for the
+	 * clock's day when the request was sent, whatever the clock says when it lands.
+	 */
+	function open(search = "", hold?: Promise<void>) {
+		window.history.replaceState(null, "", `/${search}`);
+		const fake = fakePollEnv(false);
+		const clock = { now: late() };
+		const server = {
+			loadFailing: false,
+			hold,
+			version: reading({ claude: "t1" }),
+		};
+		const load = vi.fn(
+			async (_window: WindowSelection, _source: string | null) => {
+				if (server.loadFailing) throw new Error("couldn't load usage data");
+				const answer = endingOn(clock.now);
+				if (server.hold !== undefined) await server.hold;
+				return answer;
+			},
+		);
+		const loadVersion = vi.fn(async () => server.version);
+		render(
+			<App
+				loadDay={neverLoadDay}
+				save={noSave}
+				load={load}
+				now={() => clock.now}
+				live={{ loadVersion, env: fake.env }}
+			/>,
+		);
+		/** The clock moves to `to` and the poll timer fires. */
+		const checkAt = async (to: Date) => {
+			clock.now = to;
+			await act(async () => {
+				fake.tick();
+			});
+		};
+		return { fake, clock, server, load, loadVersion, checkAt };
+	}
+
+	/** A promise the test settles by hand. */
+	function deferred() {
+		let release: () => void = () => {};
+		const promise = new Promise<void>((resolve) => {
+			release = resolve;
+		});
+		return { promise, release };
+	}
+
+	const chartSpan = (first: string, last: string) =>
+		screen.findByRole("img", {
+			name: new RegExp(`2 days from ${first} to ${last}\\.`),
+		});
+
+	it("refetches the same window and source at the first check after midnight, though nothing new landed, and the chart ends on the new day", async () => {
+		const t = open("?window=7d&source=claude");
+		await chartSpan("2026-08-31", "2026-09-01");
+		await act(async () => {});
+		expect(t.load).toHaveBeenCalledTimes(1);
+		await t.checkAt(nextDay());
+		await chartSpan("2026-09-01", "2026-09-02");
+		expect(t.load).toHaveBeenCalledTimes(2);
+		expect(t.load.mock.calls[1]).toEqual(["7d", "claude"]);
+		expect(screen.getByText("Updated just now")).toBeTruthy();
+	});
+
+	it("refetches once per day change: the next check the same day does not, a second midnight does again", async () => {
+		const t = open();
+		await chartSpan("2026-08-31", "2026-09-01");
+		await act(async () => {});
+		await t.checkAt(nextDay());
+		await chartSpan("2026-09-01", "2026-09-02");
+		await t.checkAt(sameDayLater());
+		await t.checkAt(sameDayLater());
+		expect(t.load).toHaveBeenCalledTimes(2);
+		await t.checkAt(dayAfter());
+		await chartSpan("2026-09-02", "2026-09-03");
+		expect(t.load).toHaveBeenCalledTimes(3);
+	});
+
+	it("does not refetch a custom range for a day change", async () => {
+		const t = open("?window=custom&from=2026-08-25&to=2026-08-30");
+		await screen.findByText(onPage(1));
+		await act(async () => {});
+		const checksBefore = t.loadVersion.mock.calls.length;
+		await t.checkAt(nextDay());
+		await t.checkAt(dayAfter());
+		// Both checks ran (so the page did look), and neither refetched.
+		expect(t.loadVersion).toHaveBeenCalledTimes(checksBefore + 2);
+		expect(t.load).toHaveBeenCalledTimes(1);
+	});
+
+	it("refetches once when a tab hidden across midnight is shown", async () => {
+		const t = open();
+		await chartSpan("2026-08-31", "2026-09-01");
+		await act(async () => {});
+		t.fake.setHidden(true);
+		await t.checkAt(nextDay());
+		await t.checkAt(sameDayLater());
+		expect(t.load).toHaveBeenCalledTimes(1);
+		await act(async () => {
+			t.fake.setHidden(false);
+		});
+		await chartSpan("2026-09-01", "2026-09-02");
+		expect(t.load).toHaveBeenCalledTimes(2);
+		await t.checkAt(sameDayLater());
+		expect(t.load).toHaveBeenCalledTimes(2);
+	});
+
+	it("stays quiet when the check after midnight fails, and the next check still refetches", async () => {
+		const t = open();
+		await chartSpan("2026-08-31", "2026-09-01");
+		await act(async () => {});
+		t.server.loadFailing = true;
+		await t.checkAt(nextDay());
+		await waitFor(() => expect(t.load).toHaveBeenCalledTimes(2));
+		expect(screen.queryByRole("alert")).toBeNull();
+		await chartSpan("2026-08-31", "2026-09-01");
+		t.server.loadFailing = false;
+		await t.checkAt(sameDayLater());
+		await chartSpan("2026-09-01", "2026-09-02");
+		expect(t.load).toHaveBeenCalledTimes(3);
+	});
+
+	it("refetches at the first check after midnight on the Today preset", async () => {
+		const t = open("?window=today");
+		await chartSpan("2026-08-31", "2026-09-01");
+		await act(async () => {});
+		expect(t.load.mock.calls[0]).toEqual(["today", null]);
+		await t.checkAt(nextDay());
+		await chartSpan("2026-09-01", "2026-09-02");
+		expect(t.load).toHaveBeenCalledTimes(2);
+		expect(t.load.mock.calls[1]).toEqual(["today", null]);
+	});
+
+	it("refetches at the next check when the first load was asked before midnight and answered after it", async () => {
+		const answer = deferred();
+		const t = open("", answer.promise);
+		await act(async () => {});
+		expect(t.load).toHaveBeenCalledTimes(1);
+		// Midnight passes while the request is in flight; it answers with the day it was asked on.
+		t.clock.now = nextDay();
+		await act(async () => {
+			answer.release();
+		});
+		await chartSpan("2026-08-31", "2026-09-01");
+		await t.checkAt(nextDay());
+		await chartSpan("2026-09-01", "2026-09-02");
+		expect(t.load).toHaveBeenCalledTimes(2);
+	});
+
+	it("refetches at the next check when a refetch was asked before midnight and answered after it", async () => {
+		const answer = deferred();
+		const t = open();
+		await chartSpan("2026-08-31", "2026-09-01");
+		await act(async () => {});
+		// New usage lands, and the refetch it causes stays in flight past midnight.
+		t.server.version = reading({ claude: "t2" });
+		t.server.hold = answer.promise;
+		await t.checkAt(late());
+		expect(t.load).toHaveBeenCalledTimes(2);
+		t.clock.now = nextDay();
+		await act(async () => {
+			answer.release();
+		});
+		await chartSpan("2026-08-31", "2026-09-01");
+		t.server.hold = undefined;
+		// Nothing newer landed: only the day moved on since the request was asked.
+		await t.checkAt(nextDay());
+		await chartSpan("2026-09-01", "2026-09-02");
+		expect(t.load).toHaveBeenCalledTimes(3);
+	});
+});

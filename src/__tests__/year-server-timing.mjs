@@ -74,6 +74,11 @@ for (const [name, search] of [
 		days: payload.days.length,
 		responses: payload.days.reduce((n, day) => n + day.responses, 0),
 		previousResponses: payload.previous.responses,
+		previousModels: payload.previousByModel.length,
+		previousModelResponses: payload.previousByModel.reduce(
+			(n, model) => n + model.responses,
+			0,
+		),
 		sources: payload.sources,
 		models: new Set(payload.days.flatMap((day) => Object.keys(day.byModel)))
 			.size,

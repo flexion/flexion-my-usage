@@ -12,6 +12,12 @@ export const NOISE_FLOOR_PCT = 5;
 /** Above this many percent a rise prints as a cap: past it the exact figure isn't information. */
 const PERCENT_CAP = 999;
 
+/**
+ * Under a cent of cost change is rounding, not a trend. (The figure itself prints fractions of a
+ * cent when the whole total is under one, but a one-cent move is the smallest worth a badge.)
+ */
+export const COST_MIN_DELTA = 0.01;
+
 export type TrendDirection = "up" | "down" | "flat" | "new" | "none";
 
 /** How the badge should feel: `alert` is the thing to notice, `good` its opposite. */

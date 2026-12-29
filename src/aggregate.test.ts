@@ -14,7 +14,7 @@ import {
 } from "./aggregate.js";
 import type { PricedRow } from "./pricing.js";
 import { periodTotals, TOP_SESSIONS, unpricedModels } from "./usage-payload.js";
-import { previousWindowEnd } from "./usage-window.js";
+import { previousWindowEnd, windowSpan } from "./usage-window.js";
 
 // Every test runs in one fixed zone that observes daylight saving, never the machine's own. On a
 // UTC runner local days and UTC days coincide, so a bucketing that wrongly used UTC days would
@@ -1850,6 +1850,271 @@ describe("aggregateWindow", () => {
 		expect(got.days.at(-1)?.responses).toBe(1);
 		expect(got.previous.responses).toBe(0);
 		expect(got.efficiency.responses).toBe(1);
+	});
+
+	// The previous window's figures per model (myusage-gow.40): what the By Model table compares
+	// each row against. The same pass that totals the previous window, so they are the same rows.
+	describe("the previous window per model", () => {
+		/** What each model made in `days`, summed, by "provider/model". */
+		function sumsOf(days: DayBucket[]) {
+			const sums = new Map<
+				string,
+				{ notionalCost: number; tokens: number; responses: number }
+			>();
+			for (const day of days) {
+				for (const series of Object.values(day.byModel)) {
+					const key = `${series.provider}/${series.model}`;
+					const sum = sums.get(key) ?? {
+						notionalCost: 0,
+						tokens: 0,
+						responses: 0,
+					};
+					sum.notionalCost += series.notionalCost;
+					sum.tokens += series.tokens;
+					sum.responses += series.responses;
+					sums.set(key, sum);
+				}
+			}
+			return sums;
+		}
+
+		const byName = <T extends { provider: string; model: string }>(list: T[]) =>
+			Object.fromEntries(list.map((m) => [`${m.provider}/${m.model}`, m]));
+
+		it("gives each model's cost, tokens and responses in the window just before, what summing that window's own days gives", () => {
+			const rows = variedRows();
+			const { previousByModel } = aggregateWindow(
+				tabulate(rows),
+				WINDOW,
+				NOW(),
+				null,
+			);
+			const expected = sumsOf(
+				aggregateDaily(rows, WINDOW, previousWindowEnd(NOW(), WINDOW)),
+			);
+			expect(expected.size).toBeGreaterThan(1);
+			expect(previousByModel).toHaveLength(expected.size);
+			const got = byName(previousByModel);
+			for (const [key, sum] of expected) {
+				expect(got[key]?.tokens).toBe(sum.tokens);
+				expect(got[key]?.responses).toBe(sum.responses);
+				expect(got[key]?.notionalCost).toBeCloseTo(sum.notionalCost, 10);
+			}
+		});
+
+		it("adds up to the previous total the payload already carries, in cost, tokens and responses", () => {
+			const { previous, previousByModel } = aggregateWindow(
+				tabulate(variedRows()),
+				WINDOW,
+				NOW(),
+				null,
+			);
+			expect(previousByModel.length).toBeGreaterThan(1);
+			const sum = (pick: (m: (typeof previousByModel)[number]) => number) =>
+				previousByModel.reduce((n, m) => n + pick(m), 0);
+			expect(previous.responses).toBeGreaterThan(0);
+			expect(sum((m) => m.responses)).toBe(previous.responses);
+			expect(sum((m) => m.tokens)).toBe(previous.tokens);
+			expect(sum((m) => m.notionalCost)).toBeCloseTo(previous.notionalCost, 10);
+		});
+
+		it("lists a model used only in the previous window, and not one used only in this one", () => {
+			const { days, previousByModel } = aggregateWindow(
+				tabulate([
+					// Window: the 15th to the 19th. Previous: the 10th to the 14th.
+					pricedRow({
+						model: "retired",
+						timestamp: at(2026, 9, 11),
+						notionalCost: 2,
+						tokens: { input: 70 },
+					}),
+					pricedRow({
+						model: "retired",
+						timestamp: at(2026, 9, 13),
+						notionalCost: 3,
+						tokens: { output: 30 },
+					}),
+					pricedRow({
+						model: "newcomer",
+						timestamp: at(2026, 9, 17),
+						notionalCost: 9,
+					}),
+				]),
+				WINDOW,
+				NOW(),
+				null,
+			);
+			expect(previousByModel).toEqual([
+				{
+					provider: "anthropic",
+					model: "retired",
+					notionalCost: 5,
+					tokens: 100,
+					responses: 2,
+				},
+			]);
+			// The newcomer is in the window itself, not in what it is compared with.
+			expect(seriesOf(days.at(-3)).map((s) => s.model)).toEqual(["newcomer"]);
+		});
+
+		it("keeps the same model under two providers apart", () => {
+			const { previousByModel } = aggregateWindow(
+				tabulate([
+					pricedRow({
+						provider: "anthropic",
+						model: "shared",
+						timestamp: at(2026, 9, 12),
+						notionalCost: 1,
+					}),
+					pricedRow({
+						provider: "bedrock",
+						model: "shared",
+						timestamp: at(2026, 9, 12),
+						notionalCost: 4,
+					}),
+				]),
+				WINDOW,
+				NOW(),
+				null,
+			);
+			expect(
+				previousByModel.map((m) => [m.provider, m.notionalCost]).sort(),
+			).toEqual([
+				["anthropic", 1],
+				["bedrock", 4],
+			]);
+		});
+
+		it("follows a custom range: the same number of days before its first, whatever today is", () => {
+			const row = (day: number, model: string, cost: number) =>
+				pricedRow({ model, timestamp: at(2026, 9, day), notionalCost: cost });
+			// Range 2026-09-10..2026-09-14 (5 days), so the previous is 2026-09-05..2026-09-09.
+			const range = { from: "2026-09-10", to: "2026-09-14" };
+			const { dayCount, end } = windowSpan(range, NOW());
+			expect(dayCount).toBe(5);
+			const { previousByModel } = aggregateWindow(
+				tabulate([
+					row(4, "before-both", 100),
+					row(5, "a", 1),
+					row(9, "a", 2),
+					row(9, "b", 4),
+					row(10, "a", 50),
+					row(14, "b", 50),
+					row(15, "after", 100),
+					// Today's window would have these as its own; they are not in this range's.
+					row(19, "a", 100),
+				]),
+				dayCount,
+				end,
+				null,
+			);
+			expect(byName(previousByModel)).toEqual({
+				"anthropic/a": expect.objectContaining({
+					notionalCost: 3,
+					responses: 2,
+				}),
+				"anthropic/b": expect.objectContaining({
+					notionalCost: 4,
+					responses: 1,
+				}),
+			});
+		});
+
+		it("with a source, counts only that source's rows, as the previous total does", () => {
+			const rows = variedRows();
+			const table = tabulate(rows);
+			const all = aggregateWindow(table, WINDOW, NOW(), null);
+			const got = aggregateWindow(table, WINDOW, NOW(), "claude");
+			const only = aggregateWindow(
+				tabulate(rows.filter((r) => r.source === "claude")),
+				WINDOW,
+				NOW(),
+				null,
+			);
+			expect(got.previousByModel).toEqual(only.previousByModel);
+			expect(got.previousByModel.length).toBeGreaterThan(0);
+			expect(got.previousByModel.reduce((n, m) => n + m.responses, 0)).toBe(
+				got.previous.responses,
+			);
+			// Not every source's: the filter really did leave rows out.
+			expect(got.previous.responses).toBeLessThan(all.previous.responses);
+		});
+
+		it.each([
+			{
+				name: "US spring forward",
+				year: 2026,
+				month: 3,
+				day: 8,
+				// Window 9th-11th; previous 6th-8th, the 8th being 23 hours long.
+				now: at(2026, 3, 11, 15),
+			},
+			{
+				name: "US fall back",
+				year: 2026,
+				month: 11,
+				day: 1,
+				// Window 2nd-4th; previous Oct 30th-Nov 1st, the 1st being 25 hours long.
+				now: at(2026, 11, 4, 15),
+			},
+		])(
+			"counts the whole of the change day in the previous window across the $name",
+			({ year, month, day, now: at4 }) => {
+				const row = (d: number, h: number, m: number, cost: number) =>
+					pricedRow({
+						timestamp: at(year, month, d, h, m),
+						notionalCost: cost,
+						tokens: { input: cost },
+					});
+				const { previousByModel, previous } = aggregateWindow(
+					tabulate([
+						// The evening before the previous window, and the first minutes of the window.
+						row(day - 3, 23, 30, 1000),
+						row(day - 2, 0, 30, 1),
+						row(day, 0, 30, 10),
+						row(day, 23, 30, 100),
+						row(day + 1, 0, 10, 10_000),
+					]),
+					3,
+					at4,
+					null,
+				);
+				expect(previousByModel).toEqual([
+					{
+						provider: "anthropic",
+						model: "claude-sonnet-4-5",
+						notionalCost: 111,
+						tokens: 111,
+						responses: 3,
+					},
+				]);
+				expect(previous.responses).toBe(3);
+			},
+		);
+
+		it("would fail if faked: the same current days with different previous rows give different per-model figures", () => {
+			const current = pricedRow({
+				timestamp: at(2026, 9, 18),
+				notionalCost: 5,
+			});
+			const earlier = (cost: number) =>
+				pricedRow({ timestamp: at(2026, 9, 12), notionalCost: cost });
+			const a = aggregateWindow(
+				tabulate([earlier(1), current]),
+				WINDOW,
+				NOW(),
+				null,
+			);
+			const b = aggregateWindow(
+				tabulate([earlier(20), current]),
+				WINDOW,
+				NOW(),
+				null,
+			);
+			expect(a.days).toEqual(b.days);
+			expect(a.previousByModel[0]?.notionalCost).toBe(1);
+			expect(b.previousByModel[0]?.notionalCost).toBe(20);
+		});
 	});
 });
 

@@ -72,6 +72,7 @@ const PAYLOAD: UsagePayload = {
 		},
 	],
 	previous: { notionalCost: 1, tokens: 400, responses: 2 },
+	previousByModel: [],
 	efficiency: {
 		responses: 2,
 		input: 100,
@@ -243,6 +244,41 @@ describe("App", () => {
 		expect(sessions.getByRole("table").textContent).toContain("code/app");
 		// Nothing skipped, so no callout.
 		expect(screen.queryByRole("status")).toBeNull();
+	});
+
+	it("shows each model's change against the previous window in the By model table, from the payload's own per-model figures", async () => {
+		// The same current days both times; only what alpha made before them differs.
+		const withBefore = (cost: number): UsagePayload => ({
+			...PAYLOAD,
+			previousByModel: [
+				{
+					provider: "p",
+					model: "alpha",
+					notionalCost: cost,
+					tokens: 400,
+					responses: 2,
+				},
+			],
+		});
+		const badge = async (payload: UsagePayload) => {
+			const view = render(
+				<App loadDay={neverLoadDay} save={noSave} load={async () => payload} />,
+			);
+			const models = await screen.findByRole("region", { name: "By model" });
+			const found = within(models).getByRole("img").getAttribute("aria-label");
+			view.unmount();
+			return found;
+		};
+		// alpha made $1.25 in this window: up 25% on $1.00, down 50% from $2.50, and new on nothing.
+		expect(await badge(withBefore(1))).toBe(
+			"up 25% versus the previous 2 days",
+		);
+		expect(await badge(withBefore(2.5))).toBe(
+			"down 50% versus the previous 2 days",
+		);
+		expect(await badge(PAYLOAD)).toBe(
+			"new, nothing before versus the previous 2 days",
+		);
 	});
 
 	/** What each link's target must hold, so a link can't land on the wrong (or an empty) section. */
@@ -986,6 +1022,7 @@ function payloadFor(window: WindowSelection, cost: number): UsagePayload {
 			},
 		],
 		previous: { notionalCost: cost / 2, tokens: 10, responses: 1 },
+		previousByModel: [],
 		efficiency: {
 			responses: 1,
 			input: 10,

@@ -67,6 +67,26 @@ describe("TrendBadge", () => {
 	});
 });
 
+describe("TrendBadge compact", () => {
+	it("is the arrow and figure alone, in line, still naming what it compares against to assistive tech", () => {
+		render(
+			<TrendBadge
+				compact
+				trend={{ direction: "down", percent: -12, tone: "good" }}
+				comparedTo="previous 7 days"
+			/>,
+		);
+		const badge = screen.getByRole("img");
+		expect(badge.textContent).toBe("▼ 12%");
+		expect(badge.getAttribute("aria-label")).toBe(
+			"down 12% versus the previous 7 days",
+		);
+		expect(badge.style.display).toBe("inline");
+		expect(badge.style.marginTop).toBe("");
+		expect(badge.style.color).toBe("var(--color-success)");
+	});
+});
+
 describe("SectionHeader", () => {
 	it("renders the title alone when there's no caption", () => {
 		render(<SectionHeader title="By Model" />);

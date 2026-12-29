@@ -128,6 +128,24 @@ export const FULL_PAYLOAD: UsagePayload = {
 		day("2026-09-03", [{ model: "claude-opus-4-5", cost: 4, tokens: 1500 }]),
 	],
 	previous: { notionalCost: 5, tokens: 2000, responses: 10 },
+	// One model that rose (opus-4-5), one that fell (opus-4-1), one with no
+	// cost in either window (the unpriced one, a dash), so the By model table draws each kind.
+	previousByModel: [
+		{
+			provider: "p",
+			model: "claude-opus-4-1",
+			notionalCost: 3,
+			tokens: 900,
+			responses: 4,
+		},
+		{
+			provider: "p",
+			model: "claude-opus-4-5",
+			notionalCost: 2,
+			tokens: 1100,
+			responses: 6,
+		},
+	],
 	efficiency: {
 		responses: 10,
 		input: 1000,

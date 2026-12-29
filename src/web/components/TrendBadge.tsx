@@ -12,10 +12,16 @@ export const TONE_COLOR: Record<TrendTone, string> = {
 export function TrendBadge({
 	trend,
 	comparedTo,
+	compact = false,
 }: {
 	trend: Trend;
 	/** What the figure is compared against, e.g. "previous 30 days". */
 	comparedTo: string;
+	/**
+	 * For a table cell under a "vs previous" heading: the arrow and figure alone, in line. The
+	 * spoken label still names what it is compared against.
+	 */
+	compact?: boolean;
 }) {
 	const described = describeTrend(trend);
 	if (!described) return null;
@@ -24,14 +30,14 @@ export function TrendBadge({
 			role="img"
 			aria-label={`${described.words} versus the ${comparedTo}`}
 			style={{
-				display: "block",
-				marginTop: "0.375rem",
+				display: compact ? "inline" : "block",
+				marginTop: compact ? undefined : "0.375rem",
 				fontSize: "0.75rem",
 				fontWeight: trend.tone === "alert" ? 700 : 500,
 				color: TONE_COLOR[trend.tone],
 			}}
 		>
-			{described.text} vs {comparedTo}
+			{compact ? described.text : `${described.text} vs ${comparedTo}`}
 		</span>
 	);
 }

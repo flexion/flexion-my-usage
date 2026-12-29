@@ -110,6 +110,15 @@ export function periodTotals(days: DayBucket[]): PeriodTotals {
 	);
 }
 
+/**
+ * One model's cost, tokens and responses over the previous window (myusage-gow.40): what the By
+ * Model table compares each row against. Only models with a response in that window are listed.
+ */
+export interface PreviousModelTotals extends PeriodTotals {
+	provider: string;
+	model: string;
+}
+
 /** How many times one tool was called in the window: its name, never anything sent to it. */
 export interface ToolCount {
 	tool: string;
@@ -351,6 +360,11 @@ export interface UsagePayload {
 	 * per-day average (the total over the window's day count) as a dashed reference line.
 	 */
 	previous: PeriodTotals;
+	/**
+	 * The same previous window's figures per model (myusage-gow.40), from the same pass: the By
+	 * Model table's change column. Their cost, tokens and responses add up to `previous`.
+	 */
+	previousByModel: PreviousModelTotals[];
 	/** The window's token mix, for the Efficiency section (myusage-gow.4). */
 	efficiency: TokenMix;
 	/** Which named skills ran in the window and what they cost (myusage-gow.14). */

@@ -9,7 +9,12 @@ import {
 } from "@testing-library/react";
 import { StrictMode, useState } from "react";
 import { afterEach, describe, expect, it } from "vitest";
-import type { DayBucket, ModelTotals } from "../../usage-payload";
+import type {
+	DayBucket,
+	ModelTotals,
+	PreviousModelTotals,
+} from "../../usage-payload";
+import { expectNoAxeViolations } from "../a11y.fixtures.js";
 import { WINDOW as FIVE_DAYS } from "../lib/modelSeries.fixtures.js";
 import { type ModelRow, modelLabeler, rankModels } from "../lib/modelStacks";
 import { neverLoadDay } from "../loadDay.fixtures.js";
@@ -44,13 +49,21 @@ const label = (key: string) => key.replace(/^p\//, "");
 // Deliberately not the app's default window label, so a hard-coded label cannot pass.
 const WINDOW = "Last 7 days";
 
-function section(models: ModelRow[], labelFor = label, days: DayBucket[] = []) {
+function section(
+	models: ModelRow[],
+	labelFor = label,
+	days: DayBucket[] = [],
+	previous: PreviousModelTotals[] = [],
+	previousDays = 7,
+) {
 	return render(
 		<ModelTableSection
 			days={days}
 			models={models}
 			labelFor={labelFor}
 			windowLabel={WINDOW}
+			previous={previous}
+			previousDays={previousDays}
 		/>,
 	);
 }
@@ -58,8 +71,8 @@ function section(models: ModelRow[], labelFor = label, days: DayBucket[] = []) {
 /** The By Model table: the first, ahead of the data table an open model drawer carries. */
 const modelTable = () => screen.getAllByRole("table")[0] as HTMLElement;
 
-/** Each row's cells' text, header row first: [Model, Responses, Tokens, Notional cost, Share]. */
-const table = () =>
+/** Each row's cells' text, header row first, in every column: the sixth is "vs previous". */
+const allCells = () =>
 	within(modelTable())
 		.getAllByRole("row")
 		.map((r) =>
@@ -67,6 +80,12 @@ const table = () =>
 				.getAllByRole(r.querySelector("th") ? "columnheader" : "cell")
 				.map((c) => c.textContent ?? ""),
 		);
+
+/**
+ * Each row's figure cells, header row first: [Model, Responses, Tokens, Notional cost, Share].
+ * The "vs previous" column is read on its own (see "the vs previous column").
+ */
+const table = () => allCells().map((cells) => cells.slice(0, 5));
 
 const bodyLabels = () =>
 	table()
@@ -370,6 +389,8 @@ describe("ModelTableSection", () => {
 				models={models(1, 9)}
 				labelFor={label}
 				windowLabel={WINDOW}
+				previous={[]}
+				previousDays={5}
 			/>,
 		);
 		const labels = bodyLabels();
@@ -512,6 +533,256 @@ describe("ModelTableSection", () => {
 	});
 });
 
+// The "vs previous" column (myusage-gow.40): each model's and each family's change in the measure
+// the table is ranked by, against the window of the same length just before. The verdict is the
+// KPI tiles' own (lib/trend.ts, lib/modelChange.ts); this is what the table shows of it.
+describe("the vs previous column", () => {
+	const earlier = (
+		model: string,
+		notionalCost: number,
+		tokens = 0,
+		responses = 1,
+		provider = "p",
+	): PreviousModelTotals => ({
+		provider,
+		model,
+		notionalCost,
+		tokens,
+		responses,
+	});
+
+	/** The sixth cell of each body row, by the row's label. */
+	const changes = () =>
+		Object.fromEntries(
+			allCells()
+				.slice(1)
+				.map((cells) => [cells[0], cells[5]]),
+		);
+
+	/** The badge in the table's row for `name`. */
+	const badgeIn = (name: string) => {
+		const tr = within(modelTable())
+			.getAllByRole("row")
+			.find((r) => r.querySelector("td")?.textContent?.startsWith(name));
+		return within(tr as HTMLElement).getByRole("img");
+	};
+
+	it("heads the column 'vs previous' and names the measure being compared", () => {
+		section([row("claude-opus-4-1", 3, 100)]);
+		expect(allCells()[0]?.[5]).toBe("vs previous (cost)");
+		rankBy("Tokens");
+		expect(allCells()[0]?.[5]).toBe("vs previous (tokens)");
+		rankBy("Responses");
+		expect(allCells()[0]?.[5]).toBe("vs previous (responses)");
+	});
+
+	it("says up, down, flat and new, each with its arrow and words and a spoken label naming the window", () => {
+		section(
+			[
+				row("claude-opus-4-1", 15, 0),
+				row("claude-haiku-4-5", 5, 0),
+				row("claude-sonnet-4-5", 10.2, 0),
+				row("claude-fable-9", 8, 0),
+			],
+			label,
+			[],
+			[
+				earlier("claude-opus-4-1", 10),
+				earlier("claude-haiku-4-5", 10),
+				earlier("claude-sonnet-4-5", 10),
+			],
+			30,
+		);
+		expect(changes()).toEqual({
+			"claude-opus-4-1": "▲ 50%",
+			"claude-haiku-4-5": "▼ 50%",
+			"claude-sonnet-4-5": "● flat",
+			"claude-fable-9": "● new",
+		});
+		const spoken = (name: string) => badgeIn(name).getAttribute("aria-label");
+		expect(spoken("claude-opus-4-1")).toBe(
+			"up 50% versus the previous 30 days",
+		);
+		expect(spoken("claude-haiku-4-5")).toBe(
+			"down 50% versus the previous 30 days",
+		);
+		expect(spoken("claude-sonnet-4-5")).toBe(
+			"flat versus the previous 30 days",
+		);
+		expect(spoken("claude-fable-9")).toBe(
+			"new, nothing before versus the previous 30 days",
+		);
+	});
+
+	it("names a one-day window the previous day", () => {
+		section(
+			[row("claude-opus-4-1", 15, 0)],
+			label,
+			[],
+			[earlier("claude-opus-4-1", 10)],
+			1,
+		);
+		expect(badgeIn("claude-opus-4-1").getAttribute("aria-label")).toBe(
+			"up 50% versus the previous day",
+		);
+	});
+
+	it("flags a rise in cost with the warning colour and a fall as good news, the words carrying it too", () => {
+		section(
+			[row("claude-opus-4-1", 15, 0), row("claude-haiku-4-5", 5, 0)],
+			label,
+			[],
+			[earlier("claude-opus-4-1", 10), earlier("claude-haiku-4-5", 10)],
+		);
+		expect(badgeIn("claude-opus-4-1").style.color).toBe("var(--color-warning)");
+		expect(badgeIn("claude-opus-4-1").style.fontWeight).toBe("700");
+		expect(badgeIn("claude-haiku-4-5").style.color).toBe(
+			"var(--color-success)",
+		);
+		expect(badgeIn("claude-haiku-4-5").textContent).toContain("▼");
+	});
+
+	it("shows nothing but a dash where the measure was nothing in both windows", () => {
+		// An unpriced model costs $0 in both windows: there is no cost change to tell.
+		section(
+			[row("claude-mystery-1", 0, 10, 0, 10), row("claude-paid-1", 2, 0)],
+			label,
+			[],
+			[earlier("claude-mystery-1", 0, 4), earlier("claude-paid-1", 2)],
+		);
+		expect(changes()["claude-mystery-1"]).toBe("-");
+		expect(within(modelTable()).getAllByRole("img")).toHaveLength(1);
+	});
+
+	it("calls a cost under a cent from nothing flat, as the Notional Cost tile does", () => {
+		section([row("claude-trace-1", 0.004, 5)]);
+		expect(changes()["claude-trace-1"]).toBe("● flat");
+	});
+
+	it("a family row compares the sum of its versions in both windows, and each version compares itself", () => {
+		// Now: 4-5 is $4 and 4 is $1, $5 together. Before: $2 and $2, and a version the window no
+		// longer lists ($1) - $5 in all. So the family is flat while its versions move opposite ways.
+		section(
+			[
+				row("claude-sonnet-4-5", 4, 0),
+				row("claude-sonnet-4", 1, 0),
+				row("claude-opus-4-1", 3, 0),
+			],
+			label,
+			[],
+			[
+				earlier("claude-sonnet-4-5", 2),
+				earlier("claude-sonnet-4", 2),
+				earlier("claude-sonnet-3-7", 1),
+				earlier("claude-opus-4-1", 6),
+			],
+		);
+		expect(changes()).toEqual({
+			"Claude Sonnet": "● flat",
+			"claude-opus-4-1": "▼ 50%",
+		});
+		fireEvent.click(familyButton("Claude Sonnet"));
+		expect(changes()).toEqual({
+			"Claude Sonnet": "● flat",
+			"claude-sonnet-4-5": "▲ 100%",
+			"claude-sonnet-4": "▼ 50%",
+			"claude-opus-4-1": "▼ 50%",
+		});
+	});
+
+	it("a family with no version before it is new, whatever its versions' own history", () => {
+		section(
+			[row("claude-sonnet-4-5", 4, 0), row("claude-sonnet-4", 1, 0)],
+			label,
+			[],
+			[earlier("claude-opus-4-1", 9)],
+		);
+		expect(changes()).toEqual({ "Claude Sonnet": "● new" });
+		fireEvent.click(familyButton("Claude Sonnet"));
+		expect(changes()).toMatchObject({
+			"claude-sonnet-4-5": "● new",
+			"claude-sonnet-4": "● new",
+		});
+	});
+
+	it("keeps one model under two providers apart", () => {
+		const model = "claude-sonnet-4-5";
+		const models = [
+			{ ...row(model, 10, 0), key: `a/${model}`, provider: "a" },
+			{ ...row(model, 10, 0), key: `b/${model}`, provider: "b" },
+		];
+		section(
+			models,
+			(key) => key,
+			[],
+			[earlier(model, 5, 0, 1, "a"), earlier(model, 20, 0, 1, "b")],
+		);
+		// Together $20 against $25; apart, a doubled and b halved.
+		expect(changes()).toEqual({ "Claude Sonnet": "▼ 20%" });
+		fireEvent.click(familyButton("Claude Sonnet"));
+		expect(changes()).toMatchObject({
+			[`a/${model}`]: "▲ 100%",
+			[`b/${model}`]: "▼ 50%",
+		});
+	});
+
+	it("switching Rank by changes the measure compared: cost up, tokens down, responses flat", () => {
+		section(
+			[row("claude-opus-4-1", 15, 500, 0, 10)],
+			label,
+			[],
+			[earlier("claude-opus-4-1", 10, 1_000, 10)],
+		);
+		expect(changes()["claude-opus-4-1"]).toBe("▲ 50%");
+		rankBy("Tokens");
+		expect(changes()["claude-opus-4-1"]).toBe("▼ 50%");
+		// Tokens are not the thing flagged, so a fall is not good news and a rise would not alert.
+		expect(badgeIn("claude-opus-4-1").style.color).toBe(
+			"var(--color-text-muted)",
+		);
+		rankBy("Responses");
+		expect(changes()["claude-opus-4-1"]).toBe("● flat");
+		rankBy("Cost");
+		expect(changes()["claude-opus-4-1"]).toBe("▲ 50%");
+	});
+
+	it("would fail if faked: the same current window against different previous figures reads differently on the same row", () => {
+		const models = [row("claude-opus-4-1", 15, 0)];
+		const first = section(models, label, [], [earlier("claude-opus-4-1", 10)]);
+		expect(changes()["claude-opus-4-1"]).toBe("▲ 50%");
+		first.unmount();
+		section(models, label, [], [earlier("claude-opus-4-1", 30)]);
+		expect(changes()["claude-opus-4-1"]).toBe("▼ 50%");
+		cleanup();
+		section(models, label, [], []);
+		expect(changes()["claude-opus-4-1"]).toBe("● new");
+	});
+
+	it("has no accessibility violations with every kind of change showing", async () => {
+		const { container } = section(
+			[
+				row("claude-sonnet-4-5", 4, 100),
+				row("claude-sonnet-4", 1, 50),
+				row("claude-haiku-4-5", 1, 0),
+				row("claude-opus-4-1", 2, 0),
+				row("claude-fable-9", 8, 0),
+				row("claude-mystery-1", 0, 10, 0, 10),
+			],
+			label,
+			[],
+			[
+				earlier("claude-sonnet-4-5", 1),
+				earlier("claude-sonnet-4", 1),
+				earlier("claude-haiku-4-5", 5),
+				earlier("claude-opus-4-1", 2),
+				earlier("claude-mystery-1", 0, 4),
+			],
+		);
+		fireEvent.click(familyButton("Claude Sonnet"));
+		await expectNoAxeViolations(container);
+	});
+});
+
 /** The By Model table with a button that opens a day's drawer beside it, as the page has both. */
 function TableAndDay() {
 	const [day, setDay] = useState<DayBucket | null>(null);
@@ -522,6 +793,8 @@ function TableAndDay() {
 				models={rankModels(FIVE_DAYS)}
 				labelFor={modelLabeler(FIVE_DAYS)}
 				windowLabel="Last 5 days"
+				previous={[]}
+				previousDays={5}
 			/>
 			<button type="button" onClick={() => setDay(FIVE_DAYS[2] as DayBucket)}>
 				Open day
@@ -555,6 +828,8 @@ describe("the model drawer", () => {
 				models={rankModels(window)}
 				labelFor={modelLabeler(window)}
 				windowLabel="Last 5 days"
+				previous={[]}
+				previousDays={5}
 			/>,
 		);
 
@@ -837,6 +1112,8 @@ describe("the model drawer", () => {
 					models={rankModels(window)}
 					labelFor={modelLabeler(window)}
 					windowLabel="Last 5 days"
+					previous={[]}
+					previousDays={5}
 				/>,
 			);
 		show(withoutOpus);
@@ -862,6 +1139,8 @@ describe("the model drawer", () => {
 					models={rankModels(days)}
 					labelFor={modelLabeler(days)}
 					windowLabel="Last 5 days"
+					previous={[]}
+					previousDays={5}
 				/>
 			</StrictMode>,
 		);

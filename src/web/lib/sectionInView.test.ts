@@ -1,5 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { markedSection, sectionFromHash } from "./sectionInView";
+import {
+	createLandingLatch,
+	isPlainActivation,
+	markedSection,
+	sectionFromHash,
+} from "./sectionInView";
 
 const ORDER = ["overview", "daily-cost", "by-model", "export"];
 
@@ -77,5 +82,52 @@ describe("sectionFromHash", () => {
 		expect(sectionFromHash(ORDER, "#footer")).toBeNull();
 		expect(sectionFromHash(ORDER, "#expor")).toBeNull();
 		expect(sectionFromHash(ORDER, "export")).toBeNull();
+	});
+});
+
+describe("createLandingLatch", () => {
+	it("gives the landing section to the first taker only, whatever the hash still says", () => {
+		const landing = createLandingLatch();
+		expect(landing.take(ORDER, "#export")).toBe("export");
+		expect(landing.take(ORDER, "#export")).toBeNull();
+		expect(landing.take(ORDER, "#by-model")).toBeNull();
+	});
+
+	it("spends the first take even when the hash names no section", () => {
+		const landing = createLandingLatch();
+		expect(landing.take(ORDER, "")).toBeNull();
+		expect(landing.take(ORDER, "#export")).toBeNull();
+	});
+
+	it("keeps each latch separate", () => {
+		expect(createLandingLatch().take(ORDER, "#export")).toBe("export");
+		expect(createLandingLatch().take(ORDER, "#export")).toBe("export");
+	});
+});
+
+describe("isPlainActivation", () => {
+	const plain = {
+		button: 0,
+		ctrlKey: false,
+		metaKey: false,
+		shiftKey: false,
+		altKey: false,
+		defaultPrevented: false,
+	};
+
+	it("follows a plain primary-button click, or the click an Enter makes", () => {
+		expect(isPlainActivation(plain)).toBe(true);
+	});
+
+	it.each([
+		["Ctrl", { ctrlKey: true }],
+		["Cmd", { metaKey: true }],
+		["Shift", { shiftKey: true }],
+		["Alt", { altKey: true }],
+		["a middle click", { button: 1 }],
+		["a right click", { button: 2 }],
+		["an already handled click", { defaultPrevented: true }],
+	])("does not follow %s", (_name, change) => {
+		expect(isPlainActivation({ ...plain, ...change })).toBe(false);
 	});
 });

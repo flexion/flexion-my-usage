@@ -55,3 +55,60 @@ export function sectionFromHash(
 	const id = hash.slice(1);
 	return order.find((section) => section === id) ?? null;
 }
+
+/**
+ * Holds the #hash the page opened on once per page load. The nav remounts whenever the dashboard
+ * does (a window or source change swaps in the loading skeleton), and the URL keeps its #hash
+ * through that, so a nav that read the hash on every mount would hold the landing section again
+ * after the reader had scrolled away from it and changed the window. The first mount takes the
+ * hash; every later one gets none.
+ */
+export interface LandingLatch {
+	take(order: readonly string[], hash: string): string | null;
+}
+
+/** A fresh latch: one per page load in the page (see SectionNav), one per test elsewhere. */
+export function createLandingLatch(): LandingLatch {
+	let taken = false;
+	return {
+		take(order, hash) {
+			if (taken) return null;
+			taken = true;
+			return sectionFromHash(order, hash);
+		},
+	};
+}
+
+/** What of a click matters to whether the browser scrolls this tab to the link's section. */
+export interface ClickFacts {
+	button: number;
+	ctrlKey: boolean;
+	metaKey: boolean;
+	shiftKey: boolean;
+	altKey: boolean;
+	defaultPrevented: boolean;
+}
+
+/**
+ * Whether a click on a section link is a plain activation, which the browser follows in the
+ * current tab. A modified or non-primary click opens the section elsewhere (a new tab or window,
+ * a download), and a click something else already handled goes nowhere here, so neither should
+ * move or hold the mark.
+ */
+export function isPlainActivation({
+	button,
+	ctrlKey,
+	metaKey,
+	shiftKey,
+	altKey,
+	defaultPrevented,
+}: ClickFacts): boolean {
+	return (
+		button === 0 &&
+		!ctrlKey &&
+		!metaKey &&
+		!shiftKey &&
+		!altKey &&
+		!defaultPrevented
+	);
+}

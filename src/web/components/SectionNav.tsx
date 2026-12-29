@@ -10,15 +10,21 @@
 // section at once, and so does the #hash the page opened on: the last sections can't be scrolled up
 // into the observer's strip, so the scroll alone would never mark them. That choice holds, whatever
 // the observer reports while the scroll settles, until the reader scrolls or presses a key
-// themselves; from then on the mark follows the observer again.
+// themselves; from then on the mark follows the observer again. The #hash is held once per page
+// load, by the first nav to mount; a modified or non-primary click (opening elsewhere) marks nothing.
 import { useEffect, useRef, useState } from "react";
 import {
+	createLandingLatch,
 	IN_VIEW_MARGIN,
+	isPlainActivation,
+	type LandingLatch,
 	markedSection,
 	type SectionObserverFactory,
-	sectionFromHash,
 } from "../lib/sectionInView";
 import { SECTIONS } from "../sections";
+
+/** Shared by every nav this page load mounts, so the landing #hash is held by the first only. */
+const PAGE_LOAD = createLandingLatch();
 
 const ORDER = SECTIONS.map(({ id }) => id);
 
@@ -27,16 +33,21 @@ const READER_INPUT = ["wheel", "touchstart", "keydown", "pointerdown"] as const;
 
 export function SectionNav({
 	observer: Observer = globalThis.IntersectionObserver,
+	landing = PAGE_LOAD,
 }: {
 	/**
 	 * The observer to watch the sections with: the browser's unless a test passes a fake (jsdom has
 	 * none). Where there is none the first link stays marked and the links still work.
 	 */
 	observer?: SectionObserverFactory | undefined;
+	/**
+	 * Who holds the #hash the page opened on: the page load's own latch unless a test passes one,
+	 * so a nav that remounts (the dashboard does, on a window or source change) does not hold the
+	 * same #hash a second time.
+	 */
+	landing?: LandingLatch | undefined;
 }) {
-	const [landedOn] = useState(() =>
-		sectionFromHash(ORDER, window.location.hash),
-	);
+	const [landedOn] = useState(() => landing.take(ORDER, window.location.hash));
 	const [marked, setMarked] = useState(landedOn ?? (ORDER[0] as string));
 	const chosen = useRef(landedOn);
 	const inView = useRef(new Set<string>());
@@ -94,7 +105,9 @@ export function SectionNav({
 					<a
 						key={id}
 						href={`#${id}`}
-						onClick={() => {
+						onClick={(event) => {
+							// A new-tab or download click leaves this page where it is.
+							if (!isPlainActivation(event)) return;
 							chosen.current = id;
 							setMarked(id);
 						}}

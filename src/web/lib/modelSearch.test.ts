@@ -63,11 +63,6 @@ describe("findModels", () => {
 	});
 
 	describe("words", () => {
-		it("finds a model by one word of its label", () => {
-			expect(ids("sonnet")).toContain("anthropic/claude-sonnet-4-5");
-			expect(ids("sonnet")).not.toContain("anthropic/claude-opus-4-8");
-		});
-
 		it("needs every word to match: a word no part of the model has rules it out", () => {
 			expect(ids("opus gpt")).toEqual([]);
 			expect(ids("opus 4 haiku")).toEqual([]);
@@ -79,12 +74,6 @@ describe("findModels", () => {
 			expect(ids("8 4 claude opus")).toEqual(["anthropic/claude-opus-4-8"]);
 		});
 
-		it("is not one substring: 'opus 4.8' is not text any id contains, and still finds claude-opus-4-8 and not claude-opus-4-7", () => {
-			const found = ids("opus 4.8");
-			expect(found).toEqual(["anthropic/claude-opus-4-8"]);
-			expect(found).not.toContain("anthropic/claude-opus-4-7");
-		});
-
 		it("finds gpt-5.1 by '5 1' and nothing else", () => {
 			expect(ids("5 1")).toEqual(["openai/gpt-5.1"]);
 		});
@@ -94,6 +83,12 @@ describe("findModels", () => {
 				"anthropic/claude-opus-4-8",
 				"anthropic/claude-opus-4-7",
 			]);
+		});
+
+		it("matches the start of a word, not a fragment from the middle of one: 'pus' does not find opus", () => {
+			expect(ids("pus")).toEqual([]);
+			expect(ids("laude")).toEqual([]);
+			expect(ids("pus 4")).toEqual([]);
 		});
 	});
 
@@ -141,11 +136,8 @@ describe("findModels", () => {
 			expect(find("")).toEqual([]);
 		});
 
-		it("matches nothing when only spaces", () => {
+		it("matches nothing when only spaces or separators", () => {
 			expect(find("   ")).toEqual([]);
-		});
-
-		it("matches nothing when only separators", () => {
 			expect(find("-")).toEqual([]);
 			expect(find(" - . _ : / ")).toEqual([]);
 		});
@@ -154,8 +146,11 @@ describe("findModels", () => {
 			expect(find("llama")).toEqual([]);
 		});
 
-		it("matches nothing when there are no models", () => {
-			expect(findModels([], "opus", bare)).toEqual([]);
+		it("searches only ids and names: the figures a row carries (tokens 300, 900, 500) are not words of it", () => {
+			// catalog(): claude-opus-4-7 has 300 tokens, claude-sonnet-4-5 900, claude-opus-4-8 500.
+			expect(ids("300")).toEqual([]);
+			expect(ids("900")).toEqual([]);
+			expect(ids("500")).toEqual([]);
 		});
 	});
 

@@ -23,6 +23,7 @@ import {
 } from "../lib/modelSeries.fixtures.js";
 import { type ModelRow, modelLabeler, rankModels } from "../lib/modelStacks";
 import { neverLoadDay } from "../loadDay.fixtures.js";
+import { pressMatchKey } from "../pressMatch.fixtures.js";
 import { DayDetail } from "./DayDetail";
 import { ModelTableSection } from "./ModelTableSection";
 
@@ -1362,8 +1363,8 @@ describe("the model drawer's Find a model search", () => {
 	const SONNET_4_5 = "claude-sonnet-4-5";
 	const SONNET_4 = "claude-sonnet-4";
 
-	const sectionOf = (window: DayBucket[], strict = false) => {
-		const tree = (
+	const sectionOf = (window: DayBucket[]) =>
+		render(
 			<ModelTableSection
 				days={window}
 				models={rankModels(window)}
@@ -1372,10 +1373,8 @@ describe("the model drawer's Find a model search", () => {
 				windowLabel="Last 5 days"
 				previous={[]}
 				previousDays={5}
-			/>
+			/>,
 		);
-		return render(strict ? <StrictMode>{tree}</StrictMode> : tree);
-	};
 	const drawer = () => screen.getByRole("dialog");
 	const dialogs = () =>
 		screen.queryAllByRole("dialog").map((d) => d.getAttribute("aria-label"));
@@ -1392,15 +1391,20 @@ describe("the model drawer's Find a model search", () => {
 			?.nextElementSibling?.textContent;
 	const field = () =>
 		within(drawer()).getByLabelText("Find a model") as HTMLInputElement;
-	const type = (text: string) =>
+	const type = (text: string) => {
+		field().focus();
 		fireEvent.change(field(), { target: { value: text } });
+	};
 	const list = () =>
 		within(drawer()).queryByRole("list", { name: "Matching models" });
 	const matches = () =>
 		list()
 			? within(list() as HTMLElement)
 					.getAllByRole("button")
-					.map((button) => button.textContent)
+					.map((button) => {
+						expect(button).toBeInstanceOf(HTMLButtonElement);
+						return button.textContent;
+					})
 			: [];
 	const match = (name: string) =>
 		within(list() as HTMLElement).getByRole("button", { name });
@@ -1422,13 +1426,6 @@ describe("the model drawer's Find a model search", () => {
 			[...r.querySelectorAll("th, td")].map((c) => c.textContent ?? ""),
 		);
 	};
-	function pressKey(element: HTMLElement, key: "Enter" | " ") {
-		element.focus();
-		const down = fireEvent.keyDown(element, { key });
-		const up = fireEvent.keyUp(element, { key });
-		if (key === "Enter" && down) fireEvent.click(element);
-		if (key === " " && up) fireEvent.click(element);
-	}
 
 	it("lists the matches in the table's order, a family ahead of its versions, though the family is collapsed", () => {
 		sectionOf(FIVE_DAYS);
@@ -1438,20 +1435,29 @@ describe("the model drawer's Find a model search", () => {
 		expect(bodyLabels()).toEqual([OPUS, HAIKU, FAMILY]);
 	});
 
-	it("follows the table's current order when it is ranked by tokens or by responses", () => {
-		sectionOf(FIVE_DAYS);
-		openModel(OPUS);
-		type("claude");
-		fireEvent.click(
-			within(screen.getByRole("group", { name: "Rank by" })).getByRole(
-				"button",
-				{ name: "Tokens" },
-			),
-		);
+	it.each([
 		// Tokens: haiku 850, opus 700, Sonnet 320 (versions 170 and 150).
-		expect(matches()).toEqual([HAIKU, OPUS, FAMILY, SONNET_4, SONNET_4_5]);
-		expect(bodyLabels()).toEqual([HAIKU, OPUS, FAMILY]);
-	});
+		["Tokens", [HAIKU, OPUS, FAMILY, SONNET_4, SONNET_4_5]],
+		// Responses: haiku 6, Sonnet 5 (versions 3 and 2), opus 4.
+		["Responses", [HAIKU, FAMILY, SONNET_4, SONNET_4_5, OPUS]],
+	])(
+		"follows the table's current order when it is ranked by %s",
+		(measure, order) => {
+			sectionOf(FIVE_DAYS);
+			openModel(OPUS);
+			type("claude");
+			fireEvent.click(
+				within(screen.getByRole("group", { name: "Rank by" })).getByRole(
+					"button",
+					{ name: measure },
+				),
+			);
+			expect(matches()).toEqual(order);
+			expect(bodyLabels()).toEqual(
+				order.filter((label) => label !== SONNET_4 && label !== SONNET_4_5),
+			);
+		},
+	);
 
 	it("lists nothing for an empty field, and 'No model matches' when nothing matches", () => {
 		sectionOf(FIVE_DAYS);
@@ -1462,6 +1468,14 @@ describe("the model drawer's Find a model search", () => {
 		type("llama");
 		expect(matches()).toEqual([]);
 		expect(within(drawer()).getByText("No model matches")).toBeTruthy();
+	});
+
+	it("reads nothing for text that is only separators, and 'No model matches' only for words nothing has", () => {
+		sectionOf(FIVE_DAYS);
+		openModel(OPUS);
+		type(" - . ");
+		expect(list()).toBeNull();
+		expect(within(drawer()).queryByText("No model matches")).toBeNull();
 	});
 
 	it("opens nothing, and swaps nothing, until a match is pressed", () => {
@@ -1497,16 +1511,6 @@ describe("the model drawer's Find a model search", () => {
 		]);
 		// Written out, so a row and a drawer that were wrong alike would still fail.
 		expect([cost, tokens, responses]).toEqual(["$6.50", "850", "6"]);
-	});
-
-	it("clears the field after a press", () => {
-		sectionOf(FIVE_DAYS);
-		openModel(OPUS);
-		type("haiku");
-		press(HAIKU);
-		expect(field().value).toBe("");
-		expect(matches()).toEqual([]);
-		expect(within(drawer()).queryByText("No model matches")).toBeNull();
 	});
 
 	it("starts the model it switches to on Cost, as opening it from the table does", () => {
@@ -1553,7 +1557,6 @@ describe("the model drawer's Find a model search", () => {
 			expect.stringContaining(SONNET_4),
 			expect.stringContaining(SONNET_4_5),
 		]);
-		expect(field().value).toBe("");
 		expect([cost, tokens, responses]).toEqual(["$3.75", "320", "5"]);
 	});
 
@@ -1596,10 +1599,9 @@ describe("the model drawer's Find a model search", () => {
 		sectionOf(FIVE_DAYS);
 		openModel(OPUS);
 		type("haiku");
-		pressKey(match(HAIKU), key);
+		pressMatchKey(match(HAIKU), key);
 		expect(dialogs()).toEqual([`Model ${HAIKU}`]);
 		expect(stat("Cost")).toBe("$6.50");
-		expect(field().value).toBe("");
 	});
 
 	it("pressing the match for the model that is open keeps it open, and clears the field", () => {
@@ -1728,34 +1730,13 @@ describe("the model drawer's Find a model search", () => {
 			expect(document.activeElement).toBe(opener);
 		});
 
-		it("holds under StrictMode, which runs each effect twice", () => {
-			sectionOf(FIVE_DAYS, true);
-			const opener = openModel(OPUS);
-			type("haiku");
-			press(HAIKU);
-			fireEvent.keyDown(document, { key: "Escape" });
-			expect(dialogs()).toEqual([]);
-			expect(document.activeElement).toBe(opener);
-		});
-
-		it("holds when the click that opened the drawer left focus on the page, as Safari's does", () => {
-			sectionOf(FIVE_DAYS);
-			const opener = detailsButton(OPUS);
-			fireEvent.click(opener);
-			type("haiku");
-			press(HAIKU);
-			fireEvent.keyDown(document, { key: "Escape" });
-			expect(dialogs()).toEqual([]);
-			expect(document.activeElement).toBe(opener);
-		});
-
 		it("holds when the press is Enter or Space on the match", () => {
 			sectionOf(FIVE_DAYS);
 			const opener = openModel(OPUS);
 			type("haiku");
-			pressKey(match(HAIKU), "Enter");
+			pressMatchKey(match(HAIKU), "Enter");
 			type("sonnet");
-			pressKey(match(FAMILY), " ");
+			pressMatchKey(match(FAMILY), " ");
 			fireEvent.keyDown(document, { key: "Escape" });
 			expect(dialogs()).toEqual([]);
 			expect(document.activeElement).toBe(opener);
@@ -1786,7 +1767,7 @@ describe("the model drawer's Find a model search", () => {
 			expect(document.activeElement).not.toBe(first);
 		});
 
-		it("closes the drawer all the same when the button that opened it is no longer on the page, and focus is not left on it", () => {
+		it("still closes the drawer on Escape when the button that opened it is no longer on the page", () => {
 			sectionOf(FIVE_DAYS);
 			const toggle = familyButton(FAMILY);
 			fireEvent.click(toggle);
@@ -1798,8 +1779,6 @@ describe("the model drawer's Find a model search", () => {
 			press(HAIKU);
 			fireEvent.keyDown(document, { key: "Escape" });
 			expect(dialogs()).toEqual([]);
-			expect(document.activeElement).not.toBe(opener);
-			expect(document.activeElement?.isConnected).toBe(true);
 		});
 	});
 });

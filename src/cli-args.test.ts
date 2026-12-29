@@ -324,7 +324,6 @@ describe("USAGE", () => {
 		expect(USAGE).toContain(
 			"Scans your local opencode, Claude Code and Codex CLI usage, works out a notional\ncost, and serves a dashboard from a local server (bound to 127.0.0.1 only), opened in\nyour default browser. Press Ctrl+C to stop.\n",
 		);
-		expect(USAGE).not.toContain("Scans your local opencode usage");
 		expect(USAGE).toContain("Ctrl+C");
 		expect(USAGE.endsWith("\n")).toBe(true);
 	});

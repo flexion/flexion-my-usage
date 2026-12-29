@@ -1244,8 +1244,10 @@ describe("runCli: no data", () => {
 			"serve 0",
 			`open ${SERVER_URL}`,
 		]);
-		expect(r.stdout).toContain(
-			"my-usage: 0 responses in the last 30 days (0 scanned in total)",
+		// Exactly the summary and the serving line: no pre-1.3.16 note when nothing was read.
+		expect(r.stdout).toBe(
+			"my-usage: 0 responses in the last 30 days (0 scanned in total)\n" +
+				`Serving at ${SERVER_URL} - press Ctrl+C to stop.\n`,
 		);
 		// Still a full, zero-filled window: the page draws an empty chart, not an error.
 		expect(servedPayload(r).days).toHaveLength(30);
@@ -1293,7 +1295,17 @@ describe("runCli: the pre-1.3.16 note (myusage-gow.44)", () => {
 				NOTE +
 				`Serving at ${SERVER_URL} - press Ctrl+C to stop.\n`,
 		);
-		expect(noteCount(r.stdout)).toBe(1);
+	});
+
+	it("counts an opencode response outside the window, so the note is printed once", async () => {
+		const old = from("opencode", "o-old");
+		old.timestamp = new Date(Date.now() - 60 * 24 * 60 * 60 * 1000);
+		const r = await runWith([from("claude", "c1"), old]);
+		expect(r.stdout).toBe(
+			"my-usage: 1 responses in the last 30 days (2 scanned in total)\n" +
+				NOTE +
+				`Serving at ${SERVER_URL} - press Ctrl+C to stop.\n`,
+		);
 	});
 
 	it("adding one opencode response to the same run flips the note from absent to present", async () => {
@@ -1305,16 +1317,6 @@ describe("runCli: the pre-1.3.16 note (myusage-gow.44)", () => {
 		]);
 		expect(noteCount(without.stdout)).toBe(0);
 		expect(noteCount(withOne.stdout)).toBe(1);
-	});
-
-	it("a run that found nothing prints the no-data hint and no note", async () => {
-		const r = record({ discover: async () => [] });
-		expect(await runCli([], r.deps)).toBe(EXIT_OK);
-		expect(r.stderr).toContain("my-usage: no usage data found");
-		expect(r.stdout).toBe(
-			"my-usage: 0 responses in the last 30 days (0 scanned in total)\n" +
-				`Serving at ${SERVER_URL} - press Ctrl+C to stop.\n`,
-		);
 	});
 });
 

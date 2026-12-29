@@ -117,7 +117,7 @@ If no usage data is found at all, you get a hint on stderr and an empty dashboar
 
 ## Exit codes
 
-- `0` - ran fine. Covers no opencode database being found at all, every discovered database reading successfully, and a partial failure where some databases read fine while others were skipped with a warning.
+- `0` - ran fine. Covers no usage data being found for any source, every discovered database reading successfully, and a partial failure where some databases read fine while others were skipped with a warning.
 - `1` - failed, for one of three reasons: a genuine error before any database was even read (a broken `OPENCODE_DB` override, an unsupported Node version, a checkout that skipped `yarn build` so there's no page to serve, ...); every discovered database failing to read, leaving nothing to render; or a failure late in the run, after the databases were already read and priced - most commonly the chosen `--port` already being in use.
 - `2` - called wrong: an unrecognized flag or similar command-line mistake; see `--help`.
 

@@ -1,7 +1,14 @@
 // @vitest-environment jsdom
-import { cleanup, render, screen, within } from "@testing-library/react";
-import { afterEach, describe, expect, it } from "vitest";
+import {
+	cleanup,
+	fireEvent,
+	render,
+	screen,
+	within,
+} from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import type { SkillsUsage, SkillTotals } from "../../usage-payload";
+import { expectNoAxeViolations } from "../a11y.fixtures.js";
 import { SkillsSection } from "./SkillsSection";
 
 afterEach(cleanup);
@@ -27,7 +34,7 @@ const renderSection = (skills: SkillsUsage, totalResponses?: number) =>
 const section = () => screen.getByRole("region", { name: "Skills" });
 
 describe("SkillsSection", () => {
-	it("lists each skill with its invocations, responses and notional cost, in the order given", () => {
+	it("lists each skill with its invocations, responses and notional cost, largest cost first", () => {
 		renderSection({
 			reportingResponses: 100,
 			bySkill: [
@@ -148,5 +155,381 @@ describe("SkillsSection", () => {
 		).toEqual(["lonely", "1", "0", "$0.00"]);
 		expect(section().textContent).toContain("0 of 3 responses (0.0%)");
 		expect(section().textContent).not.toContain("No skills ran");
+	});
+});
+
+// Skills that share a namespace (myusage-gow.34): two or more `ns:skill` names collapse into one
+// `ns:*` row that expands. Fixtures here are this section's own, as the route sends them: every
+// skill on its own row, largest notional cost first.
+describe("SkillsSection, grouped by namespace", () => {
+	const GROUPED: SkillsUsage = {
+		reportingResponses: 100,
+		bySkill: [
+			skill({ skill: "pdf", invocations: 3, responses: 12, notionalCost: 4.5 }),
+			skill({
+				skill: "plugin:review",
+				invocations: 2,
+				responses: 6,
+				notionalCost: 2.5,
+			}),
+			skill({
+				skill: "plugin:lint",
+				invocations: 1,
+				responses: 3,
+				notionalCost: 2,
+			}),
+			skill({
+				skill: "other:a",
+				invocations: 1,
+				responses: 2,
+				notionalCost: 0.75,
+			}),
+			skill({
+				skill: "plugin:fmt",
+				invocations: 4,
+				responses: 1,
+				notionalCost: 0.5,
+			}),
+			skill({
+				skill: "lonely",
+				invocations: 2,
+				responses: 0,
+				notionalCost: 0.4,
+			}),
+			skill({
+				skill: "other:b",
+				invocations: 1,
+				responses: 1,
+				notionalCost: 0.25,
+			}),
+		],
+	};
+
+	/** Each body row's cells, as text. */
+	const bodyRows = () =>
+		screen
+			.getAllByRole("row")
+			.slice(1)
+			.map((row) =>
+				within(row)
+					.getAllByRole("cell")
+					.map((cell) => cell.textContent ?? ""),
+			);
+	/** The three figures of each body row: invocations, responses, notional cost. */
+	const figures = () => bodyRows().map((cells) => cells.slice(1));
+	const groupButton = (prefix: string) =>
+		screen.getByRole("button", { name: new RegExp(`^${prefix}:\\*`) });
+
+	it("collapses skills sharing a namespace into one row with the count and the summed figures, ranked by that sum", () => {
+		renderSection(GROUPED);
+		expect(figures()).toEqual([
+			["7", "10", "$5.00"],
+			["3", "12", "$4.50"],
+			["2", "3", "$1.00"],
+			["2", "0", "$0.40"],
+		]);
+		const rows = bodyRows();
+		expect(rows[0]?.[0]).toContain("plugin:*");
+		expect(rows[0]?.[0]).toContain("3 skills");
+		expect(rows[1]?.[0]).toBe("pdf");
+		expect(rows[2]?.[0]).toContain("other:*");
+		expect(rows[2]?.[0]).toContain("2 skills");
+		expect(rows[3]?.[0]).toBe("lonely");
+		expect(screen.queryByRole("cell", { name: "plugin:review" })).toBeNull();
+	});
+
+	it("starts collapsed, with a native button that carries aria-expanded", () => {
+		renderSection(GROUPED);
+		for (const prefix of ["plugin", "other"]) {
+			const button = groupButton(prefix);
+			// A real <button> is what makes Enter and Space press it.
+			expect(button.tagName).toBe("BUTTON");
+			expect(button.getAttribute("type")).toBe("button");
+			expect(button.getAttribute("aria-expanded")).toBe("false");
+			expect(button.hasAttribute("disabled")).toBe(false);
+			button.focus();
+			expect(document.activeElement).toBe(button);
+		}
+		expect(screen.getAllByRole("button")).toHaveLength(2);
+	});
+
+	it("pressing the button reveals exactly its members, named without the prefix, with their own figures", () => {
+		renderSection(GROUPED);
+		const button = groupButton("plugin");
+		fireEvent.click(button);
+		expect(button.getAttribute("aria-expanded")).toBe("true");
+		expect(groupButton("other").getAttribute("aria-expanded")).toBe("false");
+		expect(bodyRows().map((cells) => cells[0])).toEqual([
+			expect.stringContaining("plugin:*"),
+			"review",
+			"lint",
+			"fmt",
+			"pdf",
+			expect.stringContaining("other:*"),
+			"lonely",
+		]);
+		expect(figures().slice(0, 5)).toEqual([
+			["7", "10", "$5.00"],
+			["2", "6", "$2.50"],
+			["1", "3", "$2.00"],
+			["4", "1", "$0.50"],
+			["3", "12", "$4.50"],
+		]);
+	});
+
+	it("keeps each member's full name as its accessible name", () => {
+		renderSection(GROUPED);
+		fireEvent.click(groupButton("plugin"));
+		expect(
+			screen.getByRole("cell", { name: "plugin:review" }).textContent,
+		).toBe("review");
+		expect(screen.getByRole("cell", { name: "plugin:lint" }).textContent).toBe(
+			"lint",
+		);
+		expect(screen.getByRole("cell", { name: "plugin:fmt" }).textContent).toBe(
+			"fmt",
+		);
+	});
+
+	it("pressing it again hides the members", () => {
+		renderSection(GROUPED);
+		const button = groupButton("plugin");
+		fireEvent.click(button);
+		fireEvent.click(button);
+		expect(button.getAttribute("aria-expanded")).toBe("false");
+		expect(screen.getAllByRole("row")).toHaveLength(5);
+		expect(screen.queryByRole("cell", { name: "plugin:review" })).toBeNull();
+	});
+
+	it("expands one group without opening the other, and each opens on its own", () => {
+		renderSection(GROUPED);
+		fireEvent.click(groupButton("other"));
+		expect(groupButton("plugin").getAttribute("aria-expanded")).toBe("false");
+		expect(bodyRows().map((cells) => cells[0])).toEqual([
+			expect.stringContaining("plugin:*"),
+			"pdf",
+			expect.stringContaining("other:*"),
+			"a",
+			"b",
+			"lonely",
+		]);
+		fireEvent.click(groupButton("plugin"));
+		expect(screen.getAllByRole("row")).toHaveLength(1 + 7 + 2);
+	});
+
+	it("a group's cost equals the sum of the member rows revealed, and the top-level rows add up to the ungrouped totals", () => {
+		renderSection(GROUPED);
+		const money = (text: string | undefined) => Number(text?.replace("$", ""));
+		const topLevel = figures();
+		const sum = (rows: string[][], at: number) =>
+			rows.reduce((n, cells) => n + Number(cells[at]?.replace("$", "")), 0);
+		// The ungrouped fixture's totals.
+		expect(sum(topLevel, 0)).toBe(
+			GROUPED.bySkill.reduce((n, s) => n + s.invocations, 0),
+		);
+		expect(sum(topLevel, 1)).toBe(
+			GROUPED.bySkill.reduce((n, s) => n + s.responses, 0),
+		);
+		expect(sum(topLevel, 2)).toBeCloseTo(
+			GROUPED.bySkill.reduce((n, s) => n + s.notionalCost, 0),
+			10,
+		);
+		fireEvent.click(groupButton("plugin"));
+		const [group, ...rest] = figures();
+		const members = rest.slice(0, 3);
+		expect(money(group?.[2])).toBeCloseTo(
+			members.reduce((n, cells) => n + money(cells[2]), 0),
+			10,
+		);
+		expect(Number(group?.[0])).toBe(
+			members.reduce((n, cells) => n + Number(cells[0]), 0),
+		);
+		expect(Number(group?.[1])).toBe(
+			members.reduce((n, cells) => n + Number(cells[1]), 0),
+		);
+	});
+
+	it("does not change the coverage line, collapsed or expanded", () => {
+		renderSection(GROUPED);
+		const line = "25 of 100 responses (25.0%) ran inside a skill";
+		expect(section().textContent).toContain(line);
+		fireEvent.click(groupButton("plugin"));
+		expect(section().textContent).toContain(line);
+	});
+
+	it("renders the same rows as before when no two skills share a prefix", () => {
+		renderSection({
+			reportingResponses: 10,
+			bySkill: [
+				skill({ skill: "pdf", invocations: 3, responses: 4, notionalCost: 3 }),
+				skill({
+					skill: "a:one",
+					invocations: 1,
+					responses: 2,
+					notionalCost: 2,
+				}),
+				skill({
+					skill: "b:two",
+					invocations: 2,
+					responses: 1,
+					notionalCost: 1,
+				}),
+				skill({ skill: ":odd", invocations: 1 }),
+			],
+		});
+		expect(bodyRows()).toEqual([
+			["pdf", "3", "4", "$3.00"],
+			["a:one", "1", "2", "$2.00"],
+			["b:two", "2", "1", "$1.00"],
+			[":odd", "1", "0", "$0.00"],
+		]);
+		expect(screen.queryAllByRole("button")).toHaveLength(0);
+		expect(section().querySelector("[aria-expanded]")).toBeNull();
+	});
+
+	it("keeps a skill named like the prefix apart from its group", () => {
+		renderSection({
+			reportingResponses: 10,
+			bySkill: [
+				skill({ skill: "a", invocations: 5, responses: 1, notionalCost: 4 }),
+				skill({ skill: "a:x", invocations: 1, responses: 1, notionalCost: 2 }),
+				skill({ skill: "a:y", invocations: 1, responses: 1, notionalCost: 1 }),
+			],
+		});
+		expect(bodyRows().map((cells) => cells[0])).toEqual([
+			"a",
+			expect.stringContaining("a:*"),
+		]);
+		expect(figures()).toEqual([
+			["5", "1", "$4.00"],
+			["2", "2", "$3.00"],
+		]);
+		fireEvent.click(groupButton("a"));
+		expect(bodyRows().map((cells) => cells[0])).toEqual([
+			"a",
+			expect.stringContaining("a:*"),
+			"x",
+			"y",
+		]);
+	});
+
+	it("keeps skills of equal cost in the route's order, the more-invoked first even when its name sorts later", () => {
+		renderSection({
+			reportingResponses: 10,
+			bySkill: [
+				skill({ skill: "zip", invocations: 4 }),
+				skill({ skill: "alpha", invocations: 1 }),
+			],
+		});
+		expect(bodyRows()).toEqual([
+			["zip", "4", "0", "$0.00"],
+			["alpha", "1", "0", "$0.00"],
+		]);
+	});
+
+	it("keeps its rows straight when a member shares a name with an ordinary skill or another group's key, across re-renders", () => {
+		const errors = vi.spyOn(console, "error").mockImplementation(() => {});
+		try {
+			const before: SkillsUsage = {
+				reportingResponses: 10,
+				bySkill: [
+					skill({ skill: "x", invocations: 1, notionalCost: 5 }),
+					skill({ skill: "skill:x", invocations: 2, notionalCost: 2 }),
+					skill({ skill: "skill:y", invocations: 3, notionalCost: 1 }),
+				],
+			};
+			const after: SkillsUsage = {
+				reportingResponses: 10,
+				bySkill: [
+					skill({ skill: "skill:x", invocations: 2, notionalCost: 9 }),
+					skill({ skill: "skill:y", invocations: 3, notionalCost: 8 }),
+					skill({ skill: "x", invocations: 1, notionalCost: 1 }),
+				],
+			};
+			const view = renderSection(before);
+			fireEvent.click(groupButton("skill"));
+			// Ordinary x ranks first at $5; the group row ($3) follows, then its members.
+			const expandedBefore = [
+				["x", "1", "0", "$5.00"],
+				[expect.stringContaining("skill:*"), "5", "0", "$3.00"],
+				["x", "2", "0", "$2.00"],
+				["y", "3", "0", "$1.00"],
+			];
+			expect(bodyRows()).toEqual(expandedBefore);
+			const rerender = (skills: SkillsUsage) =>
+				view.rerender(
+					<SkillsSection
+						skills={skills}
+						totalResponses={skills.reportingResponses}
+						windowLabel="Last 30 days"
+					/>,
+				);
+			rerender(after);
+			expect(bodyRows()).toEqual([
+				[expect.stringContaining("skill:*"), "5", "0", "$17.00"],
+				["x", "2", "0", "$9.00"],
+				["y", "3", "0", "$8.00"],
+				["x", "1", "0", "$1.00"],
+			]);
+			rerender(before);
+			expect(bodyRows()).toEqual(expandedBefore);
+			expect(errors).not.toHaveBeenCalled();
+		} finally {
+			errors.mockRestore();
+		}
+	});
+
+	it("keeps a group and a skill whose names would make the same key apart", () => {
+		const errors = vi.spyOn(console, "error").mockImplementation(() => {});
+		try {
+			const before: SkillsUsage = {
+				reportingResponses: 10,
+				bySkill: [
+					skill({ skill: "group:foo", invocations: 1, notionalCost: 4 }),
+					skill({ skill: "group:bar", invocations: 1, notionalCost: 3 }),
+					skill({ skill: "foo:a", invocations: 1, notionalCost: 2 }),
+					skill({ skill: "foo:b", invocations: 1, notionalCost: 1 }),
+				],
+			};
+			const view = renderSection(before);
+			fireEvent.click(groupButton("group"));
+			fireEvent.click(groupButton("foo"));
+			view.rerender(
+				<SkillsSection
+					skills={{
+						...before,
+						bySkill: before.bySkill.map((s) => ({
+							...s,
+							notionalCost: 5 - s.notionalCost,
+						})),
+					}}
+					totalResponses={10}
+					windowLabel="Last 30 days"
+				/>,
+			);
+			expect(bodyRows().map((cells) => cells[0])).toEqual([
+				expect.stringContaining("foo:*"),
+				"b",
+				"a",
+				expect.stringContaining("group:*"),
+				"bar",
+				"foo",
+			]);
+			expect(errors).not.toHaveBeenCalled();
+		} finally {
+			errors.mockRestore();
+		}
+	});
+
+	it("has no axe violation with a group collapsed", async () => {
+		const view = renderSection(GROUPED);
+		expect(groupButton("plugin").getAttribute("aria-expanded")).toBe("false");
+		await expectNoAxeViolations(view.container);
+	});
+
+	it("has no axe violation with a group expanded", async () => {
+		const view = renderSection(GROUPED);
+		fireEvent.click(groupButton("plugin"));
+		await expectNoAxeViolations(view.container);
 	});
 });

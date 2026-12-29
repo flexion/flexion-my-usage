@@ -9,6 +9,7 @@ import {
 	projectRows,
 } from "./projects";
 import {
+	responseTiedProjects,
 	tiedProjects,
 	unlikeOrders,
 	unlikeRankings,
@@ -273,7 +274,7 @@ describe("projectRows, sorted", () => {
 	it("breaks a tie on Responses by label, A to Z, in either direction, whatever the cost and tokens", () => {
 		const rank = (direction: ProjectSort["direction"]) =>
 			labels(
-				projectRows(tiedProjects(), {
+				projectRows(responseTiedProjects(), {
 					showAll: true,
 					sort: { key: "responses", direction },
 				}),
@@ -284,8 +285,8 @@ describe("projectRows, sorted", () => {
 
 	it("breaks a tie on Tokens by label, A to Z, in either direction, whatever the cost", () => {
 		const tied = [
-			total("/w/z", 5, { tokens: 7, responses: 2 }),
-			total("/w/a", 1, { tokens: 7, responses: 3 }),
+			total("/w/z", 5, { tokens: 7, responses: 3 }),
+			total("/w/a", 1, { tokens: 7, responses: 2 }),
 			total("/w/m", 9, { tokens: 1, responses: 1 }),
 		];
 		for (const direction of ["asc", "desc"] as const) {

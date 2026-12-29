@@ -93,8 +93,8 @@ export const unlikeOrders = {
 
 /**
  * Projects that tie on one figure and differ on the others, listed out of A to Z order. Cost ties
- * (b, c, d at 10) and response ties (b, c, d at 2) both have tokens and the other figure running
- * against the label, so a tie left to the default order (cost, then tokens) reads wrong.
+ * (b, c, d at 10) vary only in tokens, which run against the label; response ties (b, c, d at 2)
+ * likewise vary only in tokens. A tie left to the default order (cost, then tokens) reads wrong.
  */
 export const tiedProjects = (): ProjectTotals[] => [
 	row("d", 10, 2, 50),
@@ -102,4 +102,16 @@ export const tiedProjects = (): ProjectTotals[] => [
 	row("b", 10, 2, 900),
 	row("a", 20, 7, 1),
 	row("c", 10, 2, 5),
+];
+
+/**
+ * Projects that tie on responses (b, c, d at 4) while cost and tokens both grow with the label, so
+ * both run against the A to Z order that a response tie must read in.
+ */
+export const responseTiedProjects = (): ProjectTotals[] => [
+	row("d", 30, 4, 500),
+	row("a", 5, 9, 1),
+	row("b", 10, 4, 100),
+	row("e", 1, 1, 2),
+	row("c", 20, 4, 300),
 ];

@@ -3,11 +3,12 @@
 // the ones after its call in the same turn (see sources/claude.ts), so the coverage line says
 // how much of the window ran inside any skill. A window whose sources don't record skills (every
 // one but Claude Code) says so, instead of a table of zeros that would read as "no skill ran".
-import type { CSSProperties } from "react";
+import { type CSSProperties, useState } from "react";
 import { type SkillsUsage, skillCoverage } from "../../usage-payload";
 import { Card } from "../components/Card";
 import { SectionHeader } from "../components/SectionHeader";
 import { formatCurrency, formatInt, formatPercent } from "../lib/formatters";
+import { skillRows } from "../lib/skillGroups";
 import { SECTION_IDS } from "../sections";
 
 const TH: CSSProperties = {
@@ -29,6 +30,15 @@ const TD: CSSProperties = {
 	textAlign: "right",
 };
 
+const GROUP_BUTTON: CSSProperties = {
+	font: "inherit",
+	color: "inherit",
+	background: "none",
+	border: 0,
+	padding: 0,
+	cursor: "pointer",
+};
+
 const NOTE: CSSProperties = {
 	margin: "0.25rem 0 0",
 	fontSize: "0.75rem",
@@ -45,6 +55,13 @@ export function SkillsSection({
 	totalResponses: number;
 	windowLabel: string;
 }) {
+	const [open, setOpen] = useState<ReadonlySet<string>>(new Set());
+	const toggle = (prefix: string) =>
+		setOpen((now) => {
+			const next = new Set(now);
+			if (!next.delete(prefix)) next.add(prefix);
+			return next;
+		});
 	const coverage = skillCoverage(skills);
 	const inside = skills.bySkill.reduce((n, entry) => n + entry.responses, 0);
 	return (
@@ -88,18 +105,77 @@ export function SkillsSection({
 							</tr>
 						</thead>
 						<tbody>
-							{skills.bySkill.map((entry) => (
-								<tr key={entry.skill}>
-									<td style={{ ...TD, textAlign: "left" }}>{entry.skill}</td>
-									<td style={TD}>{formatInt(entry.invocations)}</td>
-									<td style={TD}>{formatInt(entry.responses)}</td>
-									<td style={TD}>{formatCurrency(entry.notionalCost)}</td>
-								</tr>
-							))}
+							{skillRows(skills.bySkill).flatMap((row) =>
+								row.kind === "skill"
+									? [
+											<tr key={`skill:${row.skill}`}>
+												<td style={{ ...TD, textAlign: "left" }}>
+													{row.skill}
+												</td>
+												<Figures {...row} />
+											</tr>,
+										]
+									: [
+											<tr key={`group:${row.prefix}`}>
+												<td style={{ ...TD, textAlign: "left" }}>
+													<button
+														type="button"
+														style={GROUP_BUTTON}
+														aria-expanded={open.has(row.prefix)}
+														onClick={() => toggle(row.prefix)}
+													>
+														<span aria-hidden="true">
+															{open.has(row.prefix) ? "\u25be " : "\u25b8 "}
+														</span>
+														{row.prefix}:*
+													</button>{" "}
+													<span style={{ color: "var(--color-text-subtle)" }}>
+														{row.skills.length} skills
+													</span>
+												</td>
+												<Figures {...row} />
+											</tr>,
+											...(open.has(row.prefix) ? row.skills : []).map(
+												(member) => (
+													<tr key={`member:${member.skill}`}>
+														<td
+															aria-label={member.skill}
+															style={{
+																...TD,
+																textAlign: "left",
+																paddingLeft: "2rem",
+															}}
+														>
+															{member.name}
+														</td>
+														<Figures {...member} />
+													</tr>
+												),
+											),
+										],
+							)}
 						</tbody>
 					</table>
 				</>
 			)}
 		</Card>
+	);
+}
+
+function Figures({
+	invocations,
+	responses,
+	notionalCost,
+}: {
+	invocations: number;
+	responses: number;
+	notionalCost: number;
+}) {
+	return (
+		<>
+			<td style={TD}>{formatInt(invocations)}</td>
+			<td style={TD}>{formatInt(responses)}</td>
+			<td style={TD}>{formatCurrency(notionalCost)}</td>
+		</>
 	);
 }

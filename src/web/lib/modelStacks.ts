@@ -3,6 +3,7 @@
 // Other stack - is the forked dashboard's per-family stack fold, ported with its "family" step
 // dropped: that dashboard collapsed vendor-prefixed and bare ids of one model into a family,
 // while here every (provider, model) pair opencode recorded is already its own series.
+import { overrideKeyText } from "../../price-overrides-starter";
 import type { DayBucket, ModelTotals } from "../../usage-payload";
 import type { Metric } from "./chartMeasure";
 import { rankBy } from "./modelRanking";
@@ -16,10 +17,13 @@ export const MODEL_TOP_N = 8;
 /** One chart row: the day, plus one numeric column per stack key. */
 export type SeriesRow = { date: string } & Record<string, number | string>;
 
-/** A series' key. A gateway's model id may itself contain a slash, but the pair stays unique. */
-export function modelKey(totals: Pick<ModelTotals, "provider" | "model">) {
-	return `${totals.provider}/${totals.model}`;
-}
+/**
+ * A series' key, the same text the price-overrides file keys a model by. A gateway's model id may
+ * itself contain a slash, but the pair stays unique.
+ */
+export const modelKey: (
+	totals: Pick<ModelTotals, "provider" | "model">,
+) => string = overrideKeyText;
 
 function metricOf(totals: ModelTotals, metric: Metric): number {
 	return metric === "tokens" ? totals.tokens : totals.notionalCost;

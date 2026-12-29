@@ -2,6 +2,8 @@
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
 import type { UsageRow } from "../../usage-payload";
+import { expectNoAxeViolations } from "../a11y.fixtures.js";
+import { summaryCsv } from "../lib/csv";
 import { ExportSection } from "./ExportSection";
 
 afterEach(cleanup);
@@ -72,5 +74,66 @@ describe("ExportSection", () => {
 		expect(section().textContent).toContain(
 			"No usage recorded in this window.",
 		);
+	});
+
+	it("offers the daily detail and the summary by model as two buttons with distinct names", () => {
+		renderSection([usageRow()]);
+		const names = screen
+			.getAllByRole("button")
+			.map((button) => button.textContent);
+		expect(names).toHaveLength(2);
+		expect(new Set(names).size).toBe(2);
+		expect(screen.getByRole("button", { name: "Download CSV" })).toBeTruthy();
+		expect(
+			screen.getByRole("button", { name: "Download summary by model CSV" }),
+		).toBeTruthy();
+	});
+
+	it("hands the summary by model, under its own file name, to save when its button is clicked", () => {
+		const rows = [
+			usageRow({ model: "n", notionalCost: 2 }),
+			usageRow({ day: "2026-09-02", model: "n", notionalCost: 1 }),
+			usageRow({ model: "m", notionalCost: 4 }),
+		];
+		const saved = renderSection(rows);
+		fireEvent.click(
+			screen.getByRole("button", { name: "Download summary by model CSV" }),
+		);
+		expect(saved).toHaveLength(1);
+		expect(saved[0]?.filename).toBe("my-usage-30d-by-model.csv");
+		expect(saved[0]?.text).toBe(summaryCsv(rows));
+		expect(saved[0]?.text.split("\r\n")).toEqual([
+			"source,provider,model,responses,input_tokens,output_tokens,cache_read_tokens,cache_write_tokens,reasoning_tokens,notional_cost_usd",
+			"claude,anthropic,m,1,1,2,3,4,5,4.000000",
+			"claude,anthropic,n,2,2,4,6,8,10,3.000000",
+			"TOTAL,,,3,3,6,9,12,15,7.000000",
+			"",
+		]);
+	});
+
+	it("offers neither download for a window with no usage", () => {
+		renderSection([]);
+		expect(screen.queryAllByRole("button")).toHaveLength(0);
+	});
+
+	it("has no axe violations, with downloads offered or not", async () => {
+		const { container, rerender } = render(
+			<ExportSection
+				rows={[usageRow()]}
+				filename="my-usage-30d.csv"
+				windowLabel="Last 30 days"
+				save={() => {}}
+			/>,
+		);
+		await expectNoAxeViolations(container);
+		rerender(
+			<ExportSection
+				rows={[]}
+				filename="my-usage-30d.csv"
+				windowLabel="Last 30 days"
+				save={() => {}}
+			/>,
+		);
+		await expectNoAxeViolations(container);
 	});
 });

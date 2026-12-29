@@ -461,7 +461,6 @@ describe("startServer", () => {
 			method: "HEAD",
 		});
 		expect(refused.status).toBe(400);
-		expect(refused.body).toBe("");
 		const post = await rawRequest(server, { path, method: "POST" });
 		expect(post.status).toBe(405);
 	});
@@ -792,6 +791,16 @@ describe("reply: day route", () => {
 			expect(r.headers["content-type"]).toBe("text/plain; charset=utf-8");
 		},
 	);
+
+	it("a HEAD of a bad day is the same 400 with no body", async () => {
+		const url = `${DAY_PATH}?day=nope`;
+		const get = await reply("GET", url, OK_HOST, SITE);
+		const head = await reply("HEAD", url, OK_HOST, SITE);
+		expect(head.status).toBe(400);
+		expect(head.headers["content-length"]).toBe(get.headers["content-length"]);
+		expect(Number(head.headers["content-length"])).toBeGreaterThan(0);
+		expect(head.body.length).toBe(0);
+	});
 
 	it("a path under the day route is not the day route", async () => {
 		expect((await reply("GET", `${DAY_PATH}/`, OK_HOST, SITE)).status).toBe(

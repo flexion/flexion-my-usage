@@ -18,6 +18,7 @@ import type { DayResponse, DayResponses } from "../../usage-day";
 import type { DayBucket, ModelTotals } from "../../usage-payload";
 import { expectNoAxeViolations } from "../a11y.fixtures.js";
 import { modelKey, modelLabeler } from "../lib/modelStacks";
+import { neverLoadDay } from "../loadDay.fixtures.js";
 import { DayDetail } from "./DayDetail";
 
 afterEach(cleanup);
@@ -73,14 +74,10 @@ const DAY = day("2026-09-01", [
 	totals("free", 0, 300, 300),
 ]);
 
-// A list that never answers: the tests of the drawer's own chrome (focus, Escape, padding) are not
-// about it, and a list that never resolves moves no state after they are done.
-const NEVER = () => new Promise<DayResponses>(() => {});
-
 function Harness({
 	bucket = DAY,
 	onClose = () => {},
-	loadResponses = NEVER,
+	loadResponses = neverLoadDay,
 }: {
 	bucket?: DayBucket;
 	onClose?: () => void;
@@ -205,7 +202,7 @@ describe("DayDetail", () => {
 				day={DAY}
 				labelFor={modelLabeler([DAY])}
 				onClose={() => {}}
-				loadResponses={NEVER}
+				loadResponses={neverLoadDay}
 				fallbackFocus={{ current: target }}
 			/>,
 		);
@@ -225,7 +222,7 @@ describe("DayDetail", () => {
 				day={DAY}
 				labelFor={modelLabeler([DAY])}
 				onClose={() => {}}
-				loadResponses={NEVER}
+				loadResponses={neverLoadDay}
 				fallbackFocus={{ current: fallback }}
 			/>,
 		);
@@ -249,7 +246,7 @@ describe("DayDetail", () => {
 				day={DAY}
 				labelFor={modelLabeler([DAY])}
 				onClose={() => {}}
-				loadResponses={NEVER}
+				loadResponses={neverLoadDay}
 				fallbackFocus={{ current: fallback }}
 			/>,
 		);
@@ -268,7 +265,7 @@ describe("DayDetail", () => {
 				day={DAY}
 				labelFor={modelLabeler([DAY])}
 				onClose={() => {}}
-				loadResponses={NEVER}
+				loadResponses={neverLoadDay}
 				fallbackFocus={{ current: input }}
 				keepFocusOnFallback
 			/>,
@@ -301,7 +298,7 @@ describe("DayDetail", () => {
 				day={DAY}
 				labelFor={modelLabeler([DAY])}
 				onClose={() => {}}
-				loadResponses={NEVER}
+				loadResponses={neverLoadDay}
 				fallbackFocus={{ current: fallback }}
 			/>,
 		);
@@ -529,7 +526,8 @@ describe("DayDetail: the day's responses", () => {
 		const load = vi.fn((date: string) =>
 			date === "2026-09-01" ? first.promise : second.promise,
 		);
-		const other = day("2026-09-02", [totals("small", 1, 10)]);
+		// The same totals under another date: only the day itself can make the list ask again.
+		const other = { ...DAY, day: "2026-09-02" };
 		const { rerender } = render(<Harness loadResponses={load} />);
 		expect(load).toHaveBeenLastCalledWith("2026-09-01");
 		rerender(<Harness bucket={other} loadResponses={load} />);
@@ -615,6 +613,30 @@ describe("DayDetail: the day's responses", () => {
 		});
 		expect(screen.queryByText("p/before")).toBeNull();
 		expect(screen.getByText("p/after")).toBeTruthy();
+	});
+
+	it("asks again when only the day's cost moves", async () => {
+		const load = vi.fn(async () => answerFor([]));
+		const { rerender } = render(<Harness loadResponses={load} />);
+		await screen.findByText("No responses on this day.");
+		rerender(
+			<Harness
+				bucket={{ ...DAY, notionalCost: DAY.notionalCost + 0.01 }}
+				loadResponses={load}
+			/>,
+		);
+		expect(load).toHaveBeenCalledTimes(2);
+	});
+
+	it("asks again when it is given another loader for the same day", async () => {
+		const load = vi.fn(async () => answerFor([]));
+		const { rerender } = render(<Harness loadResponses={load} />);
+		await screen.findByText("No responses on this day.");
+		const another = vi.fn(async () => answerFor([]));
+		rerender(<Harness loadResponses={another} />);
+		expect(load).toHaveBeenCalledTimes(1);
+		expect(another).toHaveBeenCalledTimes(1);
+		expect(another).toHaveBeenLastCalledWith("2026-09-01");
 	});
 
 	it("asks again when only the day's tokens move", async () => {
@@ -732,5 +754,19 @@ describe("DayDetail: the day's responses", () => {
 			screen.getByRole("dialog", { name: "Usage on 2026-09-01" }),
 		);
 		expect(table.getAttribute("aria-label")).toBe("Responses on 2026-09-01");
+	});
+
+	it("puts the table in a scrollable region a keyboard can focus", async () => {
+		render(<Harness loadResponses={async () => answerFor([response()])} />);
+		const table = await screen.findByRole("table", {
+			name: "Responses on 2026-09-01",
+		});
+		const region = screen.getByRole("region", {
+			name: "Responses on 2026-09-01, scrollable",
+		});
+		expect(region.contains(table)).toBe(true);
+		expect(region.tabIndex).toBe(0);
+		region.focus();
+		expect(document.activeElement).toBe(region);
 	});
 });

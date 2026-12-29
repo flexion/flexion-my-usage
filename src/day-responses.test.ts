@@ -104,6 +104,16 @@ describe("selectDayResponses", () => {
 		expect(times([late], "2026-06-11")).toEqual([]);
 	});
 
+	it("holds a local day east of UTC too: 00:30 in Tokyo is still the day before in UTC", () => {
+		process.env.TZ = "Asia/Tokyo";
+		// 00:30 on 10 June in Tokyo is 15:30 UTC on the 9th.
+		const early = row(at(6, 10, 0, 30));
+		expect(times([early], "2026-06-10")).toEqual([
+			early.timestamp.toISOString(),
+		]);
+		expect(times([early], "2026-06-09")).toEqual([]);
+	});
+
 	it("takes the whole of a 23-hour day (spring forward) and nothing of its neighbours", () => {
 		// 8 March 2026: 02:00 does not exist; the day runs 00:00 to 23:59:59 in 23 hours.
 		expect(at(3, 9, 0).getTime() - at(3, 8, 0).getTime()).toBe(23 * 3_600_000);

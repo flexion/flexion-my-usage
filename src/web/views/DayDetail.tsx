@@ -103,7 +103,14 @@ function ResponseList({
 					responses
 				</p>
 			)}
-			<div style={{ overflowX: "auto", marginTop: "0.5rem" }}>
+			{/* A scroller a keyboard can reach: without a tab stop, the columns past the drawer's edge
+			    could only be scrolled to with a pointer. */}
+			<section
+				// biome-ignore lint/a11y/noNoninteractiveTabindex: a scrollable region must be focusable
+				tabIndex={0}
+				aria-label={`Responses on ${answer.day}, scrollable`}
+				style={{ overflowX: "auto", marginTop: "0.5rem" }}
+			>
 				<table
 					aria-label={`Responses on ${answer.day}`}
 					style={{ width: "100%", borderCollapse: "collapse" }}
@@ -137,7 +144,7 @@ function ResponseList({
 						))}
 					</tbody>
 				</table>
-			</div>
+			</section>
 		</>
 	);
 }
@@ -170,12 +177,18 @@ export function DayDetail({
 	// day shows none, so a day never wears the rows of the one before it.
 	const [listing, setListing] = useState<Listing | null>(null);
 	const asked = day.day;
-	// The totals' own figures are what move on a refresh, so the list asks again when they do.
-	const { responses: dayResponses, tokens: dayTokens } = day;
+	// The heading's own figures (cost, tokens, responses) are what move on a refresh, so the list asks
+	// again when any of them does.
+	const {
+		responses: dayResponses,
+		tokens: dayTokens,
+		notionalCost: dayCost,
+	} = day;
 	useEffect(() => {
 		// The totals are read here only to ask again when they move.
 		void dayResponses;
 		void dayTokens;
+		void dayCost;
 		let current = true;
 		loadResponses(asked).then(
 			(answer) => {
@@ -188,7 +201,7 @@ export function DayDetail({
 		return () => {
 			current = false;
 		};
-	}, [asked, loadResponses, dayResponses, dayTokens]);
+	}, [asked, loadResponses, dayResponses, dayTokens, dayCost]);
 	const answer = listing?.day === asked ? listing.answer : null;
 	return (
 		<Drawer

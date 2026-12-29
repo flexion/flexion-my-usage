@@ -22,9 +22,14 @@ import {
 	type CSSProperties,
 	type MouseEvent,
 	type ReactNode,
+	useRef,
 	useState,
 } from "react";
-import type { DayBucket, PreviousModelTotals } from "../../usage-payload";
+import type {
+	DayBucket,
+	PreviousModelTotals,
+	RateCard,
+} from "../../usage-payload";
 import { Card } from "../components/Card";
 import { KpiCard } from "../components/KpiCard";
 import { MeasureToggle, type ToggleOption } from "../components/MeasureToggle";
@@ -337,6 +342,7 @@ function MeasureHeader({
 export function ModelTableSection({
 	days,
 	models,
+	rates,
 	labelFor,
 	windowLabel,
 	previous,
@@ -344,6 +350,8 @@ export function ModelTableSection({
 }: {
 	/** Every day of the window: the model drawer draws its series from them. */
 	days: DayBucket[];
+	/** The rates each model was priced with (the data route's rate cards): the drawer shows them. */
+	rates: RateCard[];
 	/** Every model with usage in the window, in any order: the section ranks them itself. */
 	models: ModelRow[];
 	labelFor: (key: string) => string;
@@ -356,6 +364,8 @@ export function ModelTableSection({
 	const [measure, setMeasure] = useState<RankMeasure>("cost");
 	const [openFamilies, setOpenFamilies] = useState<Record<string, boolean>>({});
 	const [open, setOpen] = useState<string | null>(null);
+	// The row button that opened the drawer, which the drawer returns focus to when it closes.
+	const opener = useRef<HTMLElement | null>(null);
 	const total = measureTotal(models, measure);
 	const families = groupModelFamilies(rankBy(models, measure), measure);
 	const detail = open === null ? null : opened(families, open, labelFor);
@@ -369,9 +379,19 @@ export function ModelTableSection({
 			// go, and a swap from one model to another would let the drawer being replaced hand
 			// focus back to its own opener, which the new drawer would then take for its opener.
 			event.currentTarget.focus({ preventScroll: true });
+			opener.current = event.currentTarget;
 			setOpen(open === id ? null : id);
 		},
 	});
+	// A match pressed in the drawer swaps it for another model's. As with a row, focus goes back to
+	// the opener before the swap, so the drawer being replaced does not hand it there on its way
+	// out with a scroll that would jump the page to a row that may be off screen. The model already
+	// open has no swap, and focus stays in the drawer.
+	const switchTo = (id: string) => {
+		if (id !== open && opener.current?.isConnected)
+			opener.current.focus({ preventScroll: true });
+		setOpen(id);
+	};
 	const rowProps = {
 		measure,
 		total,
@@ -540,7 +560,10 @@ export function ModelTableSection({
 					title={detail.title}
 					rows={detail.rows}
 					days={days}
+					rates={rates}
 					labelFor={labelFor}
+					families={families}
+					onSwitch={switchTo}
 					onClose={() => setOpen(null)}
 				/>
 			)}

@@ -14,6 +14,7 @@ const PAYLOAD: UsagePayload = {
 	days: [],
 	previous: { notionalCost: 0, tokens: 0, responses: 0 },
 	previousByModel: [],
+	rates: [],
 	efficiency: {
 		responses: 0,
 		input: 0,
@@ -28,7 +29,7 @@ const PAYLOAD: UsagePayload = {
 		toolCalls: [],
 	},
 	skills: { reportingResponses: 0, bySkill: [] },
-	latency: { sources: [], byModel: [] },
+	latency: { sources: [], byModel: [], overall: null },
 	projects: [],
 	sessions: [],
 	breakdown: [],
@@ -48,7 +49,7 @@ describe("loadUsage", () => {
 		expect(payload).toEqual(PAYLOAD);
 	});
 
-	it.each(["7d", "30d", "90d", "mtd"] as const)(
+	it.each(["today", "7d", "30d", "90d", "mtd"] as const)(
 		"asks the route for the %s window",
 		async (window) => {
 			const requested: string[] = [];

@@ -6,9 +6,12 @@
 // imports on purpose, like usage-payload.ts: src/web/ type-checks against this file under its
 // own DOM-only tsconfig.
 
-export const WINDOW_IDS = ["7d", "30d", "90d", "mtd"] as const;
+export const WINDOW_IDS = ["today", "7d", "30d", "90d", "mtd"] as const;
 
-/** `7d`/`30d`/`90d` are rolling windows ending today; `mtd` runs from the 1st of this month. */
+/**
+ * `today` is the current local calendar day, midnight to now (not the last 24 hours); `7d`/`30d`/`90d`
+ * are rolling windows ending today; `mtd` runs from the 1st of this month.
+ */
 export type UsageWindow = (typeof WINDOW_IDS)[number];
 
 /** The window the page showed before there was a choice: the last 30 days. */
@@ -33,6 +36,7 @@ const MAX_RANGE_DAYS = 366;
 export const WINDOW_PARAM = "window";
 
 export const WINDOW_OPTIONS: { value: UsageWindow; label: string }[] = [
+	{ value: "today", label: "Today" },
 	{ value: "7d", label: "7 days" },
 	{ value: "30d", label: "30 days" },
 	{ value: "90d", label: "90 days" },
@@ -41,7 +45,7 @@ export const WINDOW_OPTIONS: { value: UsageWindow; label: string }[] = [
 
 /**
  * A window from an untrusted string (a URL anyone can edit, or a request from any page that can
- * reach the loopback port). Anything that isn't exactly one of the four ids is the default:
+ * reach the loopback port). Anything that isn't exactly one of the window ids is the default:
  * a bad link shows the usual view rather than an error.
  */
 export function parseWindow(value: string | null | undefined): UsageWindow {
@@ -51,6 +55,8 @@ export function parseWindow(value: string | null | undefined): UsageWindow {
 /** How many local calendar days, ending today, the window covers. */
 export function windowDayCount(window: UsageWindow, now: Date): number {
 	switch (window) {
+		case "today":
+			return 1;
 		case "7d":
 			return 7;
 		case "30d":
@@ -78,6 +84,7 @@ export function previousWindowEnd(now: Date, dayCount: number): Date {
 }
 
 const LABELS: Record<UsageWindow, string> = {
+	today: "Today",
 	"7d": "Last 7 days",
 	"30d": "Last 30 days",
 	"90d": "Last 90 days",

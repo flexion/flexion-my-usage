@@ -4,7 +4,7 @@
 // bar chart of the model alone with a Cost | Tokens toggle and the calendar-aware axis, and the
 // chart's text alternative (a sentence and a data table) are all from the window's days, which
 // the page already holds. A family is its versions summed per day, with the versions listed.
-import { type CSSProperties, useState } from "react";
+import { type CSSProperties, useRef, useState } from "react";
 import {
 	Bar,
 	BarChart,
@@ -14,7 +14,7 @@ import {
 	XAxis,
 	YAxis,
 } from "recharts";
-import type { DayBucket } from "../../usage-payload";
+import type { DayBucket, RateCard } from "../../usage-payload";
 import { ChartTable } from "../components/ChartTable";
 import { Drawer } from "../components/Drawer";
 import { MEASURE_OPTIONS, MeasureToggle } from "../components/MeasureToggle";
@@ -24,6 +24,7 @@ import {
 	NoRateBadge,
 	OverrideBadge,
 } from "../components/RateBadges";
+import { RatesBlock } from "../components/RatesBlock";
 import { type Metric, metricFormatters } from "../lib/chartMeasure";
 import { dailySummary } from "../lib/chartSummary";
 import {
@@ -34,7 +35,9 @@ import {
 } from "../lib/chartTheme";
 import { dateAxis } from "../lib/dateAxis";
 import { formatCurrency, formatInt, formatTokens } from "../lib/formatters";
+import type { ModelFamily } from "../lib/modelFamily";
 import { sharePct } from "../lib/modelRanking";
+import { findModels, searchWords } from "../lib/modelSearch";
 import {
 	daysUsed,
 	heaviestDay,
@@ -57,6 +60,35 @@ const CHART_MARGIN = { top: 4, right: 4, left: 0, bottom: 4 };
 /** The most ticks the drawer's narrow chart has room to label. */
 const MAX_TICKS = 6;
 
+const SEARCH_LABEL: CSSProperties = {
+	display: "flex",
+	flexDirection: "column",
+	gap: "0.25rem",
+	margin: "0 0 0.5rem",
+	color: "var(--color-text-subtle)",
+};
+const SEARCH_FIELD: CSSProperties = {
+	padding: "0.3rem 0.5rem",
+	fontSize: "0.8125rem",
+	background: "var(--color-surface-2)",
+	color: "var(--color-text)",
+	border: "1px solid var(--color-border)",
+	borderRadius: "var(--radius-sm)",
+};
+const MATCH_BUTTON: CSSProperties = {
+	display: "block",
+	width: "100%",
+	textAlign: "left",
+	padding: "0.2rem 0.25rem",
+	fontSize: "0.8125rem",
+	fontFamily: "var(--font-mono)",
+	background: "transparent",
+	color: "var(--color-text-muted)",
+	border: "none",
+	borderRadius: "var(--radius-sm)",
+	cursor: "pointer",
+};
+
 const DT: CSSProperties = { color: "var(--color-text-subtle)" };
 const DD: CSSProperties = { margin: 0, fontFamily: "var(--font-mono)" };
 
@@ -64,7 +96,10 @@ export function ModelDetail({
 	title,
 	rows,
 	days,
+	rates,
 	labelFor,
+	families,
+	onSwitch,
 	onClose,
 }: {
 	/** The row's visible label: the model's label, or the family's name. */
@@ -73,10 +108,19 @@ export function ModelDetail({
 	rows: ModelRow[];
 	/** Every day of the window. */
 	days: DayBucket[];
+	/** The data route's rate cards: the rates each model was priced with. */
+	rates: RateCard[];
 	labelFor: (key: string) => string;
+	/** The window's models grouped as the By Model table has them: the search lists from these. */
+	families: ModelFamily[];
+	/** A search match was pressed: the model's key, or the family's name. */
+	onSwitch: (id: string) => void;
 	onClose: () => void;
 }) {
 	const [metric, setMetric] = useState<Metric>("cost");
+	const [query, setQuery] = useState("");
+	const searchField = useRef<HTMLInputElement>(null);
+	const found = findModels(families, query, labelFor);
 	const fmt = metricFormatters(metric);
 	const series = modelSeries(
 		days,
@@ -138,6 +182,50 @@ export function ModelDetail({
 			}
 			onClose={onClose}
 		>
+			<label style={SEARCH_LABEL}>
+				Find a model
+				<input
+					type="text"
+					ref={searchField}
+					value={query}
+					onChange={(event) => setQuery(event.target.value)}
+					autoComplete="off"
+					style={SEARCH_FIELD}
+				/>
+			</label>
+			{found.length > 0 && (
+				<ul
+					aria-label="Matching models"
+					style={{ listStyle: "none", margin: "0 0 0.75rem", padding: 0 }}
+				>
+					{found.map((match) => (
+						<li key={`${match.kind}:${match.id}`}>
+							<button
+								type="button"
+								onClick={() => {
+									// The pressed button goes with the list, so focus returns to the
+									// field first: if the match is the model already open that is where
+									// it stays, and if not the switch hands focus on from there.
+									searchField.current?.focus({ preventScroll: true });
+									onSwitch(match.id);
+									setQuery("");
+								}}
+								style={{
+									...MATCH_BUTTON,
+									fontWeight: match.kind === "family" ? 600 : 400,
+								}}
+							>
+								{match.label}
+							</button>
+						</li>
+					))}
+				</ul>
+			)}
+			{found.length === 0 && searchWords(query).length > 0 && (
+				<p style={{ margin: "0 0 0.75rem", color: "var(--color-text-subtle)" }}>
+					No model matches
+				</p>
+			)}
 			{(unpriced > 0 || overridden || listPriced) && (
 				<p style={{ margin: "0 0 0.5rem" }}>
 					{unpriced > 0 && <NoRateBadge tokens={unpriced} />}
@@ -216,6 +304,7 @@ export function ModelDetail({
 					rows: points.map((point) => [point.day, fmt.value(point.value)]),
 				})}
 			/>
+			<RatesBlock rows={rows} rates={rates} labelFor={labelFor} />
 			{rows.length > 1 && (
 				<>
 					<h4 style={{ margin: "1rem 0 0.25rem", fontSize: "0.8125rem" }}>

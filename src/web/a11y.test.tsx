@@ -46,7 +46,7 @@ const EMPTY: UsagePayload = {
 		toolCalls: [],
 	},
 	skills: { reportingResponses: 0, bySkill: [] },
-	latency: { sources: [], byModel: [] },
+	latency: { sources: [], byModel: [], overall: null },
 	projects: [],
 	sessions: [],
 	breakdown: [],
@@ -316,7 +316,7 @@ describe("text alternatives for the charts", () => {
 		await renderApp();
 		const distribution = section("Cost distribution by day");
 		expect(chartImage(distribution).getAttribute("aria-label")).toBe(
-			"Cost distribution by day: a histogram of 2 days with a cost, median $3.88, p90 $3.98, heaviest day 2026-09-03 at $4.00. The data table below has every bin.",
+			"Cost distribution by day: a histogram of 2 days with a cost, median $3.88, mean $3.88, p90 $3.98, heaviest day 2026-09-03 at $4.00. The data table below has every bin.",
 		);
 		const rows = await tableOf(
 			distribution,

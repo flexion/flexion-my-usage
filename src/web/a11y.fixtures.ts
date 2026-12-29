@@ -146,6 +146,7 @@ export const FULL_PAYLOAD: UsagePayload = {
 			responses: 6,
 		},
 	],
+	rates: [],
 	efficiency: {
 		responses: 10,
 		input: 1000,
@@ -183,6 +184,7 @@ export const FULL_PAYLOAD: UsagePayload = {
 				p99: 3_970,
 			},
 		],
+		overall: { responses: 8, p50: 2_500, p95: 3_800, p99: 3_970 },
 	},
 	projects: [
 		{

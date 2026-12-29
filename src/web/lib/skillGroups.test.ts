@@ -1,6 +1,12 @@
 import { describe, expect, it } from "vitest";
 import type { SkillTotals } from "../../usage-payload";
-import { skillRows } from "./skillGroups";
+import {
+	nextSkillSort,
+	type SkillSortKey,
+	skillRows,
+	sortSkillRows,
+} from "./skillGroups";
+import { SORTABLE_SKILLS } from "./skillGroups.fixtures.js";
 
 const skill = (
 	name: string,
@@ -213,5 +219,157 @@ describe("skillRows", () => {
 		const copy = structuredClone(input);
 		skillRows(input);
 		expect(input).toEqual(copy);
+	});
+});
+
+/** A row's label, and for a group its members' short names in the order shown. */
+const shape = (rows: ReturnType<typeof skillRows>) =>
+	rows.map((row) =>
+		row.kind === "group"
+			? [`${row.prefix}:*`, ...row.skills.map((member) => member.name)]
+			: row.skill,
+	);
+
+const sortedShape = (key: SkillSortKey, direction: "asc" | "desc") =>
+	shape(sortSkillRows(skillRows(SORTABLE_SKILLS), { key, direction }));
+
+describe("nextSkillSort", () => {
+	it.each([
+		["skill", "asc"],
+		["invocations", "desc"],
+		["responses", "desc"],
+		["notionalCost", "desc"],
+	] as const)(
+		"runs %s %s on the first press: A to Z for the name, largest first for figures",
+		(key, direction) => {
+			expect(nextSkillSort(null, key)).toEqual({ key, direction });
+		},
+	);
+});
+
+// A group's row, then its members' short names in the order the Skill sort gives them.
+const groupShape = (direction: "asc" | "desc") =>
+	direction === "asc" ? ["plugin:*", "a", "b"] : ["plugin:*", "b", "a"];
+
+describe("sortSkillRows", () => {
+	it("keeps the cost order, groups and members alike, when there is no sort", () => {
+		const rows = skillRows(SORTABLE_SKILLS);
+		const out = sortSkillRows(rows, null);
+		expect(shape(out)).toEqual([
+			["plugin:*", "review", "lint", "fmt"],
+			"pdf",
+			["other:*", "a", "b"],
+			"lonely",
+		]);
+		expect(out).not.toBe(rows);
+	});
+
+	it("sorts by cost, a group by the sum of its members, and its members among themselves", () => {
+		expect(sortedShape("notionalCost", "desc")).toEqual([
+			["plugin:*", "review", "lint", "fmt"],
+			"pdf",
+			["other:*", "a", "b"],
+			"lonely",
+		]);
+		expect(sortedShape("notionalCost", "asc")).toEqual([
+			"lonely",
+			["other:*", "b", "a"],
+			"pdf",
+			["plugin:*", "fmt", "lint", "review"],
+		]);
+	});
+
+	it("sorts by invocations, with ties in the cost order", () => {
+		// other and lonely are both 2 invocations: other costs more, so it stays first either way.
+		expect(sortedShape("invocations", "desc")).toEqual([
+			["plugin:*", "fmt", "review", "lint"],
+			"pdf",
+			["other:*", "a", "b"],
+			"lonely",
+		]);
+		expect(sortedShape("invocations", "asc")).toEqual([
+			["other:*", "a", "b"],
+			"lonely",
+			"pdf",
+			["plugin:*", "lint", "review", "fmt"],
+		]);
+	});
+
+	it("sorts by responses, a group by the sum of its members' responses", () => {
+		expect(sortedShape("responses", "desc")).toEqual([
+			"pdf",
+			["plugin:*", "review", "lint", "fmt"],
+			["other:*", "a", "b"],
+			"lonely",
+		]);
+		expect(sortedShape("responses", "asc")).toEqual([
+			"lonely",
+			["other:*", "b", "a"],
+			["plugin:*", "fmt", "lint", "review"],
+			"pdf",
+		]);
+	});
+
+	it("sorts by name, a group by its prefix and its members A to Z", () => {
+		expect(sortedShape("skill", "asc")).toEqual([
+			"lonely",
+			["other:*", "a", "b"],
+			"pdf",
+			["plugin:*", "fmt", "lint", "review"],
+		]);
+		expect(sortedShape("skill", "desc")).toEqual([
+			["plugin:*", "review", "lint", "fmt"],
+			"pdf",
+			["other:*", "b", "a"],
+			"lonely",
+		]);
+	});
+
+	it("keeps rows that tie in the cost order, whichever way the column runs", () => {
+		// Cost order is no A to Z order: z, m, a at the top level, and y before x in the group.
+		const tied = [
+			skill("z", 3, { responses: 5 }),
+			skill("m", 2, { responses: 5 }),
+			skill("g:y", 1.5, { responses: 2 }),
+			skill("g:x", 1, { responses: 2 }),
+			skill("a", 0.5, { responses: 5 }),
+		];
+		const rows = skillRows(tied);
+		for (const direction of ["desc", "asc"] as const) {
+			const out = sortSkillRows(rows, { key: "responses", direction });
+			expect(shape(out).filter((row) => !Array.isArray(row))).toEqual([
+				"z",
+				"m",
+				"a",
+			]);
+			const group = out.find((row) => row.kind === "group");
+			expect(
+				group?.kind === "group" && group.skills.map((m) => m.name),
+			).toEqual(["y", "x"]);
+		}
+	});
+
+	it("keeps a plain skill and a group with the same prefix in the cost order under the Skill sort, whichever way it runs", () => {
+		const groupCostlier = skillRows([
+			skill("plugin:a", 3),
+			skill("plugin:b", 2),
+			skill("plugin", 1),
+		]);
+		const plainCostlier = skillRows([
+			skill("plugin", 9),
+			skill("plugin:a", 3),
+			skill("plugin:b", 2),
+		]);
+		for (const direction of ["asc", "desc"] as const) {
+			const sort = { key: "skill", direction } as const;
+			expect(shape(sortSkillRows(groupCostlier, sort))).toEqual([
+				groupShape(direction),
+				"plugin",
+			]);
+			expect(shape(sortSkillRows(plainCostlier, sort))).toEqual([
+				"plugin",
+				groupShape(direction),
+			]);
+		}
 	});
 });

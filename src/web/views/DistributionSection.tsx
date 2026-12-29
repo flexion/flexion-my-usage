@@ -1,6 +1,6 @@
 // The cost distribution by day, ported from the forked dashboard's Distribution view for one
 // person: a histogram of the window's days by notional cost (or tokens, on the Cost | Tokens
-// toggle) with the median and p90 day marked, so a heavy day stands out from a typical one.
+// toggle) with the median, mean and p90 day marked, so a heavy day stands out from a typical one.
 // Binning and percentiles live in lib/distribution.ts; this draws what it returns.
 //
 // Days with no usage are left out (the caption says so), so the median is a typical working day,
@@ -30,6 +30,7 @@ import {
 	CHART_COLORS,
 	GRID_STYLE,
 	P90_COLOR,
+	REFERENCE_COLOR,
 } from "../lib/chartTheme";
 import { type DistributionBin, dayDistribution } from "../lib/distribution";
 import { SECTION_IDS } from "../sections";
@@ -47,7 +48,27 @@ const CHART_MARGIN = { top: 36, right: 8, left: 0, bottom: 4 };
  */
 const MARK_LABEL_OFFSET = 20;
 
-/** The p90 mark's colour: the same amber the page uses for "look at this". */
+/** A line drawn over the histogram: the day figures that fall in one bin share one of these. */
+interface Mark {
+	name: string;
+	bin: number;
+	color: string;
+}
+
+/**
+ * The marks as lines: those in the same bin become one, labelled with their names joined in the
+ * order given ("Median + Mean"), in the colour of the first, so marks in one bin never print
+ * their labels over each other. Marks in neighbouring bins still draw separate lines.
+ */
+function markLines(marks: Mark[]): Mark[] {
+	const lines: Mark[] = [];
+	for (const mark of marks) {
+		const same = lines.find((line) => line.bin === mark.bin);
+		if (same) same.name = `${same.name} + ${mark.name}`;
+		else lines.push({ ...mark });
+	}
+	return lines;
+}
 
 function Figure({ label, children }: { label: string; children: string }) {
 	return (
@@ -150,7 +171,11 @@ export function DistributionSection({
 						}}
 					>
 						<Figure label="Median day">{fmt.value(dist.median)}</Figure>
+						<Figure label="Mean day">{fmt.value(dist.mean)}</Figure>
+						<Figure label="p5 day">{fmt.value(dist.p5)}</Figure>
 						<Figure label="p90 day">{fmt.value(dist.p90)}</Figure>
+						<Figure label="p95 day">{fmt.value(dist.p95)}</Figure>
+						<Figure label="Std dev">{fmt.value(dist.stdDev)}</Figure>
 						<Figure label="Heaviest day">
 							{`${dist.heaviest.day} ${fmt.value(dist.heaviest.value)}`}
 						</Figure>
@@ -205,49 +230,29 @@ export function DistributionSection({
 										fontSize={11}
 									/>
 								</Bar>
-								{dist.medianBin === dist.p90Bin ? (
-									// One mark, not two stacked on the same line with their labels
-									// printed over each other (always so with a single active day).
+								{markLines([
+									{
+										name: "Median",
+										bin: dist.medianBin,
+										color: CHART_COLORS.selected,
+									},
+									{ name: "Mean", bin: dist.meanBin, color: REFERENCE_COLOR },
+									{ name: "p90", bin: dist.p90Bin, color: P90_COLOR },
+								]).map((line) => (
 									<ReferenceLine
-										x={dist.medianBin}
-										stroke={CHART_COLORS.selected}
+										key={line.bin}
+										x={line.bin}
+										stroke={line.color}
 										strokeDasharray="4 3"
 										label={{
-											value: "Median + p90",
+											value: line.name,
 											position: "top",
 											offset: MARK_LABEL_OFFSET,
-											fill: CHART_COLORS.selected,
+											fill: line.color,
 											fontSize: 11,
 										}}
 									/>
-								) : (
-									<>
-										<ReferenceLine
-											x={dist.medianBin}
-											stroke={CHART_COLORS.selected}
-											strokeDasharray="4 3"
-											label={{
-												value: "Median",
-												position: "top",
-												offset: MARK_LABEL_OFFSET,
-												fill: CHART_COLORS.selected,
-												fontSize: 11,
-											}}
-										/>
-										<ReferenceLine
-											x={dist.p90Bin}
-											stroke={P90_COLOR}
-											strokeDasharray="4 3"
-											label={{
-												value: "p90",
-												position: "top",
-												offset: MARK_LABEL_OFFSET,
-												fill: P90_COLOR,
-												fontSize: 11,
-											}}
-										/>
-									</>
-								)}
+								))}
 							</BarChart>
 						</ResponsiveContainer>
 					</div>

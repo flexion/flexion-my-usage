@@ -59,6 +59,40 @@ export interface DayBucket {
 	tokenBuckets: TokenBuckets;
 }
 
+/** What a model is priced at, in USD per million tokens (myusage-gow.51). */
+export interface RatesPerMillion {
+	input: number;
+	output: number;
+	/** Null when the price table's entry has no cache-read rate: responses that read the cache are unpriced. */
+	cacheRead: number | null;
+	/** Null when the entry has no cache-write rate: responses that wrote the cache are unpriced. */
+	cacheWrite: number | null;
+	/** Null when the entry has no reasoning rate of its own: reasoning is then billed as output. */
+	reasoning: number | null;
+}
+
+/**
+ * The rates one model was priced with on the server's last look at the sources, and where they
+ * came from (myusage-gow.51): what the model drawer's Rates block shows, so a person can check a
+ * cost by hand. Every model with a response in the window has one, priced or not.
+ */
+export interface RateCard {
+	provider: string;
+	model: string;
+	/** Null when no rate covers the model: its usage is unpriced. */
+	rates: RatesPerMillion | null;
+	/**
+	 * The price-table key the rates were taken from (a bare model id, or a prefixed one such as
+	 * gemini/... or bedrock_mantle/...); with an override, the key the rates the override leaves out
+	 * came from. Null when no table entry supplied any rate in effect.
+	 */
+	tableKey: string | null;
+	/** True when the rates are the model maker's list price, the provider having no rule of its own. */
+	listPrice: boolean;
+	/** True when the local price-overrides.json supplied some or all of the rates. */
+	overridden: boolean;
+}
+
 /** A model with usage no published rate covered, its unpriced tokens summed over the window. */
 export interface UnpricedModel {
 	provider: string;
@@ -284,12 +318,24 @@ export interface ModelLatency {
 	p99: number;
 }
 
+/** Response times over every timed response in the window, all models pooled (myusage-gow.48). */
+export interface OverallLatency {
+	/** Responses with a known duration; the ones the percentiles are over. */
+	responses: number;
+	/** Milliseconds. */
+	p50: number;
+	p95: number;
+	p99: number;
+}
+
 /** The Response latency section's data for a window. */
 export interface LatencyUsage {
 	/** Every source with a response in the window, by name. */
 	sources: LatencySource[];
 	/** Models with at least one timed response, the most timed responses first. */
 	byModel: ModelLatency[];
+	/** Over every timed response in the window; null when none has a recorded time. */
+	overall: OverallLatency | null;
 }
 
 /** The project a response with no known folder is filed under. */
@@ -371,6 +417,11 @@ export interface UsagePayload {
 	 * Model table's change column. Their cost, tokens and responses add up to `previous`.
 	 */
 	previousByModel: PreviousModelTotals[];
+	/**
+	 * The rate card of every model with a response in the window and of no other (myusage-gow.51),
+	 * as the server priced them on its last look: the model drawer's Rates block.
+	 */
+	rates: RateCard[];
 	/** The window's token mix, for the Efficiency section (myusage-gow.4). */
 	efficiency: TokenMix;
 	/** Which named skills ran in the window and what they cost (myusage-gow.14). */

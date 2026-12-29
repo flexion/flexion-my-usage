@@ -1,26 +1,33 @@
 // Response latency for the window: how long a model took to answer, as p50, p95 and p99 per
-// model. A source that does not record response times is listed as "not reported" beside the
+// model, then the same three over every timed response of the window with the models pooled, as
+// tiles above the table. A source that does not record response times is listed as "not reported" beside the
 // ones that do, never as a zero, and a window where none does says so instead of drawing an
 // empty table. Sources time a response differently (see the caption), so the figures pool them
 // and say that they do.
-import type { CSSProperties } from "react";
+import { type CSSProperties, useState } from "react";
 import type { LatencyUsage } from "../../usage-payload";
+import { sourceLabel } from "../../usage-source";
 import { Card } from "../components/Card";
+import { KpiCard } from "../components/KpiCard";
 import { SectionHeader } from "../components/SectionHeader";
+import { SortHeader } from "../components/SortHeader";
 import { formatDuration, formatInt } from "../lib/formatters";
+import {
+	type LatencySort,
+	type LatencySortKey,
+	nextLatencySort,
+	sortModelLatency,
+} from "../lib/latency";
 import { modelKey } from "../lib/modelStacks";
 import { SECTION_IDS } from "../sections";
 
-const TH: CSSProperties = {
-	padding: "0.5rem 0.75rem",
-	fontSize: "0.68rem",
-	fontWeight: 600,
-	letterSpacing: "0.06em",
-	textTransform: "uppercase",
-	color: "var(--color-text-subtle)",
-	borderBottom: "1px solid var(--color-border)",
-	textAlign: "right",
-};
+const COLUMNS: { key: LatencySortKey; title: string; left?: boolean }[] = [
+	{ key: "model", title: "Model", left: true },
+	{ key: "responses", title: "Responses" },
+	{ key: "p50", title: "p50" },
+	{ key: "p95", title: "p95" },
+	{ key: "p99", title: "p99" },
+];
 
 const TD: CSSProperties = {
 	padding: "0.55rem 0.75rem",
@@ -50,12 +57,13 @@ export function LatencySection({
 	labelFor: (key: string) => string;
 	windowLabel: string;
 }) {
-	const { sources, byModel } = latency;
+	const { sources, byModel, overall } = latency;
+	const [sort, setSort] = useState<LatencySort | null>(null);
 	const sourceList = (
 		<ul style={SOURCES}>
 			{sources.map((entry) => (
 				<li key={entry.source}>
-					{entry.source}:{" "}
+					{sourceLabel(entry.source)}:{" "}
 					{entry.timed === 0
 						? "not reported"
 						: `${formatInt(entry.timed)} of ${formatInt(entry.responses)} responses`}
@@ -68,7 +76,7 @@ export function LatencySection({
 			<SectionHeader title="Response latency" />
 			{sources.length === 0 ? (
 				<p style={NOTE}>No responses in this window.</p>
-			) : byModel.length === 0 ? (
+			) : overall === null ? (
 				<>
 					<p style={NOTE}>
 						No source in this window reports how long a response took, so there
@@ -89,6 +97,29 @@ export function LatencySection({
 						line.
 					</p>
 					{sourceList}
+					<div
+						style={{
+							display: "flex",
+							flexWrap: "wrap",
+							gap: "1.25rem",
+							marginTop: "1rem",
+						}}
+					>
+						{(
+							[
+								["Overall p50", overall.p50],
+								["Overall p95", overall.p95],
+								["Overall p99", overall.p99],
+							] as const
+						).map(([label, ms]) => (
+							<KpiCard
+								key={label}
+								label={label}
+								value={formatDuration(ms)}
+								sub={`over ${formatInt(overall.responses)} timed ${overall.responses === 1 ? "response" : "responses"}`}
+							/>
+						))}
+					</div>
 					<table
 						style={{
 							width: "100%",
@@ -98,15 +129,19 @@ export function LatencySection({
 					>
 						<thead>
 							<tr>
-								<th style={{ ...TH, textAlign: "left" }}>Model</th>
-								<th style={TH}>Responses</th>
-								<th style={TH}>p50</th>
-								<th style={TH}>p95</th>
-								<th style={TH}>p99</th>
+								{COLUMNS.map(({ key, title, left }) => (
+									<SortHeader
+										key={key}
+										title={title}
+										left={left}
+										direction={sort?.key === key ? sort.direction : null}
+										onSort={() => setSort(nextLatencySort(sort, key))}
+									/>
+								))}
 							</tr>
 						</thead>
 						<tbody>
-							{byModel.map((entry) => (
+							{sortModelLatency(byModel, sort, labelFor).map((entry) => (
 								<tr key={modelKey(entry)}>
 									<td style={{ ...TD, textAlign: "left" }}>
 										{labelFor(modelKey(entry))}

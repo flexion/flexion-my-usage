@@ -144,6 +144,11 @@ function buildDays(): { days: DayBucket[]; breakdown: UsageRow[] } {
 export function heavyYearPayload(): UsagePayload {
 	const { days, breakdown } = buildDays();
 	const total = days.reduce((n, day) => n + day.responses, 0);
+	const latencySources = SOURCES.map((s, i) => ({
+		source: s.name,
+		responses: s.share * HEAVY_DAY_COUNT,
+		timed: Math.round(s.share * HEAVY_DAY_COUNT * (0.9 - i * 0.01)),
+	}));
 	const projects = Array.from({ length: 40 }, (_, i) => ({
 		project: `/home/dev/work/project-${i}`,
 		responses: Math.round(total / 40),
@@ -154,6 +159,7 @@ export function heavyYearPayload(): UsagePayload {
 		days,
 		previous: { notionalCost: 0, tokens: 0, responses: 0 },
 		previousByModel: [],
+		rates: [],
 		efficiency: {
 			responses: total,
 			input: total * 2_000,
@@ -184,11 +190,7 @@ export function heavyYearPayload(): UsagePayload {
 			),
 		},
 		latency: {
-			sources: SOURCES.map((s, i) => ({
-				source: s.name,
-				responses: s.share * HEAVY_DAY_COUNT,
-				timed: Math.round(s.share * HEAVY_DAY_COUNT * (0.9 - i * 0.01)),
-			})),
+			sources: latencySources,
 			byModel: MODELS.map(([provider, model], i) => ({
 				provider,
 				model,
@@ -197,6 +199,12 @@ export function heavyYearPayload(): UsagePayload {
 				p95: 45_000 + i * 100,
 				p99: 58_000 + i * 100,
 			})),
+			overall: {
+				responses: latencySources.reduce((n, entry) => n + entry.timed, 0),
+				p50: 30_500,
+				p95: 57_000,
+				p99: 59_500,
+			},
 		},
 		projects,
 		sessions: Array.from({ length: 10 }, (_, i) => ({

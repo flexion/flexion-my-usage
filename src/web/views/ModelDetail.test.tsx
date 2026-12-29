@@ -14,10 +14,12 @@ import {
 	within,
 } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { DayBucket } from "../../usage-payload";
+import type { DayBucket, RateCard } from "../../usage-payload";
 import { expectNoAxeViolations } from "../a11y.fixtures.js";
+import { groupModelFamilies } from "../lib/modelFamily";
 import { bucket, totals, WINDOW } from "../lib/modelSeries.fixtures.js";
 import { type ModelRow, modelLabeler, rankModels } from "../lib/modelStacks";
+import { pressMatchKey } from "../pressMatch.fixtures.js";
 import { ModelDetail } from "./ModelDetail";
 import { ModelTableSection } from "./ModelTableSection";
 
@@ -27,6 +29,9 @@ afterEach(() => {
 });
 
 const labelFor = modelLabeler(WINDOW);
+/** The window's models grouped as the By Model table has them, ranked by cost. */
+const familiesOf = (days: DayBucket[]) =>
+	groupModelFamilies(rankModels(days), "cost");
 const rowsOf = (days: DayBucket[], ...keys: string[]): ModelRow[] =>
 	rankModels(days).filter((row) => keys.includes(row.key));
 
@@ -34,18 +39,72 @@ const OPUS = "p/claude-opus-4-1";
 const HAIKU = "p/claude-haiku-4-5";
 const SONNETS = ["p/claude-sonnet-4-5", "p/claude-sonnet-4"];
 
+/** A rate card for a model of the fixtures' provider "p"; each rate is USD per million tokens. */
+const card = (model: string, over: Partial<RateCard> = {}): RateCard => ({
+	provider: "p",
+	model,
+	rates: {
+		input: 3,
+		output: 15,
+		cacheRead: 0.3,
+		cacheWrite: 3.75,
+		reasoning: null,
+	},
+	tableKey: model,
+	listPrice: false,
+	overridden: false,
+	...over,
+});
+
+/** Every model of the window with rates of its own, so a block drawn from another model's shows. */
+const RATES: RateCard[] = [
+	card("claude-opus-4-1", {
+		rates: {
+			input: 5,
+			output: 25,
+			cacheRead: 0.5,
+			cacheWrite: 6.25,
+			reasoning: null,
+		},
+	}),
+	card("claude-haiku-4-5", {
+		rates: {
+			input: 1,
+			output: 5,
+			cacheRead: 0.1,
+			cacheWrite: 1.25,
+			reasoning: null,
+		},
+	}),
+	card("claude-sonnet-4-5"),
+	card("claude-sonnet-4", {
+		rates: {
+			input: 2.5,
+			output: 12,
+			cacheRead: 0.25,
+			cacheWrite: 3,
+			reasoning: null,
+		},
+	}),
+];
+
 function open(
 	title: string,
 	keys: string[],
 	days: DayBucket[] = WINDOW,
 	onClose: () => void = () => {},
+	rates: RateCard[] = RATES,
+	onSwitch: (id: string) => void = () => {},
 ) {
 	return render(
 		<ModelDetail
 			title={title}
 			rows={rowsOf(days, ...keys)}
 			days={days}
+			rates={rates}
 			labelFor={modelLabeler(days)}
+			families={familiesOf(days)}
+			onSwitch={onSwitch}
 			onClose={onClose}
 		/>,
 	);
@@ -231,7 +290,10 @@ describe("ModelDetail", () => {
 					title="claude-haiku-4-5"
 					rows={rowsOf(WINDOW, HAIKU)}
 					days={WINDOW}
+					rates={RATES}
 					labelFor={labelFor}
+					families={familiesOf(WINDOW)}
+					onSwitch={() => {}}
 					onClose={() => {}}
 				/>,
 			);
@@ -450,6 +512,594 @@ describe("ModelDetail", () => {
 		expect(onClose).toHaveBeenCalledTimes(2);
 	});
 
+	// The rates the page priced the model with (myusage-gow.51): the data route's rate card for
+	// each model, shown as a small table in USD per million tokens and a line on where they came from.
+	describe("the Rates block", () => {
+		const block = (name: string) =>
+			within(dialog()).getByRole("table", {
+				name: new RegExp(`^Rates for ${name},`),
+			});
+		/** A block's rows as [rate, value], in the order they are shown. */
+		const rateRows = (name: string) =>
+			[...block(name).querySelectorAll("tbody tr")].map((tr) =>
+				[...tr.querySelectorAll("th, td")].map((cell) => cell.textContent),
+			);
+		/** The whole Rates block: its heading, and each version's table and notes. */
+		const ratesBlock = () =>
+			within(dialog()).getByRole("region", { name: "Rates" });
+		/** What the block says in words, the table's cells included. */
+		const sourceNote = () => ratesBlock().textContent ?? "";
+		/** One version's part of a family's block: its name, its table and what it says. */
+		const versionBlock = (name: string) =>
+			block(name).parentElement as HTMLElement;
+		const source = (name: string) => versionBlock(name).textContent ?? "";
+
+		it("is headed Rates, and its table is named for the model", () => {
+			open("claude-opus-4-1", [OPUS]);
+			expect(
+				within(ratesBlock()).getByRole("heading", { name: "Rates" }),
+			).toBeTruthy();
+			expect(block("claude-opus-4-1")).toBeTruthy();
+		});
+
+		it("shows the five rows, in USD per million tokens, with the model's own figures", () => {
+			open("claude-opus-4-1", [OPUS]);
+			expect(rateRows("claude-opus-4-1")).toEqual([
+				["Input", "$5.00"],
+				["Cache read", "$0.50"],
+				["Cache write", "$6.25"],
+				["Output", "$25.00"],
+				["Reasoning", "billed as output"],
+			]);
+			expect(
+				within(block("claude-opus-4-1")).getByText(/USD per million tokens/),
+			).toBeTruthy();
+		});
+
+		it("shows a rate that needs more places than cents as it is, never rounded to one", () => {
+			open("claude-opus-4-1", [OPUS], WINDOW, () => {}, [
+				card("claude-opus-4-1", {
+					rates: {
+						input: 0.075,
+						output: 0.3,
+						cacheRead: 0.01875,
+						cacheWrite: 0.1,
+						reasoning: 0.0625,
+					},
+				}),
+			]);
+			expect(rateRows("claude-opus-4-1")).toEqual([
+				["Input", "$0.075"],
+				["Cache read", "$0.01875"],
+				["Cache write", "$0.10"],
+				["Output", "$0.30"],
+				["Reasoning", "$0.0625"],
+			]);
+		});
+
+		it("shows a reasoning rate of its own instead of 'billed as output'", () => {
+			open("claude-opus-4-1", [OPUS], WINDOW, () => {}, [
+				card("claude-opus-4-1", {
+					rates: {
+						input: 1,
+						output: 5,
+						cacheRead: 0.1,
+						cacheWrite: 1.25,
+						reasoning: 10,
+					},
+				}),
+			]);
+			expect(rateRows("claude-opus-4-1")[4]).toEqual(["Reasoning", "$10.00"]);
+		});
+
+		it("reads 'none' for a rate the entry does not have, and says the responses with tokens of that kind are unpriced", () => {
+			open("claude-opus-4-1", [OPUS], WINDOW, () => {}, [
+				card("claude-opus-4-1", {
+					rates: {
+						input: 3,
+						output: 15,
+						cacheRead: null,
+						cacheWrite: null,
+						reasoning: null,
+					},
+				}),
+			]);
+			expect(rateRows("claude-opus-4-1")).toEqual([
+				["Input", "$3.00"],
+				["Cache read", "none"],
+				["Cache write", "none"],
+				["Output", "$15.00"],
+				["Reasoning", "billed as output"],
+			]);
+			const notes = [...ratesBlock().querySelectorAll("p")]
+				.map((p) => p.textContent ?? "")
+				.filter((text) => /unpriced/.test(text));
+			expect(notes.some((text) => /cache read/i.test(text))).toBe(true);
+			expect(notes.some((text) => /cache write/i.test(text))).toBe(true);
+		});
+
+		it("pairs each unpriced-cache note with its own missing rate", () => {
+			const notesFor = (
+				cacheRead: number | null,
+				cacheWrite: number | null,
+			) => {
+				open("claude-opus-4-1", [OPUS], WINDOW, () => {}, [
+					card("claude-opus-4-1", {
+						rates: {
+							input: 3,
+							output: 15,
+							cacheRead,
+							cacheWrite,
+							reasoning: null,
+						},
+					}),
+				]);
+				const notes = [...ratesBlock().querySelectorAll("p")]
+					.map((p) => p.textContent ?? "")
+					.filter((text) => /unpriced/.test(text));
+				cleanup();
+				return notes;
+			};
+			const noWrite = notesFor(0.3, null);
+			expect(noWrite.some((text) => /cache write/i.test(text))).toBe(true);
+			expect(noWrite.some((text) => /cache read/i.test(text))).toBe(false);
+			const noRead = notesFor(null, 3.75);
+			expect(noRead.some((text) => /cache read/i.test(text))).toBe(true);
+			expect(noRead.some((text) => /cache write/i.test(text))).toBe(false);
+		});
+
+		it("makes no note about unpriced responses when every rate is there", () => {
+			open("claude-opus-4-1", [OPUS]);
+			expect(sourceNote()).not.toMatch(/unpriced/);
+		});
+
+		it("names the price-table key that matched, as the provider's own entry", () => {
+			open("claude-opus-4-1", [OPUS], WINDOW, () => {}, [
+				card("claude-opus-4-1", { tableKey: "bedrock_mantle/openai.gpt-5.5" }),
+			]);
+			const text = sourceNote();
+			expect(text).toContain("bedrock_mantle/openai.gpt-5.5");
+			expect(text).toMatch(/this provider's own price/);
+			expect(text).not.toMatch(/list price/);
+			expect(text).not.toMatch(/price-overrides/);
+		});
+
+		it("says a list-price fallback is the model maker's list price, naming its key", () => {
+			open("claude-opus-4-1", [OPUS], WINDOW, () => {}, [
+				card("claude-opus-4-1", {
+					tableKey: "claude-opus-4-7",
+					listPrice: true,
+				}),
+			]);
+			const text = sourceNote();
+			expect(text).toContain("claude-opus-4-7");
+			expect(text).toMatch(/list price/);
+			expect(text).toMatch(/model maker/);
+		});
+
+		it("says an override supplied the rates and names the table key the remaining ones came from", () => {
+			open("claude-opus-4-1", [OPUS], WINDOW, () => {}, [
+				card("claude-opus-4-1", {
+					overridden: true,
+					tableKey: "claude-opus-4-5",
+				}),
+			]);
+			const text = sourceNote();
+			expect(text).toMatch(/price-overrides\.json/);
+			expect(text).toContain("claude-opus-4-5");
+		});
+
+		it("says an override with no table entry behind it supplied the rates, and names no key", () => {
+			open("claude-opus-4-1", [OPUS], WINDOW, () => {}, [
+				card("claude-opus-4-1", { overridden: true, tableKey: null }),
+			]);
+			const text = sourceNote();
+			expect(text).toMatch(/price-overrides\.json/);
+			expect(text).not.toMatch(/table/);
+		});
+
+		it("says 'No published rate' for a model with none, and gives the key an override needs", () => {
+			open("claude-opus-4-1", [OPUS], WINDOW, () => {}, [
+				card("claude-opus-4-1", { rates: null, tableKey: null }),
+			]);
+			const text = sourceNote();
+			expect(text).toContain("No published rate");
+			// The provider, a slash, the model id as recorded: what Needs pricing gives.
+			expect(text).toContain("p/claude-opus-4-1");
+			expect(text).toMatch(/price-overrides\.json/);
+			expect(
+				within(dialog()).queryByRole("table", { name: /^Rates for/ }),
+			).toBeNull();
+		});
+
+		it("gives a model with no card no block rather than someone else's", () => {
+			open("claude-opus-4-1", [OPUS], WINDOW, () => {}, [
+				card("claude-haiku-4-5"),
+			]);
+			expect(
+				within(dialog()).queryByRole("region", { name: "Rates" }),
+			).toBeNull();
+			expect(
+				within(dialog()).queryByRole("table", { name: /^Rates for/ }),
+			).toBeNull();
+		});
+
+		it("a family shows one block per version, under the version's name, each with its own rates and source", () => {
+			open("Claude Sonnet", SONNETS, WINDOW, () => {}, [
+				card("claude-sonnet-4-5"),
+				card("claude-sonnet-4", {
+					rates: {
+						input: 2.5,
+						output: 12,
+						cacheRead: 0.25,
+						cacheWrite: 3,
+						reasoning: null,
+					},
+					tableKey: "claude-sonnet-4-20250514",
+					listPrice: true,
+				}),
+			]);
+			expect(
+				within(ratesBlock()).getAllByRole("table", { name: /^Rates for/ }),
+			).toHaveLength(2);
+			expect(
+				within(ratesBlock()).getByRole("heading", {
+					name: "claude-sonnet-4-5",
+				}),
+			).toBeTruthy();
+			expect(
+				within(ratesBlock()).getByRole("heading", { name: "claude-sonnet-4" }),
+			).toBeTruthy();
+			expect(rateRows("claude-sonnet-4-5")[0]).toEqual(["Input", "$3.00"]);
+			expect(rateRows("claude-sonnet-4")[0]).toEqual(["Input", "$2.50"]);
+			expect(source("claude-sonnet-4")).toContain("claude-sonnet-4-20250514");
+			expect(source("claude-sonnet-4")).toMatch(/list price/);
+			expect(source("claude-sonnet-4-5")).not.toMatch(/list price/);
+		});
+
+		it("a family shows a version without a rate as having none, beside the version that has them", () => {
+			open("Claude Sonnet", SONNETS, WINDOW, () => {}, [
+				card("claude-sonnet-4-5"),
+				card("claude-sonnet-4", { rates: null, tableKey: null }),
+			]);
+			expect(rateRows("claude-sonnet-4-5")[0]).toEqual(["Input", "$3.00"]);
+			const none = within(ratesBlock()).getByRole("heading", {
+				name: "claude-sonnet-4",
+			}).parentElement;
+			expect(none?.textContent).toContain("No published rate");
+			expect(none?.textContent).toContain("p/claude-sonnet-4");
+		});
+
+		it("follows the cards it is given: a refresh that changed the rates changes the block", () => {
+			const view = open("claude-opus-4-1", [OPUS]);
+			expect(rateRows("claude-opus-4-1")[0]).toEqual(["Input", "$5.00"]);
+			view.rerender(
+				<ModelDetail
+					title="claude-opus-4-1"
+					rows={rowsOf(WINDOW, OPUS)}
+					days={WINDOW}
+					rates={[card("claude-opus-4-1", { overridden: true })]}
+					labelFor={labelFor}
+					families={familiesOf(WINDOW)}
+					onSwitch={() => {}}
+					onClose={() => {}}
+				/>,
+			);
+			expect(rateRows("claude-opus-4-1")[0]).toEqual(["Input", "$3.00"]);
+			expect(sourceNote()).toMatch(/price-overrides\.json/);
+		});
+
+		describe("would fail if faked: each block shows only its own model's card", () => {
+			it("one model id under two providers shows only the opened provider's rates", () => {
+				const both = [
+					bucket("2026-09-01", [
+						totals("m", [4.5, 1_100_000, 1]),
+						totals("m", [10, 1_100_000, 1], { provider: "q" }),
+					]),
+				];
+				const rates = [
+					card("m"),
+					card("m", {
+						provider: "q",
+						rates: {
+							input: 7,
+							output: 27,
+							cacheRead: 0.7,
+							cacheWrite: 8.75,
+							reasoning: null,
+						},
+					}),
+				];
+				open("m", ["p/m"], both, () => {}, rates);
+				// The window has two models called m, so the label names the provider.
+				expect(rateRows("p/m")[0]).toEqual(["Input", "$3.00"]);
+				expect(within(dialog()).getAllByRole("table")).toHaveLength(1);
+				expect(ratesBlock().textContent).not.toContain("$7.00");
+			});
+
+			it("two models in one window show different blocks, each its own", () => {
+				const two = [
+					bucket("2026-09-01", [
+						totals("m", [4.5, 1_100_000, 1]),
+						totals("n", [10, 1_100_000, 1]),
+					]),
+				];
+				const rates = [
+					card("m"),
+					card("n", {
+						rates: {
+							input: 7,
+							output: 27,
+							cacheRead: 0.7,
+							cacheWrite: 8.75,
+							reasoning: null,
+						},
+					}),
+				];
+				const view = open("m", ["p/m"], two, () => {}, rates);
+				expect(rateRows("m")[0]).toEqual(["Input", "$3.00"]);
+				view.rerender(
+					<ModelDetail
+						title="n"
+						rows={rowsOf(two, "p/n")}
+						days={two}
+						rates={rates}
+						labelFor={modelLabeler(two)}
+						families={familiesOf(two)}
+						onSwitch={() => {}}
+						onClose={() => {}}
+					/>,
+				);
+				expect(rateRows("n")).toEqual([
+					["Input", "$7.00"],
+					["Cache read", "$0.70"],
+					["Cache write", "$8.75"],
+					["Output", "$27.00"],
+					["Reasoning", "billed as output"],
+				]);
+				expect(
+					within(dialog()).queryByRole("table", { name: /^Rates for m,/ }),
+				).toBeNull();
+			});
+		});
+	});
+
+	describe("Find a model (myusage-gow.57)", () => {
+		const field = () =>
+			within(dialog()).getByLabelText("Find a model") as HTMLInputElement;
+		const type = (text: string) => {
+			field().focus();
+			fireEvent.change(field(), { target: { value: text } });
+		};
+		const list = () =>
+			within(dialog()).queryByRole("list", { name: "Matching models" });
+		/** The buttons of the match list, by name, in the order they are listed. */
+		const matches = () =>
+			list()
+				? within(list() as HTMLElement)
+						.getAllByRole("button")
+						.map((button) => {
+							expect(button).toBeInstanceOf(HTMLButtonElement);
+							return button.textContent;
+						})
+				: [];
+		const match = (name: string) =>
+			within(list() as HTMLElement).getByRole("button", { name });
+		const noMatchMessage = () =>
+			within(dialog()).queryByText("No model matches");
+
+		it("has a field with a visible label 'Find a model', under the heading", () => {
+			open("claude-opus-4-1", [OPUS]);
+			const label = within(dialog()).getByText("Find a model");
+			expect(label.tagName).toBe("LABEL");
+			expect(field().tagName).toBe("INPUT");
+			expect(field().value).toBe("");
+			const heading = within(dialog()).getByRole("heading", { level: 3 });
+			expect(
+				heading.compareDocumentPosition(field()) &
+					Node.DOCUMENT_POSITION_FOLLOWING,
+			).toBeTruthy();
+		});
+
+		it("is in a family's drawer too", () => {
+			open("Claude Sonnet", SONNETS);
+			expect(field().value).toBe("");
+		});
+
+		it("lists nothing, and says nothing, while the field is empty", () => {
+			open("claude-opus-4-1", [OPUS]);
+			expect(field().value).toBe("");
+			expect(list()).toBeNull();
+			expect(matches()).toEqual([]);
+			expect(noMatchMessage()).toBeNull();
+		});
+
+		it("lists the matches as buttons in a list named for assistive technology, in the table's order: by cost, a family ahead of its versions", () => {
+			open("claude-opus-4-1", [OPUS]);
+			type("claude");
+			expect(matches()).toEqual([
+				"claude-opus-4-1",
+				"claude-haiku-4-5",
+				"Claude Sonnet",
+				"claude-sonnet-4",
+				"claude-sonnet-4-5",
+			]);
+			expect(
+				within(dialog()).getByRole("list", { name: "Matching models" }),
+			).toBeTruthy();
+			expect(
+				within(list() as HTMLElement).getAllByRole("listitem"),
+			).toHaveLength(5);
+		});
+
+		it("narrows as more is typed, and empties when the field is cleared", () => {
+			open("claude-opus-4-1", [OPUS]);
+			type("claude");
+			expect(matches()).toHaveLength(5);
+			type("sonnet");
+			expect(matches()).toEqual([
+				"Claude Sonnet",
+				"claude-sonnet-4",
+				"claude-sonnet-4-5",
+			]);
+			type("sonnet 4 5");
+			expect(matches()).toEqual(["claude-sonnet-4-5"]);
+			type("");
+			expect(matches()).toEqual([]);
+			expect(noMatchMessage()).toBeNull();
+		});
+
+		it("reads 'No model matches' when nothing does, and not otherwise", () => {
+			open("claude-opus-4-1", [OPUS]);
+			type("llama");
+			expect(noMatchMessage()).toBeTruthy();
+			expect(matches()).toEqual([]);
+			type("opus llama");
+			expect(noMatchMessage()).toBeTruthy();
+			type("opus");
+			expect(noMatchMessage()).toBeNull();
+			type("");
+			expect(noMatchMessage()).toBeNull();
+		});
+
+		it("searches only model ids and family names: not a cost, a token count, a date or a rate", () => {
+			open("claude-opus-4-1", [OPUS]);
+			// 7, 700 and 7.00 are the open model's own figures, 850 and 6.50 the haiku's.
+			for (const text of [
+				"7",
+				"700",
+				"850",
+				"7.00",
+				"6.50",
+				"2026-08-30",
+				"Input",
+				"Cost",
+				"responses",
+			]) {
+				type(text);
+				expect(matches(), text).toEqual([]);
+				expect(noMatchMessage(), text).toBeTruthy();
+			}
+		});
+
+		it("reads nothing, and not 'No model matches', for text that is only separators", () => {
+			open("claude-opus-4-1", [OPUS]);
+			for (const text of [" ", "-", " - . _ : / "]) {
+				type(text);
+				expect(field().value).toBe(text);
+				expect(list(), text).toBeNull();
+				expect(noMatchMessage(), text).toBeNull();
+			}
+		});
+
+		it("lists the new window's models when the window changes while the field holds text", () => {
+			const later = [
+				bucket("2026-09-10", [
+					totals("claude-opus-4-8", [4, 400, 2]),
+					totals("claude-opus-4-7", [2, 200, 1]),
+				]),
+			];
+			const view = open("claude-opus-4-1", [OPUS]);
+			type("opus");
+			expect(matches()).toEqual(["claude-opus-4-1"]);
+			view.rerender(
+				<ModelDetail
+					title="claude-opus-4-1"
+					rows={rowsOf(WINDOW, OPUS)}
+					days={later}
+					rates={RATES}
+					labelFor={modelLabeler(later)}
+					families={familiesOf(later)}
+					onSwitch={() => {}}
+					onClose={() => {}}
+				/>,
+			);
+			expect(field().value).toBe("opus");
+			expect(matches()).toEqual([
+				"Claude Opus",
+				"claude-opus-4-8",
+				"claude-opus-4-7",
+			]);
+		});
+
+		it("typing does not close the drawer or change what it shows", () => {
+			const onClose = vi.fn();
+			open("claude-opus-4-1", [OPUS], WINDOW, onClose);
+			type("haiku");
+			expect(onClose).not.toHaveBeenCalled();
+			expect(dialog().getAttribute("aria-label")).toBe("Model claude-opus-4-1");
+			expect(stat("Cost")).toBe("$7.00");
+		});
+
+		describe("pressing a match", () => {
+			const press: [string, (el: HTMLElement) => void][] = [
+				["a click", (el) => fireEvent.click(el)],
+				["Enter", (el) => pressMatchKey(el, "Enter")],
+				["Space", (el) => pressMatchKey(el, " ")],
+			];
+
+			it.each(press)(
+				"%s asks for that model, by its key, once, and clears the field",
+				(_name, activate) => {
+					const onSwitch = vi.fn();
+					open("claude-opus-4-1", [OPUS], WINDOW, () => {}, RATES, onSwitch);
+					type("haiku");
+					activate(match("claude-haiku-4-5"));
+					expect(onSwitch).toHaveBeenCalledTimes(1);
+					expect(onSwitch).toHaveBeenCalledWith("p/claude-haiku-4-5");
+					expect(field().value).toBe("");
+					expect(matches()).toEqual([]);
+					expect(noMatchMessage()).toBeNull();
+				},
+			);
+
+			it.each(press)(
+				"%s on a family asks for it by its name",
+				(_name, activate) => {
+					const onSwitch = vi.fn();
+					open("claude-opus-4-1", [OPUS], WINDOW, () => {}, RATES, onSwitch);
+					type("sonnet");
+					activate(match("Claude Sonnet"));
+					expect(onSwitch).toHaveBeenCalledTimes(1);
+					expect(onSwitch).toHaveBeenCalledWith("Claude Sonnet");
+					expect(field().value).toBe("");
+				},
+			);
+
+			it("asks for a version of a family by its own key", () => {
+				const onSwitch = vi.fn();
+				open("claude-opus-4-1", [OPUS], WINDOW, () => {}, RATES, onSwitch);
+				type("sonnet 4 5");
+				fireEvent.click(match("claude-sonnet-4-5"));
+				expect(onSwitch).toHaveBeenCalledWith("p/claude-sonnet-4-5");
+			});
+
+			it("clears the field when the match is the model already open, and keeps focus in the field", () => {
+				const onSwitch = vi.fn();
+				open("claude-opus-4-1", [OPUS], WINDOW, () => {}, RATES, onSwitch);
+				type("opus");
+				const button = match("claude-opus-4-1");
+				button.focus();
+				fireEvent.click(button);
+				expect(onSwitch).toHaveBeenCalledTimes(1);
+				expect(onSwitch).toHaveBeenCalledWith("p/claude-opus-4-1");
+				expect(field().value).toBe("");
+				expect(matches()).toEqual([]);
+				// The match's button went with the list: focus is not left on the body.
+				expect(button.isConnected).toBe(false);
+				expect(document.activeElement).toBe(field());
+			});
+
+			it("does not ask for anything before a match is pressed", () => {
+				const onSwitch = vi.fn();
+				open("claude-opus-4-1", [OPUS], WINDOW, () => {}, RATES, onSwitch);
+				type("haiku");
+				fireEvent.keyDown(field(), { key: "Enter" });
+				expect(onSwitch).not.toHaveBeenCalled();
+			});
+		});
+	});
+
 	describe("accessibility", () => {
 		it("axe finds no violation with a model's drawer open, on Cost, on Tokens and with the data table open", async () => {
 			open("claude-opus-4-1", [OPUS]);
@@ -457,6 +1107,52 @@ describe("ModelDetail", () => {
 			measure("Tokens");
 			await expectNoAxeViolations(document.body);
 			await tableOf("Daily Tokens data table");
+			await expectNoAxeViolations(document.body);
+		});
+
+		it("axe finds no violation with the Rates block on show: a table, a rate with none, an override and no rate at all", async () => {
+			open("Claude Sonnet", SONNETS, WINDOW, () => {}, [
+				card("claude-sonnet-4-5", {
+					rates: {
+						input: 3,
+						output: 15,
+						cacheRead: null,
+						cacheWrite: null,
+						reasoning: 20,
+					},
+					overridden: true,
+				}),
+				card("claude-sonnet-4", { rates: null, tableKey: null }),
+			]);
+			expect(
+				within(dialog()).getByRole("table", {
+					name: /^Rates for claude-sonnet-4-5/,
+				}),
+			).toBeTruthy();
+			await expectNoAxeViolations(document.body);
+		});
+
+		it("axe finds no violation with matches listed, with a family among them, and with 'No model matches'", async () => {
+			open("claude-opus-4-1", [OPUS]);
+			const field = within(dialog()).getByLabelText("Find a model");
+			fireEvent.change(field, { target: { value: "claude" } });
+			expect(
+				within(dialog()).getByRole("list", { name: "Matching models" }),
+			).toBeTruthy();
+			await expectNoAxeViolations(document.body);
+			fireEvent.change(field, { target: { value: "llama" } });
+			expect(within(dialog()).getByText("No model matches")).toBeTruthy();
+			await expectNoAxeViolations(document.body);
+		});
+
+		it("axe finds no violation with matches listed in a family's drawer, versions listed", async () => {
+			open("Claude Sonnet", SONNETS);
+			fireEvent.change(within(dialog()).getByLabelText("Find a model"), {
+				target: { value: "sonnet" },
+			});
+			expect(
+				within(dialog()).getByRole("list", { name: "Matching models" }),
+			).toBeTruthy();
 			await expectNoAxeViolations(document.body);
 		});
 
@@ -473,6 +1169,7 @@ describe("ModelDetail", () => {
 				<ModelTableSection
 					days={WINDOW}
 					models={rankModels(WINDOW)}
+					rates={RATES}
 					labelFor={labelFor}
 					windowLabel="Last 5 days"
 					previous={[]}

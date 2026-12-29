@@ -6,9 +6,11 @@ import {
 	type LatencyUsage,
 	type ModelLatency,
 	type ModelTotals,
+	type OverallLatency,
 	type PeriodTotals,
 	type PreviousModelTotals,
 	type ProjectTotals,
+	type RateCard,
 	type SessionTotals,
 	type SkillsUsage,
 	type SkillTotals,
@@ -105,6 +107,8 @@ interface SeriesInfo {
 	provider: string;
 	model: string;
 	key: string;
+	/** The rate card its rows share (the first row's: pricing gives every row of a model the same). */
+	rateCard: RateCard;
 }
 
 /**
@@ -207,6 +211,7 @@ export function tabulate(rows: readonly PricedRow[]): RowTable {
 				provider: row.provider,
 				model: row.model,
 				key: seriesKey(row.provider, row.model),
+				rateCard: row.rateCard,
 			});
 			models.set(row.model, series);
 		}
@@ -620,6 +625,41 @@ function skillsCollector(t: RowTable): Collector<SkillsUsage> {
 	};
 }
 
+/** Two ascending lists as one ascending list, in one pass. */
+function mergeTwo(a: Float64Array, b: Float64Array): Float64Array {
+	const out = new Float64Array(a.length + b.length);
+	let i = 0;
+	let j = 0;
+	let k = 0;
+	while (i < a.length && j < b.length) {
+		out[k++] =
+			(a[i] as number) <= (b[j] as number)
+				? (a[i++] as number)
+				: (b[j++] as number);
+	}
+	while (i < a.length) out[k++] = a[i++] as number;
+	while (j < b.length) out[k++] = b[j++] as number;
+	return out;
+}
+
+/**
+ * Ascending lists as one ascending list, merged pairwise so each value is copied about log2(n)
+ * times, rather than sorting the whole of them again.
+ */
+function mergeSorted(lists: Float64Array[]): Float64Array {
+	let round = lists;
+	while (round.length > 1) {
+		const next: Float64Array[] = [];
+		for (let i = 0; i < round.length; i += 2) {
+			const left = round[i] as Float64Array;
+			const right = round[i + 1];
+			next.push(right === undefined ? left : mergeTwo(left, right));
+		}
+		round = next;
+	}
+	return round[0] as Float64Array;
+}
+
 function latencyCollector(t: RowTable): Collector<LatencyUsage> {
 	const responses = new Float64Array(t.sourceNames.length);
 	const timed = new Float64Array(t.sourceNames.length);
@@ -654,10 +694,12 @@ function latencyCollector(t: RowTable): Collector<LatencyUsage> {
 				}
 			});
 			const byModel: ModelLatency[] = [];
+			const sortedLists: Float64Array[] = [];
 			durations.forEach((values, id) => {
 				const { provider, model } = t.seriesInfo[id] as SeriesInfo;
 				// A typed array sorts numbers as numbers, without a comparator call per pair.
 				const sorted = new Float64Array(values).sort();
+				sortedLists.push(sorted);
 				byModel.push({
 					provider,
 					model,
@@ -667,7 +709,18 @@ function latencyCollector(t: RowTable): Collector<LatencyUsage> {
 					p99: percentile(sorted, 0.99),
 				});
 			});
+			let overall: OverallLatency | null = null;
+			if (sortedLists.length > 0) {
+				const pooled = mergeSorted(sortedLists);
+				overall = {
+					responses: pooled.length,
+					p50: percentile(pooled, 0.5),
+					p95: percentile(pooled, 0.95),
+					p99: percentile(pooled, 0.99),
+				};
+			}
 			return {
+				overall,
 				sources: sources.sort((a, b) => a.source.localeCompare(b.source)),
 				byModel: byModel.sort(
 					(a, b) =>
@@ -871,6 +924,21 @@ function sessionsCollector(
 	};
 }
 
+/** The rate card of each model with a response in the window, in the order its rows first appeared. */
+function ratesCollector(t: RowTable): Collector<RateCard[]> {
+	const seen = new Uint8Array(t.seriesInfo.length);
+	return {
+		add(i) {
+			seen[t.series[i] as number] = 1;
+		},
+		finish() {
+			return t.seriesInfo.flatMap((info, series) =>
+				seen[series] === 1 ? [info.rateCard] : [],
+			);
+		},
+	};
+}
+
 function breakdownCollector(
 	t: RowTable,
 	{ dayCount, firstDay }: Span,
@@ -1051,6 +1119,7 @@ export type WindowAggregates = Pick<
 	| "days"
 	| "previous"
 	| "previousByModel"
+	| "rates"
 	| "efficiency"
 	| "skills"
 	| "latency"
@@ -1083,11 +1152,12 @@ export function aggregateWindow(
 	const projects = projectsCollector(table);
 	const sessions = sessionsCollector(table, span, sourceId);
 	const breakdown = breakdownCollector(table, span);
+	const rates = ratesCollector(table);
 	sweep(
 		table,
 		span,
 		sourceId,
-		[days, efficiency, skills, latency, projects, sessions, breakdown],
+		[days, efficiency, skills, latency, projects, sessions, breakdown, rates],
 		previous.add,
 	);
 	const earlier = previous.finish();
@@ -1095,6 +1165,7 @@ export function aggregateWindow(
 		days: days.finish(),
 		previous: earlier.total,
 		previousByModel: earlier.byModel,
+		rates: rates.finish(),
 		efficiency: efficiency.finish(),
 		skills: skills.finish(),
 		latency: latency.finish(),

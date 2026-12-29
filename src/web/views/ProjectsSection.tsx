@@ -9,6 +9,7 @@ import { type CSSProperties, useState } from "react";
 import type { ProjectTotals } from "../../usage-payload";
 import { Card } from "../components/Card";
 import { SectionHeader } from "../components/SectionHeader";
+import { SortHeader } from "../components/SortHeader";
 import {
 	formatCurrency,
 	formatInt,
@@ -50,20 +51,6 @@ const NOTE: CSSProperties = {
 	color: "var(--color-text-subtle)",
 };
 
-const SORT_BUTTON: CSSProperties = {
-	// Reads as the header's own text; the browser's focus ring stays.
-	padding: 0,
-	border: 0,
-	background: "transparent",
-	font: "inherit",
-	letterSpacing: "inherit",
-	textTransform: "inherit",
-	color: "inherit",
-	cursor: "pointer",
-	textDecoration: "underline dotted",
-	textUnderlineOffset: "0.25em",
-};
-
 const TOGGLE: CSSProperties = {
 	marginTop: "0.75rem",
 	padding: "0.35rem 0.75rem",
@@ -82,14 +69,6 @@ const COLUMNS: { key: ProjectSortKey; title: string; left?: boolean }[] = [
 	{ key: "tokens", title: "Tokens" },
 	{ key: "notionalCost", title: "Notional cost" },
 ];
-
-function ariaSort(
-	sort: ProjectSort | null,
-	key: ProjectSortKey,
-): "ascending" | "descending" | undefined {
-	if (sort?.key !== key) return undefined;
-	return sort.direction === "asc" ? "ascending" : "descending";
-}
 
 export function ProjectsSection({
 	projects,
@@ -126,24 +105,13 @@ export function ProjectsSection({
 						<thead>
 							<tr>
 								{COLUMNS.map(({ key, title, left }) => (
-									<th
+									<SortHeader
 										key={key}
-										aria-sort={ariaSort(sort, key)}
-										style={left ? { ...TH, textAlign: "left" } : TH}
-									>
-										<button
-											type="button"
-											style={SORT_BUTTON}
-											onClick={() => setSort(nextProjectSort(sort, key))}
-										>
-											{title}
-											{sort?.key === key ? (
-												<span aria-hidden="true">
-													{sort.direction === "asc" ? " \u25B2" : " \u25BC"}
-												</span>
-											) : null}
-										</button>
-									</th>
+										title={title}
+										left={left}
+										direction={sort?.key === key ? sort.direction : null}
+										onSort={() => setSort(nextProjectSort(sort, key))}
+									/>
 								))}
 								<th style={TH}>Share</th>
 							</tr>

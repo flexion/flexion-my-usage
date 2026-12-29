@@ -2,7 +2,10 @@
 // start as the reader's local time, and its models keyed like every other model on the page.
 // Plain data in, plain data out, like the other lib modules.
 import type { SessionTotals } from "../../usage-payload";
+import { sourceLabel } from "../../usage-source";
 import { type ModelRow, modelKey } from "./modelStacks";
+import { projectLabel } from "./projects";
+import { nextSort, sortedBy, type TableSort } from "./tableSort";
 
 /** A session's key: one source's session id (two sources may reuse an id). */
 export function sessionKey(session: SessionTotals): string {
@@ -22,4 +25,40 @@ export function formatStart(iso: string): string {
 /** The session's models as table rows, in the payload's order (costliest first). */
 export function sessionModelRows(session: SessionTotals): ModelRow[] {
 	return session.models.map((totals) => ({ ...totals, key: modelKey(totals) }));
+}
+
+/** A column of the Sessions table that can be sorted; Models is a list, so it cannot. */
+export type SessionSortKey =
+	"start" | "source" | "project" | "responses" | "tokens" | "notionalCost";
+
+export type SessionSort = TableSort<SessionSortKey>;
+
+/** The sort a press of a header gives: Start newest first, Source and Project A to Z, figures largest first. */
+export function nextSessionSort(
+	current: SessionSort | null,
+	key: SessionSortKey,
+): SessionSort {
+	return nextSort(
+		current,
+		key,
+		key === "source" || key === "project" ? "asc" : "desc",
+	);
+}
+
+/**
+ * The sessions, which come costliest first, in the order `sort` gives. Source and Project sort by
+ * the name the table shows. A tie keeps the costliest-first order, whichever way the column runs.
+ */
+export function sortSessions(
+	sessions: readonly SessionTotals[],
+	sort: SessionSort | null,
+): SessionTotals[] {
+	return sortedBy(sessions, sort, {
+		start: (session) => Date.parse(session.start),
+		source: (session) => sourceLabel(session.source),
+		project: (session) => projectLabel(session.project),
+		responses: (session) => session.responses,
+		tokens: (session) => session.tokens,
+		notionalCost: (session) => session.notionalCost,
+	});
 }

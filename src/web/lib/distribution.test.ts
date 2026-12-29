@@ -137,4 +137,68 @@ describe("dayDistribution", () => {
 		expect(same?.medianBin).toBe(2);
 		expect(same?.p90Bin).toBe(2);
 	});
+
+	it("gives the mean, p5, p95 and standard deviation of the days with usage", () => {
+		// Four $1 days and a $16 one: the mean is $4, each day sits $3 or $12 from it, so the
+		// variance is (4 * 9 + 144) / 5 = 36 and the (population) standard deviation $6.
+		const skewed = dayDistribution(costDays([1, 1, 1, 1, 16]), "cost");
+		expect(skewed?.median).toBe(1);
+		expect(skewed?.mean).toBe(4);
+		expect(skewed?.stdDev).toBe(6);
+		// Percentiles interpolate between ranks, as the median and p90 do.
+		const ten = dayDistribution(
+			costDays([10, 9, 8, 7, 6, 5, 4, 3, 2, 1]),
+			"cost",
+		);
+		expect(ten?.p5).toBeCloseTo(1.45, 10);
+		expect(ten?.p95).toBeCloseTo(9.55, 10);
+		expect(ten?.mean).toBe(5.5);
+		// Population, not sample: sqrt(82.5 / 10), not sqrt(82.5 / 9).
+		expect(ten?.stdDev).toBeCloseTo(Math.sqrt(8.25), 10);
+	});
+
+	it("leaves quiet days out of the mean, the percentiles and the spread", () => {
+		const padded = dayDistribution(
+			costDays([0, 1, 0, 1, 0, 1, 0, 1, 0, 16, 0, 0]),
+			"cost",
+		);
+		const bare = dayDistribution(costDays([1, 1, 1, 1, 16]), "cost");
+		expect(padded?.mean).toBe(4);
+		expect(padded?.stdDev).toBe(6);
+		expect(padded?.p5).toBe(bare?.p5);
+		expect(padded?.p95).toBe(bare?.p95);
+		expect(padded?.median).toBe(bare?.median);
+	});
+
+	it("reads one active day as that day throughout, with no spread", () => {
+		const one = dayDistribution(costDays([0, 5, 0]), "cost");
+		expect(one?.mean).toBe(5);
+		expect(one?.median).toBe(5);
+		expect(one?.p5).toBe(5);
+		expect(one?.p95).toBe(5);
+		expect(one?.stdDev).toBe(0);
+		expect(one?.meanBin).toBe(0);
+	});
+
+	it("recomputes the mean and spread over tokens when asked", () => {
+		const days = [
+			day("2026-09-01", 100, 10),
+			day("2026-09-02", 1, 30),
+			day("2026-09-03", 0, 0),
+		];
+		const dist = dayDistribution(days, "tokens");
+		expect(dist?.mean).toBe(20);
+		expect(dist?.stdDev).toBe(10);
+		expect(dayDistribution(days, "cost")?.mean).toBe(50.5);
+	});
+
+	it("says which bin the mean falls in, apart from the median's when a heavy day pulls it up", () => {
+		// Five days over five bins of width 3.2: the four $1 days (and so the median) in bin 0,
+		// the $4 mean in bin 1, the $16 day in the last.
+		const dist = dayDistribution(costDays([1, 1, 1, 1, 16]), "cost");
+		expect(dist?.medianBin).toBe(0);
+		expect(dist?.meanBin).toBe(1);
+		// A mean on the heaviest day's value (all days alike) sits in the last bin.
+		expect(dayDistribution(costDays([2, 2, 2]), "cost")?.meanBin).toBe(2);
+	});
 });

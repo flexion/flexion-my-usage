@@ -1440,6 +1440,14 @@ describe("claudeSource through runCli: one response in two transcripts", () => {
 					...row,
 					notionalCost: 1,
 					unpriced: false,
+					rateCard: {
+						provider: row.provider,
+						model: row.model,
+						rates: null,
+						tableKey: null,
+						listPrice: false,
+						overridden: false,
+					},
 				}));
 			},
 			priceAgain: async () => [],

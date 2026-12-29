@@ -12,6 +12,7 @@ import {
 	type ModelTotals,
 	tabulate,
 } from "./aggregate.js";
+import { percentile } from "./percentile.js";
 import { FIRST_PARTY_FALLBACK_LABEL, type PricedRow } from "./pricing.js";
 import { periodTotals, TOP_SESSIONS, unpricedModels } from "./usage-payload.js";
 import { previousWindowEnd, windowSpan } from "./usage-window.js";
@@ -103,15 +104,25 @@ function pricedRow(
 	} = {},
 ): PricedRow {
 	const { tokens, ...rest } = overrides;
+	const provider = rest.provider ?? "anthropic";
+	const model = rest.model ?? "claude-sonnet-4-5";
 	return {
 		source: "opencode",
-		provider: "anthropic",
-		model: "claude-sonnet-4-5",
+		provider,
+		model,
 		timestamp: at(2026, 9, 19, 9, 0),
 		sessionId: "ses_test",
 		messageId: "msg_test",
 		notionalCost: 0,
 		unpriced: false,
+		rateCard: {
+			provider,
+			model,
+			rates: null,
+			tableKey: null,
+			listPrice: false,
+			overridden: false,
+		},
 		...rest,
 		tokens: {
 			input: 0,
@@ -1112,7 +1123,7 @@ describe("aggregateLatency", () => {
 		pricedRow({ durationMs, ...over });
 
 	it("has nothing to report for a window with no responses", () => {
-		expect(latency([])).toEqual({ sources: [], byModel: [] });
+		expect(latency([])).toEqual({ sources: [], byModel: [], overall: null });
 	});
 
 	it("takes p50, p95 and p99 of a model's durations by linear interpolation between ranks", () => {
@@ -1234,6 +1245,7 @@ describe("aggregateLatency", () => {
 		expect(latency([pricedRow({ source: "other" })])).toEqual({
 			sources: [{ source: "other", responses: 1, timed: 0 }],
 			byModel: [],
+			overall: null,
 		});
 	});
 
@@ -1251,6 +1263,118 @@ describe("aggregateLatency", () => {
 			{ source: "opencode", responses: 2, timed: 2 },
 		]);
 		expect(out.byModel.map((m) => [m.responses, m.p50])).toEqual([[2, 3_000]]);
+	});
+
+	describe("overall (every timed response in the window, all models pooled)", () => {
+		it("is percentile() over every timed duration of every model, not an average of the models' own", () => {
+			// Sorted: 1s 2s 3s 4s 5s 6s. Ranks 2.5, 4.75 and 4.95 of 0..5.
+			const { overall } = latency([
+				timed(5_000, { model: "a" }),
+				timed(1_000, { model: "a" }),
+				timed(4_000, { model: "b" }),
+				timed(2_000, { model: "b" }),
+				timed(6_000, { provider: "gateway", model: "a" }),
+				timed(3_000, { model: "c" }),
+			]);
+			expect(overall?.responses).toBe(6);
+			expect(overall?.p50).toBeCloseTo(3_500, 6);
+			expect(overall?.p95).toBeCloseTo(5_750, 6);
+			expect(overall?.p99).toBeCloseTo(5_950, 6);
+		});
+
+		it("is not the mean of the models' p99, and not the busiest model's own row", () => {
+			const rows = [
+				...Array.from({ length: 99 }, () => timed(1_000, { model: "a" })),
+				timed(100_000, { model: "b" }),
+			];
+			const out = latency(rows);
+			// Rank 98.01 of 0..99: 1 s plus 1% of the way to 100 s.
+			expect(out.overall?.responses).toBe(100);
+			expect(out.overall?.p50).toBe(1_000);
+			expect(out.overall?.p95).toBe(1_000);
+			expect(out.overall?.p99).toBeCloseTo(1_990, 6);
+		});
+
+		it("gives one timed response as every percentile", () => {
+			expect(latency([timed(1_234)]).overall).toEqual({
+				responses: 1,
+				p50: 1_234,
+				p95: 1_234,
+				p99: 1_234,
+			});
+		});
+
+		it("leaves an untimed response out, never counting it as 0", () => {
+			const { overall } = latency([
+				timed(2_000),
+				pricedRow(),
+				pricedRow({ model: "untimed" }),
+				timed(4_000, { model: "other" }),
+			]);
+			expect(overall?.responses).toBe(2);
+			expect(overall?.p50).toBe(3_000);
+			expect(overall?.p95).toBeCloseTo(3_900, 6);
+			expect(overall?.p99).toBeCloseTo(3_980, 6);
+		});
+
+		it("is null, not zeros, when responses exist but none is timed", () => {
+			expect(
+				latency([pricedRow(), pricedRow({ source: "other" })]).overall,
+			).toBeNull();
+		});
+
+		it("covers the same window as the daily buckets", () => {
+			const { overall } = latency(
+				[
+					timed(1_000, { timestamp: at(2026, 9, 16, 23) }),
+					timed(2_000, { timestamp: at(2026, 9, 17, 0) }),
+					timed(4_000, { model: "b", timestamp: at(2026, 9, 19, 23) }),
+					timed(9_000, { timestamp: at(2026, 9, 20, 0) }),
+				],
+				3,
+			);
+			expect(overall).toMatchObject({ responses: 2, p50: 3_000 });
+		});
+
+		it("is the same whatever order the rows come in", () => {
+			const rows = [7, 1, 9, 3, 5, 2, 8].map((s, i) =>
+				timed(s * 1_000, {
+					model: i % 3 === 0 ? "a" : i % 3 === 1 ? "b" : "c",
+				}),
+			);
+			const forward = latency(rows).overall;
+			expect(latency([...rows].reverse()).overall).toEqual(forward);
+			expect(
+				latency([
+					rows[3],
+					rows[0],
+					rows[6],
+					rows[1],
+					rows[5],
+					rows[2],
+					rows[4],
+				] as PricedRow[]).overall,
+			).toEqual(forward);
+			expect(forward?.p50).toBe(5_000);
+		});
+
+		it("merges many models of uneven sizes into the same figures as sorting every duration together", () => {
+			const rows: PricedRow[] = [];
+			const all: number[] = [];
+			for (let m = 0; m < 7; m += 1) {
+				for (let n = 0; n < 1 + m * 3; n += 1) {
+					const ms = ((m + 1) * 7919 + n * 104_729) % 20_011;
+					rows.push(timed(ms, { model: `m${m}` }));
+					all.push(ms);
+				}
+			}
+			all.sort((a, b) => a - b);
+			const { overall } = latency(rows);
+			expect(overall?.responses).toBe(all.length);
+			expect(overall?.p50).toBeCloseTo(percentile(all, 0.5), 6);
+			expect(overall?.p95).toBeCloseTo(percentile(all, 0.95), 6);
+			expect(overall?.p99).toBeCloseTo(percentile(all, 0.99), 6);
+		});
 	});
 });
 
@@ -1767,6 +1891,59 @@ describe("aggregateBreakdown", () => {
 			sum((r) => r.input + r.output + r.cacheRead + r.cacheWrite + r.reasoning),
 		).toBe(totals.tokens);
 		expect(sum((r) => r.notionalCost)).toBeCloseTo(totals.notionalCost, 10);
+	});
+});
+
+// The rate cards aggregateWindow hands the Rates block (myusage-gow.51).
+describe("aggregateWindow: rate cards (myusage-gow.51)", () => {
+	const card = (model: string, input: number): PricedRow["rateCard"] => ({
+		provider: "anthropic",
+		model,
+		rates: {
+			input,
+			output: input * 5,
+			cacheRead: null,
+			cacheWrite: null,
+			reasoning: null,
+		},
+		tableKey: model,
+		listPrice: false,
+		overridden: false,
+	});
+	const made = (model: string, input: number, day: number, source = "claude") =>
+		pricedRow({
+			source,
+			model,
+			rateCard: card(model, input),
+			tokens: { input: 10 },
+			timestamp: at(2026, 9, day, 12),
+		});
+	const NOW_ = at(2026, 9, 19, 13);
+	// A 7-day window is the 13th to the 19th; the one before it, the 6th to the 12th.
+	const rows = [
+		made("today", 3, 19),
+		made("today", 3, 17),
+		made("midweek", 4, 15, "codex"),
+		made("before", 5, 10),
+		made("long-ago", 6, 1),
+	];
+
+	it("holds the card of each model with a response in the window, once, and of no model outside it", () => {
+		const { rates } = aggregateWindow(tabulate(rows), 7, NOW_, null);
+		expect(rates.map((r) => r.model).sort()).toEqual(["midweek", "today"]);
+		expect(rates.find((r) => r.model === "today")?.rates?.input).toBe(3);
+		expect(rates.find((r) => r.model === "midweek")?.rates?.input).toBe(4);
+	});
+
+	it("holds the cards of the source's own models when filtered to one", () => {
+		const { rates } = aggregateWindow(tabulate(rows), 7, NOW_, "codex");
+		expect(rates.map((r) => r.model)).toEqual(["midweek"]);
+	});
+
+	it("holds no card for a window with no responses", () => {
+		expect(
+			aggregateWindow(tabulate(rows), 3, at(2026, 9, 25), null).rates,
+		).toEqual([]);
 	});
 });
 

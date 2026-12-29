@@ -14,6 +14,16 @@ export function formatCurrency(n: number): string {
 }
 
 /**
+ * A price in USD per million tokens, as exact as the price is: at least cents ("$3.00") and as
+ * many more places as it has ("$0.075"), never rounded to a figure it is not.
+ */
+export function formatRate(perMillion: number): string {
+	const trimmed = perMillion.toFixed(10).replace(/0+$/, "");
+	const places = trimmed.length - trimmed.indexOf(".") - 1;
+	return `$${perMillion.toFixed(Math.max(2, places))}`;
+}
+
+/**
  * A token count with k/M/B suffixes; under 1k, a rounded integer. e.g. "7.06B", "1.20M",
  * "42.0k", "999".
  */

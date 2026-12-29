@@ -14,6 +14,7 @@ import type { DayResponses } from "../usage-day";
 import type { DayBucket, SessionTotals, UsagePayload } from "../usage-payload";
 import type { UsageWindow, WindowSelection } from "../usage-window";
 import { App } from "./App";
+import { expectNoAxeViolations } from "./a11y.fixtures.js";
 import { loadDayResponses, loadUsage } from "./api";
 import { holdCaughtErrorReports } from "./caughtErrors.fixtures.js";
 import { evenCosts, monthDays } from "./lib/projection.fixtures.js";
@@ -75,6 +76,7 @@ const PAYLOAD: UsagePayload = {
 	],
 	previous: { notionalCost: 1, tokens: 400, responses: 2 },
 	previousByModel: [],
+	rates: [],
 	efficiency: {
 		responses: 2,
 		input: 100,
@@ -109,6 +111,7 @@ const PAYLOAD: UsagePayload = {
 				p99: 3_970,
 			},
 		],
+		overall: { responses: 2, p50: 2_500, p95: 3_800, p99: 3_970 },
 	},
 	projects: [
 		{
@@ -274,6 +277,51 @@ describe("App", () => {
 		expect(await badge(PAYLOAD)).toBe(
 			"new, nothing before versus the previous 2 days",
 		);
+	});
+
+	it("shows the rates the server priced a model with in its drawer, from the payload's own rate cards (myusage-gow.51)", async () => {
+		const priced: UsagePayload = {
+			...PAYLOAD,
+			rates: [
+				{
+					provider: "p",
+					model: "alpha",
+					rates: {
+						input: 3,
+						output: 15,
+						cacheRead: 0.3,
+						cacheWrite: null,
+						reasoning: null,
+					},
+					tableKey: "claude-sonnet-4-5",
+					listPrice: false,
+					overridden: false,
+				},
+			],
+		};
+		render(
+			<App loadDay={neverLoadDay} save={noSave} load={async () => priced} />,
+		);
+		const models = await screen.findByRole("region", { name: "By model" });
+		fireEvent.click(
+			within(models).getByRole("button", {
+				name: /^alpha, show model details/,
+			}),
+		);
+		const table = within(screen.getByRole("dialog")).getByRole("table", {
+			name: /^Rates for alpha,/,
+		});
+		expect(
+			[...table.querySelectorAll("tbody tr")].map((tr) =>
+				[...tr.querySelectorAll("th, td")].map((cell) => cell.textContent),
+			),
+		).toEqual([
+			["Input", "$3.00"],
+			["Cache read", "$0.30"],
+			["Cache write", "none"],
+			["Output", "$15.00"],
+			["Reasoning", "billed as output"],
+		]);
 	});
 
 	/** What each link's target must hold, so a link can't land on the wrong (or an empty) section. */
@@ -560,7 +608,7 @@ describe("App", () => {
 				.getAllByRole("row")
 				.map((row) => row.textContent),
 		).toEqual(["ModelResponsesp50p95p99", "alpha22.5 s3.8 s4.0 s"]);
-		expect(section.textContent).toContain("claude: 2 of 2 responses");
+		expect(section.textContent).toContain("Claude Code: 2 of 2 responses");
 		expect(section.textContent).toContain("other: not reported");
 	});
 
@@ -1304,6 +1352,7 @@ function payloadFor(window: WindowSelection, cost: number): UsagePayload {
 		],
 		previous: { notionalCost: cost / 2, tokens: 10, responses: 1 },
 		previousByModel: [],
+		rates: [],
 		efficiency: {
 			responses: 1,
 			input: 10,
@@ -1321,14 +1370,33 @@ function payloadFor(window: WindowSelection, cost: number): UsagePayload {
 		projects: [],
 		sessions: [],
 		breakdown: [],
-		latency: { sources: [], byModel: [] },
+		latency: { sources: [], byModel: [], overall: null },
 		sources: [],
 		planMonthlyPrice: null,
 		skipped: { skipped: 0, total: 1 },
 	};
 }
 
+/**
+ * The payload with `count` days: quiet ones before its own day, as the server answers a window of that
+ * length, so what a test says about the length (the "previous N days" label) is true of the data.
+ */
+function spanning(payload: UsagePayload, count: number): UsagePayload {
+	const [last] = payload.days as [DayBucket];
+	const quiet = Array.from({ length: count - 1 }, (_, i) => ({
+		...last,
+		day: `2026-08-${String(31 - (count - 2 - i)).padStart(2, "0")}`,
+		byModel: {},
+		bySource: {},
+		notionalCost: 0,
+		tokens: 0,
+		responses: 0,
+	}));
+	return { ...payload, days: [...quiet, last] };
+}
+
 const COSTS: Record<UsageWindow, number> = {
+	today: 1,
 	"7d": 7,
 	"30d": 30,
 	"90d": 90,
@@ -1371,7 +1439,7 @@ function pressed(name: string): string | null {
 }
 
 describe("App: the time-window picker", () => {
-	it("offers 7, 30 and 90 days, month to date and a custom range, with the default (30 days) selected", async () => {
+	it("offers Today, 7, 30 and 90 days, month to date and a custom range, with the default (30 days) selected", async () => {
 		const { requested, load } = recordingLoad();
 		render(<App loadDay={neverLoadDay} save={noSave} load={load} />);
 		const group = screen.getByRole("group", { name: "Time window" });
@@ -1379,8 +1447,16 @@ describe("App: the time-window picker", () => {
 			within(group)
 				.getAllByRole("button")
 				.map((b) => b.textContent),
-		).toEqual(["7 days", "30 days", "90 days", "Month to date", "Custom"]);
+		).toEqual([
+			"Today",
+			"7 days",
+			"30 days",
+			"90 days",
+			"Month to date",
+			"Custom",
+		]);
 		expect(pressed("30 days")).toBe("true");
+		expect(pressed("Today")).toBe("false");
 		expect(pressed("Custom")).toBe("false");
 		expect(pressed("7 days")).toBe("false");
 		await screen.findByRole("region", { name: "Notional Cost" });
@@ -1397,6 +1473,71 @@ describe("App: the time-window picker", () => {
 		expect(pressed("30 days")).toBe("false");
 		expect(cost.textContent).toContain("$7.00");
 		expect(cost.textContent).toContain("Last 7 days");
+	});
+
+	it("choosing Today asks for it, puts it in the address, and the tiles compare with the previous day", async () => {
+		// Each window answers with its real number of days: 30 for the default, one for Today.
+		const requested: WindowSelection[] = [];
+		const load = async (window: WindowSelection) => {
+			requested.push(window);
+			return spanning(
+				payloadFor(window, costFor(window)),
+				window === "today" ? 1 : 30,
+			);
+		};
+		render(<App loadDay={neverLoadDay} save={noSave} load={load} />);
+		await screen.findByRole("region", { name: "Notional Cost" });
+		const kpi = () => screen.getByRole("region", { name: "Notional Cost" });
+		expect(within(kpi()).getByRole("img").getAttribute("aria-label")).toMatch(
+			/ versus the previous 30 days$/,
+		);
+		fireEvent.click(screen.getByRole("button", { name: "Today" }));
+		await kpiCost("$1.00");
+		expect(requested).toEqual(["30d", "today"]);
+		expect(pressed("Today")).toBe("true");
+		expect(pressed("30 days")).toBe("false");
+		expect(window.location.search).toBe("?window=today");
+		expect(kpi().textContent).toContain("Today");
+		expect(kpi().textContent).not.toContain("Last");
+		expect(within(kpi()).getByRole("img").getAttribute("aria-label")).toMatch(
+			/ versus the previous day$/,
+		);
+		// The chart's caption says Today too, rather than counting its days.
+		const chart = screen.getByRole("region", { name: "Daily Cost" });
+		expect(chart.textContent).toContain("Today");
+		expect(chart.textContent).not.toMatch(/Last \d+ days/);
+		await expectNoAxeViolations(document.body);
+	});
+
+	it("starts on Today when the URL says so", async () => {
+		window.history.replaceState(null, "", "/?window=today");
+		const { requested, load } = recordingLoad();
+		render(<App loadDay={neverLoadDay} save={noSave} load={load} />);
+		await kpiCost("$1.00");
+		expect(requested).toEqual(["today"]);
+		expect(pressed("Today")).toBe("true");
+		expect(pressed("30 days")).toBe("false");
+	});
+
+	it("choosing Today from a URL on 7 days, Back returns to the window before and Forward to Today", async () => {
+		window.history.replaceState(null, "", "/?window=7d");
+		const { requested, load } = recordingLoad();
+		render(<App loadDay={neverLoadDay} save={noSave} load={load} />);
+		await screen.findByRole("region", { name: "Notional Cost" });
+		fireEvent.click(screen.getByRole("button", { name: "Today" }));
+		await kpiCost("$1.00");
+		await act(async () => {
+			window.history.back();
+		});
+		await waitFor(() => expect(pressed("7 days")).toBe("true"));
+		await kpiCost("$7.00");
+		expect(pressed("Today")).toBe("false");
+		expect(requested).toEqual(["7d", "today", "7d"]);
+		await act(async () => {
+			window.history.forward();
+		});
+		await waitFor(() => expect(pressed("Today")).toBe("true"));
+		await kpiCost("$1.00");
 	});
 
 	it("starts on month to date when the URL says so, and labels it as such", async () => {

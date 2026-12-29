@@ -50,6 +50,16 @@ const MAX_RATE_PER_MILLION = 1_000_000;
 
 const PER_MILLION = 1_000_000;
 
+/** Every rate a priced row can use; the file sets all of them but `reasoning`. */
+const TABLE_RATES = [
+	"input",
+	"output",
+	"cacheRead",
+	"cacheWrite",
+	"reasoning",
+] as const;
+type TableRate = (typeof TABLE_RATES)[number];
+
 export function overrideKey(provider: string, model: string): string {
 	return `${provider}\u0000${model}`;
 }
@@ -172,23 +182,29 @@ export function applyOverride(
 	provider: string,
 ): Resolution | undefined {
 	if (!override) return resolution;
-	const base = resolution?.ok ? resolution.rates : undefined;
-	const input = override.input ?? base?.input;
-	const output = override.output ?? base?.output;
+	const base = resolution?.ok ? resolution : undefined;
+	const input = override.input ?? base?.rates.input;
+	const output = override.output ?? base?.rates.output;
 	if (input === undefined || output === undefined) return resolution;
 	// Spread the table's entry first so a rate the override leaves out (including the reasoning
 	// rate, which the file cannot set) stays the table's.
 	const rates: ModelRates = {
-		...base,
-		provider: base?.provider ?? provider,
+		...base?.rates,
+		provider: base?.rates.provider ?? provider,
 		input,
 		output,
 	};
 	if (override.cacheRead !== undefined) rates.cacheRead = override.cacheRead;
 	if (override.cacheWrite !== undefined) rates.cacheWrite = override.cacheWrite;
+	// The key is named only while a rate in effect still comes from that entry.
+	const given: Partial<Record<TableRate, number>> = override;
+	const fromTable = TABLE_RATES.some(
+		(field) => given[field] === undefined && rates[field] !== undefined,
+	);
 	return {
 		ok: true,
 		rates,
+		tableKey: base && fromTable ? base.tableKey : null,
 		fallback: false,
 		overridden: true,
 	};

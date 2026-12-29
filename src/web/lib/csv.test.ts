@@ -244,6 +244,12 @@ describe("csvFilename", () => {
 		);
 	});
 
+	it("names Today by its one day", () => {
+		expect(csvFilename("today", [day("2026-09-01")])).toBe(
+			"my-usage-today-2026-09-01-to-2026-09-01.csv",
+		);
+	});
+
 	it('names a custom range "custom", with its first and last day', () => {
 		expect(
 			csvFilename({ from: "2026-03-01", to: "2026-03-10" }, [

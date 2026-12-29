@@ -132,6 +132,12 @@ export type Resolution =
 	| {
 			ok: true;
 			rates: ModelRates;
+			/**
+			 * The price-table key the rates came from: the first hit in the order the rule tries its
+			 * prefixes when several keys agree. With an override, the key the rates it leaves out came
+			 * from; null when the table supplied none of the rates in effect.
+			 */
+			tableKey: string | null;
 			/** True when the row's provider has no rule and a first-party price was used. */
 			fallback: boolean;
 			/** True when a local override (pricing-overrides.ts) supplied some of the rates. */
@@ -150,17 +156,20 @@ function sameEffectiveRates(a: ModelRates, b: ModelRates): boolean {
 	);
 }
 
-/** The rates of the table entries a rule accepts for `model`. */
-function ruleHits(
-	table: PriceTable,
-	rule: ProviderRule,
-	model: string,
-): ModelRates[] {
-	const hits: ModelRates[] = [];
+/** A table entry a rule accepts: its key and its rates. */
+interface Hit {
+	key: string;
+	rates: ModelRates;
+}
+
+/** The entries a rule accepts for `model`, in the order the rule tries its prefixes. */
+function ruleHits(table: PriceTable, rule: ProviderRule, model: string): Hit[] {
+	const hits: Hit[] = [];
 	for (const prefix of rule.prefixes) {
-		const rates = table.get(prefix + model);
+		const key = prefix + model;
+		const rates = table.get(key);
 		if (rates && rule.litellmProviders.includes(rates.provider)) {
-			hits.push(rates);
+			hits.push({ key, rates });
 		}
 	}
 	return hits;
@@ -170,12 +179,15 @@ function ruleHits(
  * One answer from the candidate entries: none, or several that disagree on an effective rate,
  * leave the row unpriced rather than guessed; otherwise there is a single distinct rate set.
  */
-function settle(hits: ModelRates[], fallback: boolean): Resolution {
+function settle(hits: Hit[], fallback: boolean): Resolution {
 	const [first] = hits;
-	if (!first || !hits.every((hit) => sameEffectiveRates(first, hit))) {
+	if (
+		!first ||
+		!hits.every((hit) => sameEffectiveRates(first.rates, hit.rates))
+	) {
 		return { ok: false };
 	}
-	return { ok: true, rates: first, fallback };
+	return { ok: true, rates: first.rates, tableKey: first.key, fallback };
 }
 
 /**

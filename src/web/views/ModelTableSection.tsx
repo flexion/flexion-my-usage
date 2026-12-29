@@ -10,6 +10,7 @@
 // model's plain row. Which families are open is local state keyed by family name, so it survives
 // a re-rank, and so does the chosen measure.
 import { type CSSProperties, type ReactNode, useState } from "react";
+import type { DayBucket } from "../../usage-payload";
 import { Card } from "../components/Card";
 import { KpiCard } from "../components/KpiCard";
 import { MeasureToggle, type ToggleOption } from "../components/MeasureToggle";
@@ -265,6 +266,8 @@ export function ModelTableSection({
 	labelFor,
 	windowLabel,
 }: {
+	/** Every day of the window: the model drawer draws its series from them. */
+	days: DayBucket[];
 	/** Every model with usage in the window, in any order: the section ranks them itself. */
 	models: ModelRow[];
 	labelFor: (key: string) => string;

@@ -4,13 +4,22 @@ import {
 	fireEvent,
 	render,
 	screen,
+	waitFor,
 	within,
 } from "@testing-library/react";
+import { StrictMode, useState } from "react";
 import { afterEach, describe, expect, it } from "vitest";
-import type { ModelRow } from "../lib/modelStacks";
+import type { DayBucket } from "../../usage-payload";
+import { WINDOW as FIVE_DAYS } from "../lib/modelSeries.fixtures.js";
+import { type ModelRow, modelLabeler, rankModels } from "../lib/modelStacks";
+import { neverLoadDay } from "../loadDay.fixtures.js";
+import { DayDetail } from "./DayDetail";
 import { ModelTableSection, sharePct } from "./ModelTableSection";
 
 afterEach(cleanup);
+afterEach(() => {
+	document.body.style.paddingRight = "";
+});
 
 function row(
 	model: string,
@@ -35,9 +44,10 @@ const label = (key: string) => key.replace(/^p\//, "");
 // Deliberately not the app's default window label, so a hard-coded label cannot pass.
 const WINDOW = "Last 7 days";
 
-function section(models: ModelRow[], labelFor = label) {
+function section(models: ModelRow[], labelFor = label, days: DayBucket[] = []) {
 	return render(
 		<ModelTableSection
+			days={days}
 			models={models}
 			labelFor={labelFor}
 			windowLabel={WINDOW}
@@ -66,7 +76,7 @@ const rowTexts = () =>
 		.map((r) => r.textContent ?? "");
 
 const familyButton = (name: string) =>
-	screen.getByRole("button", { name: new RegExp(name) });
+	screen.getByRole("button", { name: new RegExp(`^${name}$`) });
 
 const rankBy = (name: "Cost" | "Tokens" | "Responses") =>
 	fireEvent.click(screen.getByRole("button", { name }));
@@ -116,7 +126,10 @@ describe("ModelTableSection", () => {
 			["label<p/claude-opus-4-1>", "1,200", "1.5k", "$3.00", "75.0%"],
 			["label<p/claude-haiku-4-5>", "1", "20", "$1.00", "25.0%"],
 		]);
-		expect(document.querySelectorAll("[aria-expanded]")).toHaveLength(0);
+		// The model drawer's buttons are expanded-or-not too; a family toggle is the one without a popup.
+		expect(
+			document.querySelectorAll("[aria-expanded]:not([aria-haspopup])"),
+		).toHaveLength(0);
 	});
 
 	it("shows the window's invocations and tokens as KPIs, summed over every model, priced or not", () => {
@@ -357,6 +370,7 @@ describe("ModelTableSection", () => {
 		fireEvent.click(familyButton("Claude Sonnet"));
 		view.rerender(
 			<ModelTableSection
+				days={[]}
 				models={models(1, 9)}
 				labelFor={label}
 				windowLabel={WINDOW}
@@ -499,5 +513,356 @@ describe("ModelTableSection", () => {
 		expect(screen.queryByRole("table")).toBeNull();
 		expect(screen.queryByRole("group", { name: "Rank by" })).toBeNull();
 		expect(screen.queryByRole("region", { name: "Invocations" })).toBeNull();
+	});
+});
+
+/** The By Model table with a button that opens a day's drawer beside it, as the page has both. */
+function TableAndDay() {
+	const [day, setDay] = useState<DayBucket | null>(null);
+	return (
+		<>
+			<ModelTableSection
+				days={FIVE_DAYS}
+				models={rankModels(FIVE_DAYS)}
+				labelFor={modelLabeler(FIVE_DAYS)}
+				windowLabel="Last 5 days"
+			/>
+			<button type="button" onClick={() => setDay(FIVE_DAYS[2] as DayBucket)}>
+				Open day
+			</button>
+			{day && (
+				<DayDetail
+					day={day}
+					labelFor={modelLabeler(FIVE_DAYS)}
+					loadResponses={neverLoadDay}
+					onClose={() => setDay(null)}
+				/>
+			)}
+		</>
+	);
+}
+
+// The model drawer (myusage-gow.39), opened from a button on each model and family row. The
+// window is the five days in lib/modelSeries.fixtures.ts: opus $7.00, haiku $6.50 and the two
+// Sonnet versions $3.00 together, ranked in that order on cost, each with a daily pattern of its
+// own. The drawer's own content (chart, table, marks) is tested in ModelDetail.test.tsx.
+describe("the model drawer", () => {
+	const OPUS = "claude-opus-4-1";
+	const HAIKU = "claude-haiku-4-5";
+	const FAMILY = "Claude Sonnet";
+
+	const days = FIVE_DAYS;
+	const drawerSection = (window: DayBucket[] = days) =>
+		render(
+			<ModelTableSection
+				days={window}
+				models={rankModels(window)}
+				labelFor={modelLabeler(window)}
+				windowLabel="Last 5 days"
+			/>,
+		);
+
+	const detailsName = (name: string) => `${name}, show model details`;
+	const detailsButton = (name: string) =>
+		screen.getByRole("button", { name: detailsName(name) });
+	const openModel = (name: string) => {
+		const button = detailsButton(name);
+		button.focus();
+		fireEvent.click(button);
+		return button;
+	};
+	const dialogs = () =>
+		screen.queryAllByRole("dialog").map((d) => d.getAttribute("aria-label"));
+	const drawer = () => screen.getByRole("dialog");
+	const stat = (term: string) =>
+		[...drawer().querySelectorAll("dt")].find((dt) => dt.textContent === term)
+			?.nextElementSibling?.textContent;
+	/** The table row whose first cell is `name`: [Model, Responses, Tokens, Notional cost, Share]. */
+	const rowFor = (name: string) =>
+		table()
+			.slice(1)
+			.find((cells) => cells[0] === name) as string[];
+	const drawerMeasure = (name: "Cost" | "Tokens") =>
+		fireEvent.click(
+			within(
+				within(drawer()).getByRole("group", { name: "Measure" }),
+			).getByRole("button", { name }),
+		);
+	const dataTable = async (name: string) => {
+		const summary = within(drawer()).getByText(name);
+		const details = summary.closest("details") as HTMLDetailsElement;
+		if (!details.open) fireEvent.click(summary);
+		await waitFor(() => expect(details.querySelector("table")).not.toBeNull());
+		return [...details.querySelectorAll("tbody tr")].map((r) =>
+			[...r.querySelectorAll("th, td")].map((c) => c.textContent ?? ""),
+		);
+	};
+
+	it("shows no drawer until a model is opened", () => {
+		drawerSection();
+		expect(dialogs()).toEqual([]);
+		expect(document.body.style.paddingRight).toBe("");
+	});
+
+	it("gives each model row and each family row a button whose accessible name starts with the row's visible label", () => {
+		drawerSection();
+		const rows = within(screen.getByRole("table")).getAllByRole("row").slice(1);
+		expect(bodyLabels()).toEqual([OPUS, HAIKU, FAMILY]);
+		for (const row of rows) {
+			const visible = row.querySelector("td")?.textContent as string;
+			const button = within(row).getByRole("button", {
+				name: (name) => name.endsWith(", show model details"),
+			});
+			expect(button.getAttribute("aria-label")?.startsWith(visible)).toBe(true);
+			expect(button.getAttribute("aria-label")).toBe(detailsName(visible));
+		}
+	});
+
+	it("gives each version of an expanded family its own button, named by the version's label", () => {
+		drawerSection();
+		fireEvent.click(familyButton(FAMILY));
+		expect(bodyLabels()).toEqual([
+			OPUS,
+			HAIKU,
+			FAMILY,
+			"claude-sonnet-4-5",
+			"claude-sonnet-4",
+		]);
+		expect(detailsButton("claude-sonnet-4-5")).toBeTruthy();
+		expect(detailsButton("claude-sonnet-4")).toBeTruthy();
+		expect(detailsButton(FAMILY)).toBeTruthy();
+	});
+
+	it("opens a model beside the table, with its button marked as the open one", () => {
+		drawerSection();
+		const expanded = () =>
+			screen
+				.getAllByRole("button", { name: /, show model details$/ })
+				.map((b) => b.getAttribute("aria-expanded"));
+		expect(expanded()).toEqual(["false", "false", "false"]);
+		openModel(HAIKU);
+		expect(dialogs()).toEqual([`Model ${HAIKU}`]);
+		expect(expanded()).toEqual(["false", "true", "false"]);
+		expect(detailsButton(HAIKU).getAttribute("aria-haspopup")).toBe("dialog");
+	});
+
+	it("the drawer's totals are the row's: responses, tokens, cost and share, for a model, a family and a version", () => {
+		drawerSection();
+		fireEvent.click(familyButton(FAMILY));
+		for (const name of [
+			OPUS,
+			HAIKU,
+			FAMILY,
+			"claude-sonnet-4-5",
+			"claude-sonnet-4",
+		]) {
+			const [, responses, tokens, cost, share] = rowFor(name) as string[];
+			openModel(name);
+			expect(drawer().getAttribute("aria-label")).toBe(`Model ${name}`);
+			expect(stat("Responses")).toBe(responses);
+			expect(stat("Tokens")).toBe(tokens);
+			expect(stat("Cost")).toBe(cost);
+			expect(
+				within(drawer()).getByRole("heading", { level: 3 }).textContent,
+			).toBe(`${name} - ${cost}, ${tokens} tokens, ${responses} responses`);
+			// The table ranks by cost to begin with, so its share is the share of cost.
+			expect(stat("Share of window")).toBe(share);
+			fireEvent.keyDown(document, { key: "Escape" });
+		}
+		// Written out, so a row and a drawer that were wrong alike would still fail.
+		expect(rowFor(OPUS)).toEqual([OPUS, "4", "700", "$7.00", "42.4%"]);
+		expect(rowFor(FAMILY)).toEqual([FAMILY, "5", "280", "$3.00", "18.2%"]);
+	});
+
+	it("the Tokens toggle switches the drawer's chart and its table to tokens, and leaves the table's ranking alone", async () => {
+		drawerSection();
+		openModel(HAIKU);
+		expect(
+			within(drawer())
+				.getByRole("img", { name: /^Daily (Cost|Tokens) of / })
+				.getAttribute("aria-label"),
+		).toMatch(/^Daily Cost of claude-haiku-4-5, 5 days/);
+		expect(await dataTable("Daily Cost data table")).toEqual([
+			["2026-08-30", "$0.25"],
+			["2026-08-31", "$3.00"],
+			["2026-09-01", "$0.00"],
+			["2026-09-02", "$3.00"],
+			["2026-09-03", "$0.25"],
+		]);
+		drawerMeasure("Tokens");
+		expect(
+			within(drawer())
+				.getByRole("img", { name: /^Daily (Cost|Tokens) of / })
+				.getAttribute("aria-label"),
+		).toMatch(/^Daily Tokens of claude-haiku-4-5, 5 days/);
+		expect(await dataTable("Daily Tokens data table")).toEqual([
+			["2026-08-30", "25"],
+			["2026-08-31", "300"],
+			["2026-09-01", "0"],
+			["2026-09-02", "500"],
+			["2026-09-03", "25"],
+		]);
+		// The "Tokens" in the drawer is not the table's "Rank by Tokens".
+		expect(sortedColumn()).toEqual([["Notional cost", "descending"]]);
+		expect(bodyLabels()).toEqual([OPUS, HAIKU, FAMILY]);
+	});
+
+	it("would fail if faked: each model's drawer table is that model's own days, adding up to its row", async () => {
+		drawerSection();
+		const sumOf = (rows: string[][]) =>
+			rows.reduce((n, r) => n + Number((r[1] as string).replace("$", "")), 0);
+		openModel(OPUS);
+		const opus = await dataTable("Daily Cost data table");
+		openModel(HAIKU);
+		expect(dialogs()).toEqual([`Model ${HAIKU}`]);
+		const haiku = await dataTable("Daily Cost data table");
+		expect(opus.map((r) => r[1])).toEqual([
+			"$1.00",
+			"$0.00",
+			"$4.00",
+			"$0.00",
+			"$2.00",
+		]);
+		expect(haiku.map((r) => r[1])).toEqual([
+			"$0.25",
+			"$3.00",
+			"$0.00",
+			"$3.00",
+			"$0.25",
+		]);
+		expect(`$${sumOf(opus).toFixed(2)}`).toBe(rowFor(OPUS)[3]);
+		expect(`$${sumOf(haiku).toFixed(2)}`).toBe(rowFor(HAIKU)[3]);
+		// Not the window's day totals ($1.75, $3.75, $5.50, $3.50, $2.50 = $16.50).
+		expect(sumOf(opus) + sumOf(haiku)).toBeLessThan(16.5);
+	});
+
+	it("a family's drawer table is the per-day sum of its versions", async () => {
+		drawerSection();
+		openModel(FAMILY);
+		const rows = await dataTable("Daily Cost data table");
+		expect(rows.map((r) => r[1])).toEqual([
+			"$0.75",
+			"$0.75",
+			"$1.00",
+			"$0.50",
+			"$0.00",
+		]);
+		expect(
+			within(within(drawer()).getByRole("list", { name: "Versions" }))
+				.getAllByRole("listitem")
+				.map((li) => li.textContent),
+		).toEqual([
+			"claude-sonnet-4-52 responses150 tokens$1.50",
+			"claude-sonnet-43 responses130 tokens$1.50",
+		]);
+	});
+
+	it("opening the family toggle expands the family and opens no drawer", () => {
+		drawerSection();
+		fireEvent.click(familyButton(FAMILY));
+		expect(dialogs()).toEqual([]);
+		expect(bodyLabels()).toContain("claude-sonnet-4");
+	});
+
+	it("carries the 'no rate' and 'override' marks over to the drawer", () => {
+		const marked = [
+			...FIVE_DAYS.slice(0, 4),
+			{
+				...(FIVE_DAYS[4] as DayBucket),
+				byModel: {
+					...(FIVE_DAYS[4] as DayBucket).byModel,
+					"p/claude-haiku-4-5": {
+						provider: "p",
+						model: "claude-haiku-4-5",
+						notionalCost: 0,
+						tokens: 40,
+						unpricedTokens: 40,
+						responses: 1,
+						overridden: true as const,
+					},
+				},
+			},
+		];
+		drawerSection(marked);
+		openModel(HAIKU);
+		expect(within(drawer()).getByText("no rate")).toBeTruthy();
+		expect(within(drawer()).getByText("override")).toBeTruthy();
+		fireEvent.keyDown(document, { key: "Escape" });
+		openModel(OPUS);
+		expect(within(drawer()).queryByText("no rate")).toBeNull();
+		expect(within(drawer()).queryByText("override")).toBeNull();
+	});
+
+	it("Escape closes the drawer and focus returns to the button that opened it", () => {
+		drawerSection();
+		const opener = openModel(OPUS);
+		expect(document.activeElement).toBe(
+			within(drawer()).getByRole("button", { name: "Close" }),
+		);
+		fireEvent.keyDown(document, { key: "Escape" });
+		expect(dialogs()).toEqual([]);
+		expect(document.activeElement).toBe(opener);
+		expect(opener.getAttribute("aria-expanded")).toBe("false");
+		expect(document.body.style.paddingRight).toBe("");
+	});
+
+	it("the Close button closes it too, and focus returns to the family row's button", () => {
+		drawerSection();
+		const opener = openModel(FAMILY);
+		fireEvent.click(within(drawer()).getByRole("button", { name: "Close" }));
+		expect(dialogs()).toEqual([]);
+		expect(document.activeElement).toBe(opener);
+	});
+
+	it("returns focus to the button under StrictMode, which runs each effect twice", () => {
+		render(
+			<StrictMode>
+				<ModelTableSection
+					days={days}
+					models={rankModels(days)}
+					labelFor={modelLabeler(days)}
+					windowLabel="Last 5 days"
+				/>
+			</StrictMode>,
+		);
+		const opener = openModel(OPUS);
+		fireEvent.keyDown(document, { key: "Escape" });
+		expect(dialogs()).toEqual([]);
+		expect(document.activeElement).toBe(opener);
+	});
+
+	it("opening another model swaps the content, and the same model's button again closes it", () => {
+		drawerSection();
+		openModel(OPUS);
+		expect(stat("Cost")).toBe("$7.00");
+		openModel(HAIKU);
+		expect(dialogs()).toEqual([`Model ${HAIKU}`]);
+		expect(stat("Cost")).toBe("$6.50");
+		openModel(FAMILY);
+		expect(dialogs()).toEqual([`Model ${FAMILY}`]);
+		expect(stat("Cost")).toBe("$3.00");
+		openModel(FAMILY);
+		expect(dialogs()).toEqual([]);
+	});
+
+	describe("one drawer at a time, with a day's", () => {
+		it("opening a day closes the model drawer", () => {
+			render(<TableAndDay />);
+			const opener = openModel(OPUS);
+			expect(dialogs()).toEqual([`Model ${OPUS}`]);
+			fireEvent.click(screen.getByRole("button", { name: "Open day" }));
+			expect(dialogs()).toEqual(["Usage on 2026-09-01"]);
+			expect(opener.getAttribute("aria-expanded")).toBe("false");
+			expect(document.body.style.paddingRight).toBe("min(26rem, 60vw)");
+		});
+
+		it("opening a model closes the day's drawer", () => {
+			render(<TableAndDay />);
+			fireEvent.click(screen.getByRole("button", { name: "Open day" }));
+			expect(dialogs()).toEqual(["Usage on 2026-09-01"]);
+			openModel(HAIKU);
+			expect(dialogs()).toEqual([`Model ${HAIKU}`]);
+			expect(document.body.style.paddingRight).toBe("min(26rem, 60vw)");
+		});
 	});
 });

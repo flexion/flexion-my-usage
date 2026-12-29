@@ -62,15 +62,39 @@ await turn();
 const ms = performance.now() - started;
 
 const redrawn = document.querySelector('section[aria-label="Daily Tokens"]');
+// What the year page had drawn before the model drawer was asked for: no drawer, so no series for it.
+const drawersBefore = document.querySelectorAll('[role="dialog"]').length;
+const redrawnReport = {
+	sections: document.querySelectorAll("section").length,
+	areas: redrawn?.querySelectorAll(".recharts-area-area").length ?? 0,
+	chart:
+		redrawn?.querySelector('[role="img"]')?.getAttribute("aria-label") ?? null,
+};
+
+// Then the By Model table's first model button opens that model's drawer over the whole year: the
+// series is built when it opens, and the time is from the click to the drawer on the page.
+const opener = document.querySelector(
+	'section[aria-label="By model"] button[aria-haspopup="dialog"]',
+);
+const opening = performance.now();
+opener?.dispatchEvent(new dom.window.MouseEvent("click", { bubbles: true }));
+await turn();
+const openedMs = performance.now() - opening;
+const drawer = document.querySelector('[role="dialog"]');
+const drawerReport = {
+	before: drawersBefore,
+	opener: opener?.getAttribute("aria-label") ?? null,
+	ms: openedMs,
+	dialogs: document.querySelectorAll('[role="dialog"]').length,
+	label: drawer?.getAttribute("aria-label") ?? null,
+	chart:
+		drawer?.querySelector('[role="img"]')?.getAttribute("aria-label") ?? null,
+};
 process.stdout.write(
 	`${JSON.stringify({
 		ms,
-		sections: document.querySelectorAll("section").length,
-		// What was drawn, not just what was announced: one filled area per model's stack.
-		areas: redrawn?.querySelectorAll(".recharts-area-area").length ?? 0,
-		chart:
-			redrawn?.querySelector('[role="img"]')?.getAttribute("aria-label") ??
-			null,
+		...redrawnReport,
+		drawer: drawerReport,
 	})}\n`,
 );
 process.exit(0);

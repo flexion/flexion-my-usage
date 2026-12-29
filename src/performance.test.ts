@@ -18,6 +18,8 @@ import { beforeAll, describe, expect, it, vi } from "vitest";
 const SERVER_BUDGET_MS = 1_000;
 /** The longest the page may take, from mount to a control answering, on the same year. */
 const PAGE_BUDGET_MS = 2_000;
+/** The longest a model's drawer may take to open over the same year, from the click to the drawer. */
+const DRAWER_BUDGET_MS = 1_000;
 
 // Generating the rows or the payload takes a few seconds before anything is timed.
 vi.setConfig({ testTimeout: 120_000, hookTimeout: 360_000 });
@@ -204,6 +206,15 @@ describe("the page on a year of heavy usage", () => {
 		sections: number;
 		areas: number;
 		chart: string | null;
+		drawer: {
+			before: number;
+			opener: string | null;
+			ms: number;
+			dialogs: number;
+			label: string | null;
+			chart: string | null;
+			bars: number;
+		};
 	};
 	let run: Run;
 	beforeAll(() => {
@@ -213,7 +224,12 @@ describe("the page on a year of heavy usage", () => {
 					NODE_ENV: "production",
 					TSX_TSCONFIG_PATH: PAGE_TSCONFIG,
 				}),
-			(result) => result.ms,
+			// Over budget on either: the drawer's, scaled to the page's.
+			(result) =>
+				Math.max(
+					result.ms,
+					(result.drawer.ms / DRAWER_BUDGET_MS) * PAGE_BUDGET_MS,
+				),
 			PAGE_BUDGET_MS,
 		);
 	});
@@ -225,5 +241,21 @@ describe("the page on a year of heavy usage", () => {
 		// And drawn: the chart has its areas, not only its text alternative.
 		expect(run.areas).toBeGreaterThanOrEqual(1);
 		expect(run.ms).toBeLessThan(PAGE_BUDGET_MS);
+	});
+
+	it(`opens a model's drawer over the whole year within ${DRAWER_BUDGET_MS} ms`, () => {
+		const { drawer } = run;
+		// No drawer was open before the click: the page does not open one itself.
+		expect(drawer.before).toBe(0);
+		// The first model's button opened one drawer, named for that model...
+		expect(drawer.opener ?? "").toMatch(/, show model details$/);
+		expect(drawer.dialogs).toBe(1);
+		expect(drawer.label).toBe(
+			`Model ${(drawer.opener as string).replace(/, show model details$/, "")}`,
+		);
+		// ...and drew the model across every day of the year, not a truncated window.
+		expect(drawer.chart).toMatch(/365 days from 2025-06-16 to 2026-06-15/);
+		expect(drawer.bars).toBe(365);
+		expect(drawer.ms).toBeLessThan(DRAWER_BUDGET_MS);
 	});
 });

@@ -9,13 +9,25 @@
 // with summed figures and a toggle that reveals its versions; a family of one model is just that
 // model's plain row. Which families are open is local state keyed by family name, so it survives
 // a re-rank, and so does the chosen measure.
-import { type CSSProperties, type ReactNode, useState } from "react";
+//
+// Each model row, each family row and each version row also has a button that opens that model (or
+// the family, its versions summed) in the right-edge drawer the day and session details use
+// (ModelDetail). Which one is open is local state keyed by the model's key or the family's name, so
+// a re-rank does not close it, and a window that no longer holds it does.
+import {
+	type CSSProperties,
+	type MouseEvent,
+	type ReactNode,
+	useState,
+} from "react";
+import type { DayBucket } from "../../usage-payload";
 import { Card } from "../components/Card";
 import { KpiCard } from "../components/KpiCard";
 import { MeasureToggle, type ToggleOption } from "../components/MeasureToggle";
+import { NoRateBadge, OverrideBadge } from "../components/RateBadges";
 import { SectionHeader } from "../components/SectionHeader";
 import { formatCurrency, formatInt, formatTokens } from "../lib/formatters";
-import { groupModelFamilies } from "../lib/modelFamily";
+import { groupModelFamilies, type ModelFamily } from "../lib/modelFamily";
 import {
 	measureTotal,
 	measureValue,
@@ -23,9 +35,11 @@ import {
 	type RankMeasure,
 	rankBy,
 	shareOf,
+	sharePct,
 } from "../lib/modelRanking";
 import type { ModelRow } from "../lib/modelStacks";
 import { SECTION_IDS } from "../sections";
+import { ModelDetail } from "./ModelDetail";
 
 const TH: CSSProperties = {
 	padding: "0.5rem 0.75rem",
@@ -52,57 +66,6 @@ const RANK_OPTIONS: ToggleOption<RankMeasure>[] = [
 	{ value: "responses", label: "Responses" },
 ];
 
-/** `part` as a percentage of `whole`, one decimal; "-" when there's no whole to divide. */
-export function sharePct(part: number, whole: number): string {
-	return whole > 0 ? `${((part / whole) * 100).toFixed(1)}%` : "-";
-}
-
-function NoRateBadge({ tokens }: { tokens: number }) {
-	return (
-		<span
-			title={`${formatTokens(tokens)} tokens had no published rate`}
-			style={{
-				marginLeft: 8,
-				fontSize: "0.62rem",
-				fontFamily: "var(--font-sans)",
-				fontWeight: 600,
-				letterSpacing: "0.05em",
-				textTransform: "uppercase",
-				padding: "1px 6px",
-				borderRadius: 4,
-				border: "1px solid var(--color-warning)",
-				color: "var(--color-warning)",
-				verticalAlign: "middle",
-			}}
-		>
-			no rate
-		</span>
-	);
-}
-
-function OverrideBadge() {
-	return (
-		<span
-			title="Priced from your local price-overrides.json"
-			style={{
-				marginLeft: 8,
-				fontSize: "0.62rem",
-				fontFamily: "var(--font-sans)",
-				fontWeight: 600,
-				letterSpacing: "0.05em",
-				textTransform: "uppercase",
-				padding: "1px 6px",
-				borderRadius: 4,
-				border: "1px solid var(--color-accent-light)",
-				color: "var(--color-accent-text)",
-				verticalAlign: "middle",
-			}}
-		>
-			override
-		</span>
-	);
-}
-
 /** The share bar's fill, in percent to a tenth, so the bar and its figure round alike. */
 function barPercent(share: number): number {
 	return Number((share * 100).toFixed(1));
@@ -120,6 +83,69 @@ function ShareBar({ share, name }: { share: number; name: string }) {
 	);
 }
 
+interface DetailsProps {
+	open: boolean;
+	onOpen: (event: MouseEvent<HTMLButtonElement>) => void;
+}
+
+/** Opens a model's drawer. Named by the row's label, with no text of its own to read twice. */
+function DetailsButton({
+	name,
+	open,
+	onOpen,
+}: { name: string } & DetailsProps) {
+	return (
+		<button
+			type="button"
+			aria-label={`${name}, show model details`}
+			aria-haspopup="dialog"
+			aria-expanded={open}
+			onClick={onOpen}
+			style={{
+				flexShrink: 0,
+				marginLeft: 8,
+				padding: "2px 4px",
+				border: "1px solid var(--color-border)",
+				borderRadius: "var(--radius-sm)",
+				background: open ? "var(--color-surface-2)" : "none",
+				color: "var(--color-text-muted)",
+				cursor: "pointer",
+				lineHeight: 0,
+			}}
+		>
+			<svg
+				aria-hidden="true"
+				focusable="false"
+				width="12"
+				height="12"
+				viewBox="0 0 12 12"
+				fill="currentColor"
+			>
+				<rect x="1" y="6" width="2.5" height="5" />
+				<rect x="4.75" y="2" width="2.5" height="9" />
+				<rect x="8.5" y="4" width="2.5" height="7" />
+			</svg>
+		</button>
+	);
+}
+
+/**
+ * What an open id names: a family's name, which opens its versions summed, or one model's key.
+ * Null when the window no longer holds it.
+ */
+function opened(
+	families: ModelFamily[],
+	id: string,
+	labelFor: (key: string) => string,
+): { title: string; rows: ModelRow[] } | null {
+	for (const family of families) {
+		if (family.name === id) return { title: family.name, rows: family.models };
+		const row = family.models.find((model) => model.key === id);
+		if (row) return { title: labelFor(row.key), rows: [row] };
+	}
+	return null;
+}
+
 /**
  * One table row. `label` is the first cell's content and `name` its plain-text name (for the
  * bar's accessible label); `indent` nests a version under its family.
@@ -130,6 +156,7 @@ function FigureRow({
 	figures,
 	measure,
 	total,
+	details,
 	indent = false,
 }: {
 	label: ReactNode;
@@ -138,6 +165,8 @@ function FigureRow({
 	measure: RankMeasure;
 	/** The window's total of `measure`, which every row's share divides by. */
 	total: number;
+	/** The button that opens this row's model drawer. */
+	details: DetailsProps;
 	indent?: boolean;
 }) {
 	const value = measureValue(figures, measure);
@@ -149,16 +178,30 @@ function FigureRow({
 					textAlign: "left",
 					paddingLeft: indent ? "2.75rem" : "1.5rem",
 					maxWidth: 320,
-					overflow: "hidden",
-					textOverflow: "ellipsis",
 					whiteSpace: "nowrap",
 				}}
 			>
-				{label}
-				{figures.unpricedTokens > 0 && (
-					<NoRateBadge tokens={figures.unpricedTokens} />
-				)}
-				{figures.overridden && <OverrideBadge />}
+				{/* Only the label and its marks clip: the details button stays in view.
+				    The 4px padding (cancelled by the margin) keeps the clip box clear of
+				    the family toggle's focus ring (2px outline + 2px offset). */}
+				<div style={{ display: "flex", alignItems: "center" }}>
+					<span
+						style={{
+							minWidth: 0,
+							padding: 4,
+							margin: -4,
+							overflow: "hidden",
+							textOverflow: "ellipsis",
+						}}
+					>
+						{label}
+						{figures.unpricedTokens > 0 && (
+							<NoRateBadge tokens={figures.unpricedTokens} />
+						)}
+						{figures.overridden && <OverrideBadge />}
+					</span>
+					<DetailsButton name={name} {...details} />
+				</div>
 			</td>
 			<td style={{ ...TD, color: "var(--color-text-muted)" }}>
 				{formatInt(figures.responses)}
@@ -261,10 +304,13 @@ function MeasureHeader({
 }
 
 export function ModelTableSection({
+	days,
 	models,
 	labelFor,
 	windowLabel,
 }: {
+	/** Every day of the window: the model drawer draws its series from them. */
+	days: DayBucket[];
 	/** Every model with usage in the window, in any order: the section ranks them itself. */
 	models: ModelRow[];
 	labelFor: (key: string) => string;
@@ -272,7 +318,23 @@ export function ModelTableSection({
 }) {
 	const [measure, setMeasure] = useState<RankMeasure>("cost");
 	const [openFamilies, setOpenFamilies] = useState<Record<string, boolean>>({});
+	const [open, setOpen] = useState<string | null>(null);
 	const total = measureTotal(models, measure);
+	const families = groupModelFamilies(rankBy(models, measure), measure);
+	const detail = open === null ? null : opened(families, open, labelFor);
+	// A model the window no longer holds (another window was picked) has no drawer to keep.
+	if (open !== null && detail === null) setOpen(null);
+	const detailsFor = (id: string): DetailsProps => ({
+		open: open === id,
+		onOpen: (event) => {
+			// Focus the button itself: a click does not in Safari. The drawer returns focus to
+			// whatever was focused when it opened, so without this Escape would have nowhere to
+			// go, and a swap from one model to another would let the drawer being replaced hand
+			// focus back to its own opener, which the new drawer would then take for its opener.
+			event.currentTarget.focus({ preventScroll: true });
+			setOpen(open === id ? null : id);
+		},
+	});
 	const rowProps = { measure, total };
 	return (
 		<Card
@@ -369,57 +431,68 @@ export function ModelTableSection({
 								</tr>
 							</thead>
 							<tbody>
-								{groupModelFamilies(rankBy(models, measure), measure).flatMap(
-									(family) => {
-										const [only] = family.models;
-										if (family.models.length === 1 && only) {
-											return (
-												<FigureRow
-													key={only.key}
-													label={labelFor(only.key)}
-													name={labelFor(only.key)}
-													figures={only}
-													{...rowProps}
-												/>
-											);
-										}
-										const open = openFamilies[family.name] === true;
-										return [
+								{families.flatMap((family) => {
+									const [only] = family.models;
+									if (family.models.length === 1 && only) {
+										return (
 											<FigureRow
-												key={family.name}
-												label={
-													<FamilyToggle
-														name={family.name}
-														open={open}
-														onToggle={() =>
-															setOpenFamilies((prev) => ({
-																...prev,
-																[family.name]: !prev[family.name],
-															}))
-														}
-													/>
-												}
-												name={family.name}
-												figures={family}
+												key={only.key}
+												label={labelFor(only.key)}
+												name={labelFor(only.key)}
+												figures={only}
+												details={detailsFor(only.key)}
 												{...rowProps}
-											/>,
-											...(open ? family.models : []).map((row) => (
-												<FigureRow
-													key={row.key}
-													label={labelFor(row.key)}
-													name={labelFor(row.key)}
-													figures={row}
-													indent
-													{...rowProps}
+											/>
+										);
+									}
+									const open = openFamilies[family.name] === true;
+									return [
+										<FigureRow
+											key={family.name}
+											label={
+												<FamilyToggle
+													name={family.name}
+													open={open}
+													onToggle={() =>
+														setOpenFamilies((prev) => ({
+															...prev,
+															[family.name]: !prev[family.name],
+														}))
+													}
 												/>
-											)),
-										];
-									},
-								)}
+											}
+											name={family.name}
+											figures={family}
+											details={detailsFor(family.name)}
+											{...rowProps}
+										/>,
+										...(open ? family.models : []).map((row) => (
+											<FigureRow
+												key={row.key}
+												label={labelFor(row.key)}
+												name={labelFor(row.key)}
+												figures={row}
+												details={detailsFor(row.key)}
+												indent
+												{...rowProps}
+											/>
+										)),
+									];
+								})}
 							</tbody>
 						</table>
 					</div>
 				</>
+			)}
+			{detail && (
+				<ModelDetail
+					key={open}
+					title={detail.title}
+					rows={detail.rows}
+					days={days}
+					labelFor={labelFor}
+					onClose={() => setOpen(null)}
+				/>
 			)}
 		</Card>
 	);

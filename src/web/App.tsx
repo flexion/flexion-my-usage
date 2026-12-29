@@ -187,6 +187,7 @@ function Dashboard({
 			/>
 			<DistributionSection days={days} windowLabel={selectionLabel(window)} />
 			<ModelTableSection
+				days={days}
 				models={rankModels(days)}
 				labelFor={labelFor}
 				windowLabel={selectionLabel(window)}

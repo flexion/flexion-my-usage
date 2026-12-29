@@ -5,6 +5,7 @@
 // real work. No clock, no Math.random: the same call always returns the same rows, so a timing
 // that moves means the code moved, not the data.
 import type { PricedRow } from "./pricing.js";
+import type { RateCard } from "./usage-payload.js";
 
 /** Days of usage in the fixture: one year. */
 export const HEAVY_DAYS = 365;
@@ -179,6 +180,29 @@ function generator(seed: number): () => number {
 export function heavyYearRows(lastDay: Date): PricedRow[] {
 	const next = generator(29);
 	const rows: PricedRow[] = [];
+	// One rate card per model, shared by every row of it, as the pricing pass shares it.
+	const cards = new Map<HeavyModel, RateCard>(
+		HEAVY_MODELS.map((m) => [
+			m,
+			{
+				provider: m.provider,
+				model: m.model,
+				rates:
+					m.rate.input === 0 && m.rate.output === 0
+						? null
+						: {
+								input: m.rate.input,
+								output: m.rate.output,
+								cacheRead: m.rate.input * 0.1,
+								cacheWrite: m.rate.input,
+								reasoning: null,
+							},
+				tableKey: m.rate.input === 0 && m.rate.output === 0 ? null : m.model,
+				listPrice: false,
+				overridden: false,
+			},
+		]),
+	);
 	for (let back = HEAVY_DAYS - 1; back >= 0; back--) {
 		const midnight = new Date(
 			lastDay.getFullYear(),
@@ -194,9 +218,8 @@ export function heavyYearRows(lastDay: Date): PricedRow[] {
 					: pick < SHARE_BOUNDS[1]
 						? SOURCES[1]
 						: SOURCES[2];
-			const { provider, model, rate } = HEAVY_MODELS[
-				choose(source.models, next())
-			] as HeavyModel;
+			const picked = HEAVY_MODELS[choose(source.models, next())] as HeavyModel;
+			const { provider, model, rate } = picked;
 			const session = Math.floor(next() * source.sessions);
 			const input = Math.floor(next() * 4_000);
 			const output = Math.floor(next() * 2_000);
@@ -223,6 +246,7 @@ export function heavyYearRows(lastDay: Date): PricedRow[] {
 							(output + reasoning) * rate.output) /
 						1_000_000,
 				unpriced,
+				rateCard: cards.get(picked) as RateCard,
 			};
 			if (next() < 0.9) row.durationMs = 500 + Math.floor(next() * 60_000);
 			if (source.reasoningUnreported) row.reasoningUnreported = true;

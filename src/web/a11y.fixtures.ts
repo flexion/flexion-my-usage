@@ -146,6 +146,7 @@ export const FULL_PAYLOAD: UsagePayload = {
 			responses: 6,
 		},
 	],
+	rates: [],
 	efficiency: {
 		responses: 10,
 		input: 1000,

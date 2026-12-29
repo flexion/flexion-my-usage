@@ -104,15 +104,25 @@ function pricedRow(
 	} = {},
 ): PricedRow {
 	const { tokens, ...rest } = overrides;
+	const provider = rest.provider ?? "anthropic";
+	const model = rest.model ?? "claude-sonnet-4-5";
 	return {
 		source: "opencode",
-		provider: "anthropic",
-		model: "claude-sonnet-4-5",
+		provider,
+		model,
 		timestamp: at(2026, 9, 19, 9, 0),
 		sessionId: "ses_test",
 		messageId: "msg_test",
 		notionalCost: 0,
 		unpriced: false,
+		rateCard: {
+			provider,
+			model,
+			rates: null,
+			tableKey: null,
+			listPrice: false,
+			overridden: false,
+		},
 		...rest,
 		tokens: {
 			input: 0,
@@ -1887,6 +1897,58 @@ describe("aggregateBreakdown", () => {
 // aggregateWindow is what the data route calls: every section from one pass over the rows
 // (myusage-gow.29). Each of its figures must be the one the section's own function gives, and the
 // previous window's totals what summing that window's own daily buckets gives.
+describe("aggregateWindow: rate cards (myusage-gow.51)", () => {
+	const card = (model: string, input: number): PricedRow["rateCard"] => ({
+		provider: "anthropic",
+		model,
+		rates: {
+			input,
+			output: input * 5,
+			cacheRead: null,
+			cacheWrite: null,
+			reasoning: null,
+		},
+		tableKey: model,
+		listPrice: false,
+		overridden: false,
+	});
+	const made = (model: string, input: number, day: number, source = "claude") =>
+		pricedRow({
+			source,
+			model,
+			rateCard: card(model, input),
+			tokens: { input: 10 },
+			timestamp: at(2026, 9, day, 12),
+		});
+	const NOW_ = at(2026, 9, 19, 13);
+	// A 7-day window is the 13th to the 19th; the one before it, the 6th to the 12th.
+	const rows = [
+		made("today", 3, 19),
+		made("today", 3, 17),
+		made("midweek", 4, 15, "codex"),
+		made("before", 5, 10),
+		made("long-ago", 6, 1),
+	];
+
+	it("holds the card of each model with a response in the window, once, and of no model outside it", () => {
+		const { rates } = aggregateWindow(tabulate(rows), 7, NOW_, null);
+		expect(rates.map((r) => r.model).sort()).toEqual(["midweek", "today"]);
+		expect(rates.find((r) => r.model === "today")?.rates?.input).toBe(3);
+		expect(rates.find((r) => r.model === "midweek")?.rates?.input).toBe(4);
+	});
+
+	it("holds the cards of the source's own models when filtered to one", () => {
+		const { rates } = aggregateWindow(tabulate(rows), 7, NOW_, "codex");
+		expect(rates.map((r) => r.model)).toEqual(["midweek"]);
+	});
+
+	it("holds no card for a window with no responses", () => {
+		expect(
+			aggregateWindow(tabulate(rows), 3, at(2026, 9, 25), null).rates,
+		).toEqual([]);
+	});
+});
+
 describe("aggregateWindow", () => {
 	/** A few hundred rows of every kind the sections tell apart, over 12 days around "now". */
 	function variedRows(): PricedRow[] {

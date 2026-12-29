@@ -50,6 +50,7 @@ describe("usagePayloadJson", () => {
 					responses: 1,
 				},
 			],
+			rates: [],
 			efficiency: {
 				responses: 2,
 				input: 600,

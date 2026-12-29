@@ -14,7 +14,7 @@ import {
 	within,
 } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { DayBucket } from "../../usage-payload";
+import type { DayBucket, RateCard } from "../../usage-payload";
 import { expectNoAxeViolations } from "../a11y.fixtures.js";
 import { bucket, totals, WINDOW } from "../lib/modelSeries.fixtures.js";
 import { type ModelRow, modelLabeler, rankModels } from "../lib/modelStacks";
@@ -34,17 +34,68 @@ const OPUS = "p/claude-opus-4-1";
 const HAIKU = "p/claude-haiku-4-5";
 const SONNETS = ["p/claude-sonnet-4-5", "p/claude-sonnet-4"];
 
+/** A rate card for a model of the fixtures' provider "p"; each rate is USD per million tokens. */
+const card = (model: string, over: Partial<RateCard> = {}): RateCard => ({
+	provider: "p",
+	model,
+	rates: {
+		input: 3,
+		output: 15,
+		cacheRead: 0.3,
+		cacheWrite: 3.75,
+		reasoning: null,
+	},
+	tableKey: model,
+	listPrice: false,
+	overridden: false,
+	...over,
+});
+
+/** Every model of the window with rates of its own, so a block drawn from another model's shows. */
+const RATES: RateCard[] = [
+	card("claude-opus-4-1", {
+		rates: {
+			input: 5,
+			output: 25,
+			cacheRead: 0.5,
+			cacheWrite: 6.25,
+			reasoning: null,
+		},
+	}),
+	card("claude-haiku-4-5", {
+		rates: {
+			input: 1,
+			output: 5,
+			cacheRead: 0.1,
+			cacheWrite: 1.25,
+			reasoning: null,
+		},
+	}),
+	card("claude-sonnet-4-5"),
+	card("claude-sonnet-4", {
+		rates: {
+			input: 2.5,
+			output: 12,
+			cacheRead: 0.25,
+			cacheWrite: 3,
+			reasoning: null,
+		},
+	}),
+];
+
 function open(
 	title: string,
 	keys: string[],
 	days: DayBucket[] = WINDOW,
 	onClose: () => void = () => {},
+	rates: RateCard[] = RATES,
 ) {
 	return render(
 		<ModelDetail
 			title={title}
 			rows={rowsOf(days, ...keys)}
 			days={days}
+			rates={rates}
 			labelFor={modelLabeler(days)}
 			onClose={onClose}
 		/>,
@@ -231,6 +282,7 @@ describe("ModelDetail", () => {
 					title="claude-haiku-4-5"
 					rows={rowsOf(WINDOW, HAIKU)}
 					days={WINDOW}
+					rates={RATES}
 					labelFor={labelFor}
 					onClose={() => {}}
 				/>,
@@ -450,6 +502,308 @@ describe("ModelDetail", () => {
 		expect(onClose).toHaveBeenCalledTimes(2);
 	});
 
+	// The rates the page priced the model with (myusage-gow.51): the data route's rate card for
+	// each model, shown as a small table in USD per million tokens and a line on where they came from.
+	describe("the Rates block", () => {
+		const block = (name: string) =>
+			within(dialog()).getByRole("table", {
+				name: new RegExp(`^Rates for ${name},`),
+			});
+		/** A block's rows as [rate, value], in the order they are shown. */
+		const rateRows = (name: string) =>
+			[...block(name).querySelectorAll("tbody tr")].map((tr) =>
+				[...tr.querySelectorAll("th, td")].map((cell) => cell.textContent),
+			);
+		/** The whole Rates block: its heading, and each version's table and notes. */
+		const ratesBlock = () =>
+			within(dialog()).getByRole("region", { name: "Rates" });
+		/** What the block says in words, the table's cells included. */
+		const sourceNote = () => ratesBlock().textContent ?? "";
+		/** One version's part of a family's block: its name, its table and what it says. */
+		const versionBlock = (name: string) =>
+			block(name).parentElement as HTMLElement;
+		const source = (name: string) => versionBlock(name).textContent ?? "";
+
+		it("is headed Rates, and its table is named for the model", () => {
+			open("claude-opus-4-1", [OPUS]);
+			expect(
+				within(ratesBlock()).getByRole("heading", { name: "Rates" }),
+			).toBeTruthy();
+			expect(block("claude-opus-4-1")).toBeTruthy();
+		});
+
+		it("shows the five rows, in USD per million tokens, with the model's own figures", () => {
+			open("claude-opus-4-1", [OPUS]);
+			expect(rateRows("claude-opus-4-1")).toEqual([
+				["Input", "$5.00"],
+				["Cache read", "$0.50"],
+				["Cache write", "$6.25"],
+				["Output", "$25.00"],
+				["Reasoning", "billed as output"],
+			]);
+			expect(
+				within(block("claude-opus-4-1")).getByText(/USD per million tokens/),
+			).toBeTruthy();
+		});
+
+		it("shows a rate that needs more places than cents as it is, never rounded to one", () => {
+			open("claude-opus-4-1", [OPUS], WINDOW, () => {}, [
+				card("claude-opus-4-1", {
+					rates: {
+						input: 0.075,
+						output: 0.3,
+						cacheRead: 0.01875,
+						cacheWrite: 0.1,
+						reasoning: 0.0625,
+					},
+				}),
+			]);
+			expect(rateRows("claude-opus-4-1")).toEqual([
+				["Input", "$0.075"],
+				["Cache read", "$0.01875"],
+				["Cache write", "$0.10"],
+				["Output", "$0.30"],
+				["Reasoning", "$0.0625"],
+			]);
+		});
+
+		it("shows a reasoning rate of its own instead of 'billed as output'", () => {
+			open("claude-opus-4-1", [OPUS], WINDOW, () => {}, [
+				card("claude-opus-4-1", {
+					rates: {
+						input: 1,
+						output: 5,
+						cacheRead: 0.1,
+						cacheWrite: 1.25,
+						reasoning: 10,
+					},
+				}),
+			]);
+			expect(rateRows("claude-opus-4-1")[4]).toEqual(["Reasoning", "$10.00"]);
+		});
+
+		it("reads 'none' for a rate the entry does not have, and says the responses with tokens of that kind are unpriced", () => {
+			open("claude-opus-4-1", [OPUS], WINDOW, () => {}, [
+				card("claude-opus-4-1", {
+					rates: {
+						input: 3,
+						output: 15,
+						cacheRead: null,
+						cacheWrite: null,
+						reasoning: null,
+					},
+				}),
+			]);
+			expect(rateRows("claude-opus-4-1")).toEqual([
+				["Input", "$3.00"],
+				["Cache read", "none"],
+				["Cache write", "none"],
+				["Output", "$15.00"],
+				["Reasoning", "billed as output"],
+			]);
+			const notes = [...ratesBlock().querySelectorAll("p")]
+				.map((p) => p.textContent ?? "")
+				.filter((text) => /unpriced/.test(text));
+			expect(notes.some((text) => /cache read/i.test(text))).toBe(true);
+			expect(notes.some((text) => /cache write/i.test(text))).toBe(true);
+		});
+
+		it("makes no note about unpriced responses when every rate is there", () => {
+			open("claude-opus-4-1", [OPUS]);
+			expect(sourceNote()).not.toMatch(/unpriced/);
+		});
+
+		it("names the price-table key that matched, as the provider's own entry", () => {
+			open("claude-opus-4-1", [OPUS], WINDOW, () => {}, [
+				card("claude-opus-4-1", { tableKey: "bedrock_mantle/openai.gpt-5.5" }),
+			]);
+			const text = sourceNote();
+			expect(text).toContain("bedrock_mantle/openai.gpt-5.5");
+			expect(text).not.toMatch(/list price/);
+			expect(text).not.toMatch(/price-overrides/);
+		});
+
+		it("says a list-price fallback is the model maker's list price, naming its key", () => {
+			open("claude-opus-4-1", [OPUS], WINDOW, () => {}, [
+				card("claude-opus-4-1", {
+					tableKey: "claude-opus-4-7",
+					listPrice: true,
+				}),
+			]);
+			const text = sourceNote();
+			expect(text).toContain("claude-opus-4-7");
+			expect(text).toMatch(/list price/);
+			expect(text).toMatch(/model maker/);
+		});
+
+		it("says an override supplied the rates and names the table key the remaining ones came from", () => {
+			open("claude-opus-4-1", [OPUS], WINDOW, () => {}, [
+				card("claude-opus-4-1", {
+					overridden: true,
+					tableKey: "claude-opus-4-5",
+				}),
+			]);
+			const text = sourceNote();
+			expect(text).toMatch(/price-overrides\.json/);
+			expect(text).toContain("claude-opus-4-5");
+		});
+
+		it("says an override with no table entry behind it supplied the rates, and names no key", () => {
+			open("claude-opus-4-1", [OPUS], WINDOW, () => {}, [
+				card("claude-opus-4-1", { overridden: true, tableKey: null }),
+			]);
+			const text = sourceNote();
+			expect(text).toMatch(/price-overrides\.json/);
+			expect(text).not.toMatch(/table/);
+		});
+
+		it("says 'No published rate' for a model with none, and gives the key an override needs", () => {
+			open("claude-opus-4-1", [OPUS], WINDOW, () => {}, [
+				card("claude-opus-4-1", { rates: null, tableKey: null }),
+			]);
+			const text = sourceNote();
+			expect(text).toContain("No published rate");
+			// The provider, a slash, the model id as recorded: what Needs pricing gives.
+			expect(text).toContain("p/claude-opus-4-1");
+			expect(text).toMatch(/price-overrides\.json/);
+			expect(
+				within(dialog()).queryByRole("table", { name: /^Rates for/ }),
+			).toBeNull();
+		});
+
+		it("gives a model with no card no block rather than someone else's", () => {
+			open("claude-opus-4-1", [OPUS], WINDOW, () => {}, [
+				card("claude-haiku-4-5"),
+			]);
+			expect(
+				within(dialog()).queryByRole("region", { name: "Rates" }),
+			).toBeNull();
+			expect(
+				within(dialog()).queryByRole("table", { name: /^Rates for/ }),
+			).toBeNull();
+		});
+
+		it("a family shows one block per version, under the version's name, each with its own rates and source", () => {
+			open("Claude Sonnet", SONNETS, WINDOW, () => {}, [
+				card("claude-sonnet-4-5"),
+				card("claude-sonnet-4", {
+					rates: {
+						input: 2.5,
+						output: 12,
+						cacheRead: 0.25,
+						cacheWrite: 3,
+						reasoning: null,
+					},
+					tableKey: "claude-sonnet-4-20250514",
+					listPrice: true,
+				}),
+			]);
+			expect(
+				within(ratesBlock()).getAllByRole("table", { name: /^Rates for/ }),
+			).toHaveLength(2);
+			expect(
+				within(ratesBlock()).getByRole("heading", {
+					name: "claude-sonnet-4-5",
+				}),
+			).toBeTruthy();
+			expect(
+				within(ratesBlock()).getByRole("heading", { name: "claude-sonnet-4" }),
+			).toBeTruthy();
+			expect(rateRows("claude-sonnet-4-5")[0]).toEqual(["Input", "$3.00"]);
+			expect(rateRows("claude-sonnet-4")[0]).toEqual(["Input", "$2.50"]);
+			expect(source("claude-sonnet-4")).toContain("claude-sonnet-4-20250514");
+			expect(source("claude-sonnet-4")).toMatch(/list price/);
+			expect(source("claude-sonnet-4-5")).not.toMatch(/list price/);
+		});
+
+		it("a family shows a version without a rate as having none, beside the version that has them", () => {
+			open("Claude Sonnet", SONNETS, WINDOW, () => {}, [
+				card("claude-sonnet-4-5"),
+				card("claude-sonnet-4", { rates: null, tableKey: null }),
+			]);
+			expect(rateRows("claude-sonnet-4-5")[0]).toEqual(["Input", "$3.00"]);
+			const none = within(ratesBlock()).getByRole("heading", {
+				name: "claude-sonnet-4",
+			}).parentElement;
+			expect(none?.textContent).toContain("No published rate");
+			expect(none?.textContent).toContain("p/claude-sonnet-4");
+		});
+
+		it("follows the cards it is given: a refresh that changed the rates changes the block", () => {
+			const view = open("claude-opus-4-1", [OPUS]);
+			expect(rateRows("claude-opus-4-1")[0]).toEqual(["Input", "$5.00"]);
+			view.rerender(
+				<ModelDetail
+					title="claude-opus-4-1"
+					rows={rowsOf(WINDOW, OPUS)}
+					days={WINDOW}
+					rates={[card("claude-opus-4-1", { overridden: true })]}
+					labelFor={labelFor}
+					onClose={() => {}}
+				/>,
+			);
+			expect(rateRows("claude-opus-4-1")[0]).toEqual(["Input", "$3.00"]);
+			expect(sourceNote()).toMatch(/price-overrides\.json/);
+		});
+
+		describe("would fail if faked: the rates are the ones the cost was made from", () => {
+			// 1,000,000 input tokens and 100,000 output tokens at $3 and $15 per million: $3.00 + $1.50.
+			const days = [bucket("2026-09-01", [totals("m", [4.5, 1_100_000, 1])])];
+
+			it("a model priced at 3 and 15 shows $3.00 and $15.00 beside its cost of $4.50", () => {
+				open("m", ["p/m"], days, () => {}, [card("m")]);
+				expect(stat("Cost")).toBe("$4.50");
+				const rows = rateRows("m");
+				expect(rows[0]).toEqual(["Input", "$3.00"]);
+				expect(rows[3]).toEqual(["Output", "$15.00"]);
+				expect(1_000_000 * 3e-6 + 100_000 * 15e-6).toBeCloseTo(4.5, 9);
+			});
+
+			it("two models in one window show different blocks, each its own", () => {
+				const two = [
+					bucket("2026-09-01", [
+						totals("m", [4.5, 1_100_000, 1]),
+						totals("n", [10, 1_100_000, 1]),
+					]),
+				];
+				const rates = [
+					card("m"),
+					card("n", {
+						rates: {
+							input: 7,
+							output: 27,
+							cacheRead: 0.7,
+							cacheWrite: 8.75,
+							reasoning: null,
+						},
+					}),
+				];
+				const view = open("m", ["p/m"], two, () => {}, rates);
+				expect(rateRows("m")[0]).toEqual(["Input", "$3.00"]);
+				view.rerender(
+					<ModelDetail
+						title="n"
+						rows={rowsOf(two, "p/n")}
+						days={two}
+						rates={rates}
+						labelFor={modelLabeler(two)}
+						onClose={() => {}}
+					/>,
+				);
+				expect(rateRows("n")).toEqual([
+					["Input", "$7.00"],
+					["Cache read", "$0.70"],
+					["Cache write", "$8.75"],
+					["Output", "$27.00"],
+					["Reasoning", "billed as output"],
+				]);
+				expect(
+					within(dialog()).queryByRole("table", { name: /^Rates for m,/ }),
+				).toBeNull();
+			});
+		});
+	});
+
 	describe("accessibility", () => {
 		it("axe finds no violation with a model's drawer open, on Cost, on Tokens and with the data table open", async () => {
 			open("claude-opus-4-1", [OPUS]);
@@ -457,6 +811,28 @@ describe("ModelDetail", () => {
 			measure("Tokens");
 			await expectNoAxeViolations(document.body);
 			await tableOf("Daily Tokens data table");
+			await expectNoAxeViolations(document.body);
+		});
+
+		it("axe finds no violation with the Rates block on show: a table, a rate with none, an override and no rate at all", async () => {
+			open("Claude Sonnet", SONNETS, WINDOW, () => {}, [
+				card("claude-sonnet-4-5", {
+					rates: {
+						input: 3,
+						output: 15,
+						cacheRead: null,
+						cacheWrite: null,
+						reasoning: 20,
+					},
+					overridden: true,
+				}),
+				card("claude-sonnet-4", { rates: null, tableKey: null }),
+			]);
+			expect(
+				within(dialog()).getByRole("table", {
+					name: /^Rates for claude-sonnet-4-5/,
+				}),
+			).toBeTruthy();
 			await expectNoAxeViolations(document.body);
 		});
 
@@ -473,6 +849,7 @@ describe("ModelDetail", () => {
 				<ModelTableSection
 					days={WINDOW}
 					models={rankModels(WINDOW)}
+					rates={RATES}
 					labelFor={labelFor}
 					windowLabel="Last 5 days"
 					previous={[]}

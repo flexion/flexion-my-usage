@@ -643,6 +643,150 @@ describe("price: buckets without a published rate", () => {
 	});
 });
 
+describe("price: the rate card each row carries (myusage-gow.51)", () => {
+	const cardOf = async (
+		provider: string,
+		model: string,
+		table: Record<string, Record<string, unknown>> = LITELLM_FIXTURE,
+	) => {
+		const [row] = await priceWith([usageRow({ provider, model })], table);
+		return row?.rateCard;
+	};
+
+	it("gives the rates in USD per million tokens and the bare key that matched, for a provider with a rule", async () => {
+		expect(await cardOf("anthropic", "claude-sonnet-4-5")).toEqual({
+			provider: "anthropic",
+			model: "claude-sonnet-4-5",
+			rates: {
+				input: 3,
+				output: 15,
+				cacheRead: 0.3,
+				cacheWrite: 3.75,
+				reasoning: null,
+			},
+			tableKey: "claude-sonnet-4-5",
+			listPrice: false,
+			overridden: false,
+		});
+	});
+
+	it("names the prefixed key that matched, whether the rule's prefix is a bedrock_mantle/ or a gemini/ one", async () => {
+		const mantle = await cardOf("amazon-bedrock", "openai.gpt-5.5");
+		expect(mantle?.tableKey).toBe("bedrock_mantle/openai.gpt-5.5");
+		expect(mantle?.rates).toEqual({
+			input: 5.5,
+			output: 33,
+			cacheRead: 0.55,
+			cacheWrite: null,
+			reasoning: null,
+		});
+		const gemini = await cardOf("google", "gemini-robotics-er-2-preview");
+		expect(gemini?.tableKey).toBe("gemini/gemini-robotics-er-2-preview");
+		expect(gemini?.listPrice).toBe(false);
+	});
+
+	it("carries a reasoning rate of its own, and says none when the entry has none", async () => {
+		expect(
+			(await cardOf("google", "gemini-robotics-er-2-preview"))?.rates
+				?.reasoning,
+		).toBe(10);
+		expect(
+			(await cardOf("openai", "gpt-4o-mini"))?.rates?.reasoning,
+		).toBeNull();
+	});
+
+	it("says a rate the entry does not have is null, so a response with tokens of that kind is the unpriced one", async () => {
+		const [row] = await priceWith([
+			usageRow({
+				provider: "xai",
+				model: "grok-4",
+				tokens: { input: 1000, cacheWrite: 500 },
+			}),
+		]);
+		expect(row?.unpriced).toBe(true);
+		expect(row?.rateCard.rates).toMatchObject({ input: 3, cacheWrite: null });
+		expect(row?.rateCard.tableKey).toBe("xai/grok-4");
+	});
+
+	it("marks a first-party fallback as the list price, naming the maker's key", async () => {
+		const card = await cardOf("github-copilot", "claude-opus-5");
+		expect(card).toMatchObject({
+			provider: "github-copilot",
+			model: "claude-opus-5",
+			tableKey: "claude-opus-5",
+			listPrice: true,
+			overridden: false,
+		});
+		expect(card?.rates).toMatchObject({ input: 5, output: 25 });
+		expect((await cardOf("github-copilot", "gemini-3.6-flash"))?.tableKey).toBe(
+			"gemini/gemini-3.6-flash",
+		);
+	});
+
+	it("names the key an alias stands for, not the spelling the gateway used", async () => {
+		const card = await cardOf("github-copilot", "claude-opus-4.7");
+		expect(card?.tableKey).toBe("claude-opus-4-7");
+		expect(card?.model).toBe("claude-opus-4.7");
+		expect(card?.listPrice).toBe(true);
+	});
+
+	it("reports the first key in the rule's order when two keys match with the same rates, and that key's rates", async () => {
+		// Bare first, then bedrock_mantle/: both list 0.07 and 0.2.
+		expect(
+			(await cardOf("amazon-bedrock", "openai.gpt-oss-safeguard-20b"))
+				?.tableKey,
+		).toBe("openai.gpt-oss-safeguard-20b");
+		// The bare key lists a reasoning rate and the vertex_ai/ one omits it: the first one's show.
+		const vertex = await cardOf("google-vertex", "gemini-3-flash-preview");
+		expect(vertex?.tableKey).toBe("gemini-3-flash-preview");
+		expect(vertex?.rates?.reasoning).toBe(3);
+	});
+
+	it("has no rate set and no key for a model nothing prices, but still says which model it is", async () => {
+		expect(await cardOf("anthropic", "claude-sonnet-9-99")).toEqual({
+			provider: "anthropic",
+			model: "claude-sonnet-9-99",
+			rates: null,
+			tableKey: null,
+			listPrice: false,
+			overridden: false,
+		});
+	});
+
+	it("has no rate set for a model whose matching first-party keys disagree, and none when the table could not be had", async () => {
+		// Doctored: xAI also lists `gpt-5` (the real OpenAI entry) at another input rate.
+		const [ambiguous] = await priceWith(
+			[usageRow({ provider: "github-copilot", model: "gpt-5" })],
+			{
+				...LITELLM_FIXTURE,
+				"xai/gpt-5": {
+					...LITELLM_FIXTURE["gpt-5"],
+					litellm_provider: "xai",
+					input_cost_per_token: 2e-6,
+				},
+			},
+		);
+		expect(ambiguous?.rateCard).toMatchObject({ rates: null, tableKey: null });
+		const [none] = await price([usageRow()], {
+			cacheDir: await newCacheDir(),
+			fetch: failingFetch(),
+			warn: () => {},
+		});
+		expect(none?.rateCard).toMatchObject({ rates: null, tableKey: null });
+	});
+
+	it("gives every row of a model the same rates, and each model its own", async () => {
+		const out = await priceWith([
+			usageRow({ messageId: "a" }),
+			usageRow({ messageId: "b", model: "claude-opus-5" }),
+			usageRow({ messageId: "c" }),
+		]);
+		expect(out[0]?.rateCard).toEqual(out[2]?.rateCard);
+		expect(out[0]?.rateCard.rates?.input).toBe(3);
+		expect(out[1]?.rateCard.rates?.input).toBe(5);
+	});
+});
+
 describe("createPricer: a later pass never goes to the network", () => {
 	const rows = [usageRow({ tokens: { input: M } })];
 
@@ -667,6 +811,33 @@ describe("createPricer: a later pass never goes to the network", () => {
 			]);
 		}
 		expect(fetch).toHaveBeenCalledTimes(1);
+	});
+
+	it("reports the rates of an overrides file edited since the first pass,", async () => {
+		const cacheDir = await newCacheDir();
+		const pricer = createPricer({
+			cacheDir,
+			fetch: fakeFetch(LITELLM_FIXTURE),
+			warn: () => {},
+		});
+		const input = (priced: Awaited<ReturnType<typeof pricer.price>>) =>
+			priced[0]?.rateCard.rates?.input;
+
+		const first = await pricer.price(rows);
+		expect(input(first)).toBe(3);
+		expect(first[0]?.rateCard.overridden).toBe(false);
+
+		await writeFile(
+			join(cacheDir, "price-overrides.json"),
+			JSON.stringify({ "anthropic/claude-sonnet-4-5": { input: 1 } }),
+		);
+		const edited = await pricer.priceAgain(rows);
+		expect(input(edited)).toBe(1);
+		expect(edited[0]?.rateCard).toMatchObject({
+			overridden: true,
+			tableKey: "claude-sonnet-4-5",
+		});
+		expect(edited[0]?.notionalCost).toBeCloseTo(1, 9);
 	});
 
 	it("does not fetch on later passes when the first one found no table at all, and says nothing", async () => {

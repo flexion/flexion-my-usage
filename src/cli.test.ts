@@ -1235,7 +1235,8 @@ describe("runCli: no data", () => {
 			"my-usage: no usage data found - looked for opencode under $XDG_DATA_HOME/opencode (or " +
 				"~/.local/share/opencode when XDG_DATA_HOME is unset) and for Claude Code under " +
 				"$CLAUDE_CONFIG_DIR/projects (or ~/.claude/projects when it is unset) and for Codex CLI " +
-				"under $CODEX_HOME/sessions (or ~/.codex/sessions when it is unset). If opencode " +
+				"under $CODEX_HOME/sessions and $CODEX_HOME/archived_sessions (or ~/.codex/sessions and " +
+				"~/.codex/archived_sessions when it is unset). If opencode " +
 				"keeps its data somewhere else, point OPENCODE_DB at the file.\n",
 		);
 		expect(r.calls).toEqual([

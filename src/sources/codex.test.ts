@@ -456,8 +456,18 @@ describe("codexSource.discover: archived_sessions", () => {
 		await writeRollout(home, "both", lines, "2026/12/01");
 		await writeArchived(home, "both", lines);
 
-		const rows = dedupeRows(await readEverything());
+		const handles = await codexSource.discover();
+		const everything = await readEverything();
+		const rows = dedupeRows(everything);
 
+		// Both copies are read, so the single copy below is dedupe's doing, not a folder skipped.
+		expect(handles).toHaveLength(2);
+		expect(everything.map((row) => row.messageId).sort()).toEqual([
+			"resp_1",
+			"resp_1",
+			"resp_2",
+			"resp_2",
+		]);
 		expect(rows.map((row) => row.messageId).sort()).toEqual([
 			"resp_1",
 			"resp_2",
@@ -475,8 +485,11 @@ describe("codexSource.discover: archived_sessions", () => {
 		await writeRollout(home, "both", lines, "2026/12/01");
 		await writeArchived(home, "both", lines, true);
 
-		const rows = dedupeRows(await readEverything());
+		const everything = await readEverything();
+		const rows = dedupeRows(everything);
 
+		// Both copies are read, so the single row below is dedupe's doing, not a folder skipped.
+		expect(everything).toHaveLength(2);
 		expect(rows).toHaveLength(1);
 	});
 });

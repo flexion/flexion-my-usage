@@ -514,7 +514,9 @@ describe("runCli: the happy path", () => {
 		// Yesterday's one response, not the one from two days ago and not today's.
 		expect(previous).toMatchObject({ tokens: 10, responses: 1 });
 		// Not seven days under another name: the 7-day window still holds the earlier ones.
-		expect(servedPayload(r, "7d").days).toHaveLength(7);
+		expect(
+			servedPayload(r, "7d").days.reduce((sum, d) => sum + d.tokens, 0),
+		).toBe(1070);
 	});
 
 	it("today follows the clock: a request made after midnight answers the new day", async () => {

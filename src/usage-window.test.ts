@@ -8,9 +8,7 @@ import {
 	selectionFromSearch,
 	selectionLabel,
 	type UsageWindow,
-	WINDOW_OPTIONS,
 	windowDayCount,
-	windowLabel,
 	windowSearch,
 	windowSpan,
 } from "./usage-window.js";
@@ -39,18 +37,6 @@ describe("parseWindow", () => {
 		["7d "],
 	])("%j falls back to the default", (value) => {
 		expect(parseWindow(value)).toBe(DEFAULT_WINDOW);
-	});
-});
-
-describe("WINDOW_OPTIONS", () => {
-	it("lists Today first, then the rolling windows and Month to date", () => {
-		expect(WINDOW_OPTIONS.map((o) => [o.value, o.label])).toEqual([
-			["today", "Today"],
-			["7d", "7 days"],
-			["30d", "30 days"],
-			["90d", "90 days"],
-			["mtd", "Month to date"],
-		]);
 	});
 });
 
@@ -117,13 +103,6 @@ describe("selectionFromSearch: the fixed windows", () => {
 	it("takes the first of a repeated parameter, falling back if that one is invalid", () => {
 		expect(read("?window=7d&window=90d")).toEqual(chose("7d"));
 		expect(read("?window=bogus&window=7d")).toEqual(chose(DEFAULT_WINDOW));
-	});
-});
-
-describe("windowLabel", () => {
-	it("names Today as the sub-lines say it", () => {
-		expect(windowLabel("today")).toBe("Today");
-		expect(windowLabel("7d")).toBe("Last 7 days");
 	});
 });
 
@@ -461,6 +440,7 @@ describe("custom date ranges", () => {
 
 	describe("selectionLabel", () => {
 		it("names a fixed window as before and a custom range by its two days", () => {
+			expect(selectionLabel("today")).toBe("Today");
 			expect(selectionLabel("7d")).toBe("Last 7 days");
 			expect(selectionLabel("mtd")).toBe("Month to date");
 			expect(selectionLabel({ from: "2026-03-01", to: "2026-03-10" })).toBe(

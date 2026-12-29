@@ -10,6 +10,11 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ProjectTotals } from "../../usage-payload";
 import { expectNoAxeViolations } from "../a11y.fixtures.js";
 import { PROJECT_TOP_N } from "../lib/projects";
+import {
+	tiedProjects,
+	unlikeOrders,
+	unlikeRankings,
+} from "../lib/projects.fixtures.js";
 import { ProjectsSection } from "./ProjectsSection";
 
 afterEach(cleanup);
@@ -296,49 +301,55 @@ describe("ProjectsSection, sorting", () => {
 		expect(header("Share").querySelector("button")).toBeNull();
 	});
 
-	it("puts the project with the most tokens first when expanded and sorted by Tokens", () => {
-		renderSection(twelve());
-		fireEvent.click(showAll());
-		fireEvent.click(sortButton("Tokens"));
-		expect(header("Tokens").getAttribute("aria-sort")).toBe("descending");
-		expect(labelsShown()[0]).toBe("w/p11");
-		fireEvent.click(sortButton("Tokens"));
-		expect(header("Tokens").getAttribute("aria-sort")).toBe("ascending");
-		expect(labelsShown().at(-1)).toBe("w/p11");
-	});
+	it.each([
+		["Project", "label", "ascending", "descending"],
+		["Responses", "responses", "descending", "ascending"],
+		["Tokens", "tokens", "descending", "ascending"],
+		["Notional cost", "notionalCost", "descending", "ascending"],
+	] as const)(
+		"sorts every row by the %s header, then reverses, when each column ranks the rows differently",
+		(name, key, first, second) => {
+			renderSection(unlikeRankings());
+			fireEvent.click(showAll());
+			const order = unlikeOrders[key];
+			// The first press: A to Z for Project, largest first for the figures.
+			fireEvent.click(sortButton(name));
+			expect(header(name).getAttribute("aria-sort")).toBe(first);
+			expect(labelsShown()).toEqual(order);
+			fireEvent.click(sortButton(name));
+			expect(header(name).getAttribute("aria-sort")).toBe(second);
+			expect(labelsShown()).toEqual([...order].reverse());
+		},
+	);
 
-	it("sorts by Responses, largest first, then reverses", () => {
-		renderSection(twelve());
-		fireEvent.click(showAll());
+	it("sorts the eight named rows by the figure on the header, and leaves Other last", () => {
+		renderSection(unlikeRankings());
 		fireEvent.click(sortButton("Responses"));
-		expect(header("Responses").getAttribute("aria-sort")).toBe("descending");
-		expect(labelsShown().slice(0, 3)).toEqual(["w/p11", "w/p00", "w/p01"]);
-		fireEvent.click(sortButton("Responses"));
-		expect(header("Responses").getAttribute("aria-sort")).toBe("ascending");
-		expect(labelsShown().slice(-3)).toEqual(["w/p01", "w/p00", "w/p11"]);
+		// The eight costliest are e, j, b, g, l, d, i and a; of those, most responses first.
+		expect(labelsShown()).toEqual([
+			"w/i",
+			"w/g",
+			"w/e",
+			"w/a",
+			"w/l",
+			"w/j",
+			"w/d",
+			"w/b",
+			"Other",
+		]);
 	});
 
-	it("sorts by Notional cost, largest first, then reverses", () => {
-		renderSection(twelve());
-		fireEvent.click(showAll());
-		fireEvent.click(sortButton("Notional cost"));
-		expect(header("Notional cost").getAttribute("aria-sort")).toBe(
-			"descending",
-		);
-		fireEvent.click(sortButton("Notional cost"));
-		expect(header("Notional cost").getAttribute("aria-sort")).toBe("ascending");
-		expect(labelsShown()[0]).toBe("w/p11");
-	});
-
-	it("sorts by Project from A to Z, then Z to A", () => {
-		renderSection(twelve().reverse());
-		fireEvent.click(showAll());
-		fireEvent.click(sortButton("Project"));
-		expect(header("Project").getAttribute("aria-sort")).toBe("ascending");
-		expect(labelsShown().slice(0, 2)).toEqual(["w/p00", "w/p01"]);
-		fireEvent.click(sortButton("Project"));
-		expect(header("Project").getAttribute("aria-sort")).toBe("descending");
-		expect(labelsShown().slice(0, 2)).toEqual(["w/p11", "w/p10"]);
+	it("breaks a tie on the sorted figure by label, A to Z, in either direction", () => {
+		renderSection(tiedProjects());
+		for (const [name, desc, asc] of [
+			["Notional cost", "w/a", "w/e"],
+			["Responses", "w/a", "w/e"],
+		] as const) {
+			fireEvent.click(sortButton(name));
+			expect(labelsShown()).toEqual([desc, "w/b", "w/c", "w/d", asc]);
+			fireEvent.click(sortButton(name));
+			expect(labelsShown()).toEqual([asc, "w/b", "w/c", "w/d", desc]);
+		}
 	});
 
 	it("moves aria-sort to the header last pressed", () => {

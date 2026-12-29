@@ -4,11 +4,15 @@ import {
 	nextProjectSort,
 	PROJECT_TOP_N,
 	type ProjectSort,
-	type ProjectSortKey,
 	projectCount,
 	projectLabel,
 	projectRows,
 } from "./projects";
+import {
+	tiedProjects,
+	unlikeOrders,
+	unlikeRankings,
+} from "./projects.fixtures.js";
 
 describe("projectLabel", () => {
 	it.each([
@@ -228,58 +232,72 @@ describe("projectCount", () => {
 });
 
 describe("projectRows, sorted", () => {
-	const sorted = (
-		key: ProjectSortKey,
-		direction: ProjectSort["direction"],
-		showAll = true,
-	) => labels(projectRows(twelve(), { showAll, sort: { key, direction } }));
+	it.each([
+		["Project", "label"],
+		["Responses", "responses"],
+		["Tokens", "tokens"],
+		["Notional cost", "notionalCost"],
+	] as const)(
+		"orders every row by %s, in both directions, when each column ranks them differently",
+		(_title, key) => {
+			const rank = (direction: ProjectSort["direction"]) =>
+				labels(
+					projectRows(unlikeRankings(), {
+						showAll: true,
+						sort: { key, direction },
+					}),
+				);
+			const largestFirst = unlikeOrders[key];
+			// Project reads A to Z when ascending; the figures read largest first when descending.
+			const [asc, desc] =
+				key === "label"
+					? [largestFirst, [...largestFirst].reverse()]
+					: [[...largestFirst].reverse(), largestFirst];
+			expect(rank("asc")).toEqual(asc);
+			expect(rank("desc")).toEqual(desc);
+		},
+	);
 
-	it("sorts by Project, A to Z and back", () => {
-		const az = Array.from(
-			{ length: 12 },
-			(_, i) => `w/p${String(i).padStart(2, "0")}`,
-		);
-		expect(sorted("label", "asc")).toEqual(az);
-		expect(sorted("label", "desc")).toEqual([...az].reverse());
+	it("breaks a tie on Notional cost by label, A to Z, in either direction, whatever the tokens", () => {
+		const rank = (direction: ProjectSort["direction"]) =>
+			labels(
+				projectRows(tiedProjects(), {
+					showAll: true,
+					sort: { key: "notionalCost", direction },
+				}),
+			);
+		expect(rank("desc")).toEqual(["w/a", "w/b", "w/c", "w/d", "w/e"]);
+		expect(rank("asc")).toEqual(["w/e", "w/b", "w/c", "w/d", "w/a"]);
 	});
 
-	it("sorts by Responses in both directions, with the cheapest project, which has the most, first when largest first", () => {
-		const desc = sorted("responses", "desc");
-		expect(desc[0]).toBe("w/p11");
-		expect(desc.slice(1)).toEqual(
-			Array.from({ length: 11 }, (_, i) => `w/p${String(i).padStart(2, "0")}`),
-		);
-		expect(sorted("responses", "asc")).toEqual([...desc].reverse());
+	it("breaks a tie on Responses by label, A to Z, in either direction, whatever the cost and tokens", () => {
+		const rank = (direction: ProjectSort["direction"]) =>
+			labels(
+				projectRows(tiedProjects(), {
+					showAll: true,
+					sort: { key: "responses", direction },
+				}),
+			);
+		expect(rank("desc")).toEqual(["w/a", "w/b", "w/c", "w/d", "w/e"]);
+		expect(rank("asc")).toEqual(["w/e", "w/b", "w/c", "w/d", "w/a"]);
 	});
 
-	it("sorts by Tokens in both directions, with the cheapest project first when largest first", () => {
-		const desc = sorted("tokens", "desc");
-		expect(desc[0]).toBe("w/p11");
-		expect(sorted("tokens", "asc")).toEqual([...desc].reverse());
-	});
-
-	it("sorts by Notional cost in both directions", () => {
-		const desc = sorted("notionalCost", "desc");
-		expect(desc[0]).toBe("w/p00");
-		expect(desc.at(-1)).toBe("w/p11");
-		expect(sorted("notionalCost", "asc")).toEqual([...desc].reverse());
-	});
-
-	it("breaks a tie on the sort key by label, A to Z, in either direction", () => {
-		// Equal on every sorted figure but cost, which ranks z before a in the default order, so
-		// only the tie-break (and not a stable sort of that order) can put a first.
+	it("breaks a tie on Tokens by label, A to Z, in either direction, whatever the cost", () => {
 		const tied = [
 			total("/w/z", 5, { tokens: 7, responses: 2 }),
-			total("/w/a", 1, { tokens: 7, responses: 2 }),
+			total("/w/a", 1, { tokens: 7, responses: 3 }),
+			total("/w/m", 9, { tokens: 1, responses: 1 }),
 		];
-		for (const key of ["responses", "tokens"] as const) {
-			for (const direction of ["asc", "desc"] as const) {
-				expect(
-					labels(
-						projectRows(tied, { showAll: true, sort: { key, direction } }),
-					),
-				).toEqual(["w/a", "w/z"]);
-			}
+		for (const direction of ["asc", "desc"] as const) {
+			const ranked = labels(
+				projectRows(tied, {
+					showAll: true,
+					sort: { key: "tokens", direction },
+				}),
+			);
+			expect(ranked).toEqual(
+				direction === "desc" ? ["w/a", "w/z", "w/m"] : ["w/m", "w/a", "w/z"],
+			);
 		}
 	});
 

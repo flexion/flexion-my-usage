@@ -2,8 +2,10 @@
 // start as the reader's local time, and its models keyed like every other model on the page.
 // Plain data in, plain data out, like the other lib modules.
 import type { SessionTotals } from "../../usage-payload";
+import { sourceLabel } from "../../usage-source";
 import { type ModelRow, modelKey } from "./modelStacks";
-import { nextSort, type TableSort } from "./tableSort";
+import { projectLabel } from "./projects";
+import { nextSort, sortedBy, type TableSort } from "./tableSort";
 
 /** A session's key: one source's session id (two sources may reuse an id). */
 export function sessionKey(session: SessionTotals): string {
@@ -36,7 +38,11 @@ export function nextSessionSort(
 	current: SessionSort | null,
 	key: SessionSortKey,
 ): SessionSort {
-	return nextSort(current, key);
+	return nextSort(
+		current,
+		key,
+		key === "source" || key === "project" ? "asc" : "desc",
+	);
 }
 
 /**
@@ -45,7 +51,14 @@ export function nextSessionSort(
  */
 export function sortSessions(
 	sessions: readonly SessionTotals[],
-	_sort: SessionSort | null,
+	sort: SessionSort | null,
 ): SessionTotals[] {
-	return [...sessions];
+	return sortedBy(sessions, sort, {
+		start: (session) => Date.parse(session.start),
+		source: (session) => sourceLabel(session.source),
+		project: (session) => projectLabel(session.project),
+		responses: (session) => session.responses,
+		tokens: (session) => session.tokens,
+		notionalCost: (session) => session.notionalCost,
+	});
 }

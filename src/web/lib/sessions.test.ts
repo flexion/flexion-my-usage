@@ -7,7 +7,7 @@ import {
 	sessionModelRows,
 	sortSessions,
 } from "./sessions";
-import { SORTABLE_SESSIONS } from "./sessions.fixtures";
+import { SORTABLE_SESSIONS } from "./sessions.fixtures.js";
 
 // formatStart reads the machine's zone, so each test pins one that observes daylight saving and
 // puts the ambient one back (TZ is process-global, which vi.stubEnv saves and restores; the web

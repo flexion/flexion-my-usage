@@ -15,7 +15,7 @@ import {
 } from "../../usage-payload";
 import { sourceLabel } from "../../usage-source";
 import { expectNoAxeViolations } from "../a11y.fixtures.js";
-import { SORTABLE_SESSIONS } from "../lib/sessions.fixtures";
+import { SORTABLE_SESSIONS } from "../lib/sessions.fixtures.js";
 import { pressKey } from "../sortPress.fixtures.js";
 import { SessionsSection } from "./SessionsSection";
 

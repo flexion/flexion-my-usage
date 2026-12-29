@@ -2,7 +2,7 @@
 // the text before the first colon, when two or more do, collapse into one `ns:*` row. A name with
 // no colon, one that starts with a colon, and a prefix with a single skill stay ordinary rows.
 import type { SkillTotals } from "../../usage-payload";
-import { nextSort, type TableSort } from "./tableSort";
+import { nextSort, sortedBy, type TableSort } from "./tableSort";
 
 /** A skill inside a group: its full name, and the name without the prefix. */
 export interface GroupMember extends SkillTotals {
@@ -21,6 +21,7 @@ export type SkillRow =
 	  };
 
 type Figures = Pick<SkillTotals, "invocations" | "notionalCost">;
+type SkillFigures = Figures & Pick<SkillTotals, "responses">;
 
 // The data route's order (aggregate.ts): largest cost, then most invoked, then name.
 const rankOrder = (a: Figures, b: Figures) =>
@@ -77,7 +78,7 @@ export function nextSkillSort(
 	current: SkillSort | null,
 	key: SkillSortKey,
 ): SkillSort {
-	return nextSort(current, key);
+	return nextSort(current, key, key === "skill" ? "asc" : "desc");
 }
 
 /**
@@ -87,7 +88,23 @@ export function nextSkillSort(
  */
 export function sortSkillRows(
 	rows: readonly SkillRow[],
-	_sort: SkillSort | null,
+	sort: SkillSort | null,
 ): SkillRow[] {
-	return [...rows];
+	const figures = {
+		invocations: (row: SkillFigures) => row.invocations,
+		responses: (row: SkillFigures) => row.responses,
+		notionalCost: (row: SkillFigures) => row.notionalCost,
+	};
+	const sorted = sortedBy(rows, sort, { skill: label, ...figures });
+	return sorted.map((row) =>
+		row.kind === "group"
+			? {
+					...row,
+					skills: sortedBy(row.skills, sort, {
+						skill: (member) => member.name,
+						...figures,
+					}),
+				}
+			: row,
+	);
 }

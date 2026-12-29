@@ -7,20 +7,23 @@ import { type CSSProperties, useState } from "react";
 import { type SkillsUsage, skillCoverage } from "../../usage-payload";
 import { Card } from "../components/Card";
 import { SectionHeader } from "../components/SectionHeader";
+import { SortHeader } from "../components/SortHeader";
 import { formatCurrency, formatInt, formatPercent } from "../lib/formatters";
-import { skillRows } from "../lib/skillGroups";
+import {
+	nextSkillSort,
+	type SkillSort,
+	type SkillSortKey,
+	skillRows,
+	sortSkillRows,
+} from "../lib/skillGroups";
 import { SECTION_IDS } from "../sections";
 
-const TH: CSSProperties = {
-	padding: "0.5rem 0.75rem",
-	fontSize: "0.68rem",
-	fontWeight: 600,
-	letterSpacing: "0.06em",
-	textTransform: "uppercase",
-	color: "var(--color-text-subtle)",
-	borderBottom: "1px solid var(--color-border)",
-	textAlign: "right",
-};
+const COLUMNS: { key: SkillSortKey; title: string; left?: boolean }[] = [
+	{ key: "skill", title: "Skill", left: true },
+	{ key: "invocations", title: "Invocations" },
+	{ key: "responses", title: "Responses" },
+	{ key: "notionalCost", title: "Notional cost" },
+];
 
 const TD: CSSProperties = {
 	padding: "0.55rem 0.75rem",
@@ -56,6 +59,7 @@ export function SkillsSection({
 	windowLabel: string;
 }) {
 	const [open, setOpen] = useState<ReadonlySet<string>>(new Set());
+	const [sort, setSort] = useState<SkillSort | null>(null);
 	const toggle = (prefix: string) =>
 		setOpen((now) => {
 			const next = new Set(now);
@@ -98,14 +102,19 @@ export function SkillsSection({
 					>
 						<thead>
 							<tr>
-								<th style={{ ...TH, textAlign: "left" }}>Skill</th>
-								<th style={TH}>Invocations</th>
-								<th style={TH}>Responses</th>
-								<th style={TH}>Notional cost</th>
+								{COLUMNS.map(({ key, title, left }) => (
+									<SortHeader
+										key={key}
+										title={title}
+										left={left}
+										direction={sort?.key === key ? sort.direction : null}
+										onSort={() => setSort(nextSkillSort(sort, key))}
+									/>
+								))}
 							</tr>
 						</thead>
 						<tbody>
-							{skillRows(skills.bySkill).flatMap((row) =>
+							{sortSkillRows(skillRows(skills.bySkill), sort).flatMap((row) =>
 								row.kind === "skill"
 									? [
 											<tr key={`skill:${row.skill}`}>

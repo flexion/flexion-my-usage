@@ -1,7 +1,7 @@
-// The Response latency table's ordering (myusage-gow.54). Stub: the real ordering lands in the
-// next stage.
+// The Response latency table's ordering (myusage-gow.54).
 import type { ModelLatency } from "../../usage-payload";
-import { nextSort, type TableSort } from "./tableSort";
+import { modelKey } from "./modelStacks";
+import { nextSort, sortedBy, type TableSort } from "./tableSort";
 
 /** A column of the Response latency table that can be sorted. */
 export type LatencySortKey = "model" | "responses" | "p50" | "p95" | "p99";
@@ -13,7 +13,7 @@ export function nextLatencySort(
 	current: LatencySort | null,
 	key: LatencySortKey,
 ): LatencySort {
-	return nextSort(current, key);
+	return nextSort(current, key, key === "model" ? "asc" : "desc");
 }
 
 /**
@@ -23,8 +23,14 @@ export function nextLatencySort(
  */
 export function sortModelLatency(
 	rows: readonly ModelLatency[],
-	_sort: LatencySort | null,
-	_labelFor: (key: string) => string,
+	sort: LatencySort | null,
+	labelFor: (key: string) => string,
 ): ModelLatency[] {
-	return [...rows];
+	return sortedBy(rows, sort, {
+		model: (row) => labelFor(modelKey(row)),
+		responses: (row) => row.responses,
+		p50: (row) => row.p50,
+		p95: (row) => row.p95,
+		p99: (row) => row.p99,
+	});
 }

@@ -14,7 +14,7 @@ import type {
 	OverallLatency,
 } from "../../usage-payload";
 import { expectNoAxeViolations } from "../a11y.fixtures.js";
-import { SORTABLE_MODELS, sortableLabel } from "../lib/latency.fixtures";
+import { SORTABLE_MODELS, sortableLabel } from "../lib/latency.fixtures.js";
 import { pressKey } from "../sortPress.fixtures.js";
 import { LatencySection } from "./LatencySection";
 

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { ModelLatency } from "../../usage-payload";
 import { nextLatencySort, sortModelLatency } from "./latency";
-import { SORTABLE_MODELS, sortableLabel } from "./latency.fixtures";
+import { SORTABLE_MODELS, sortableLabel } from "./latency.fixtures.js";
 
 const model = (name: string, over: Partial<ModelLatency>): ModelLatency => ({
 	provider: "p",

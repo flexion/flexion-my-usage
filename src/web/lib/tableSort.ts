@@ -1,5 +1,4 @@
-// The press rule and the ordering every sortable table shares (myusage-gow.54). Stub: the real
-// rule lands in the next stage.
+// The press rule and the ordering every sortable table shares (myusage-gow.54).
 
 export type SortDirection = "asc" | "desc";
 
@@ -14,19 +13,14 @@ export interface TableSort<K extends string> {
  * first by default), the next press of the same column reverses it.
  */
 export function nextSort<K extends string>(
-	_current: TableSort<K> | null,
+	current: TableSort<K> | null,
 	key: K,
-	_firstDirection: SortDirection = "desc",
+	firstDirection: SortDirection = "desc",
 ): TableSort<K> {
-	return { key, direction: "desc" };
-}
-
-/** A header's aria-sort: set on the sorted column only. */
-export function ariaSortFor<K extends string>(
-	_sort: TableSort<K> | null,
-	_key: K,
-): "ascending" | "descending" | undefined {
-	return undefined;
+	if (current?.key === key) {
+		return { key, direction: current.direction === "asc" ? "desc" : "asc" };
+	}
+	return { key, direction: firstDirection };
 }
 
 /**
@@ -36,8 +30,18 @@ export function ariaSortFor<K extends string>(
  */
 export function sortedBy<T, K extends string>(
 	rows: readonly T[],
-	_sort: TableSort<K> | null,
-	_values: Record<K, (row: T) => number | string>,
+	sort: TableSort<K> | null,
+	values: Record<K, (row: T) => number | string>,
 ): T[] {
-	return [...rows];
+	if (!sort) return [...rows];
+	const columnValue = values[sort.key];
+	const sign = sort.direction === "asc" ? 1 : -1;
+	// Array.prototype.sort is stable, so a tie (0) keeps the default order.
+	return [...rows].sort((a, b) => {
+		const x = columnValue(a);
+		const y = columnValue(b);
+		return typeof x === "number" && typeof y === "number"
+			? sign * (x - y)
+			: sign * String(x).localeCompare(String(y));
+	});
 }

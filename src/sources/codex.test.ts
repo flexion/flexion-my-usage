@@ -213,6 +213,29 @@ async function readLines(lines: string[], name = THREAD) {
 	return codexSource.read(handle);
 }
 
+// An archived rollout: Codex moves a session's rollout, under the same name, into the flat
+// <codex home>/archived_sessions folder.
+async function writeArchived(
+	codexHome: string,
+	name: string,
+	lines: string[],
+	compressed = false,
+): Promise<string> {
+	const dir = join(codexHome, "archived_sessions");
+	await mkdir(dir, { recursive: true });
+	const base = `rollout-2026-03-04T05-06-07-${name}.jsonl`;
+	const path = join(dir, compressed ? `${base}.zst` : base);
+	const body = Buffer.from(`${lines.join("\n")}\n`);
+	await writeFile(path, compressed ? zstdCompressSync(body) : body);
+	return path;
+}
+
+// Every row of every handle discover() returns, read in discovery order.
+async function readEverything() {
+	const handles = await codexSource.discover();
+	return (await Promise.all(handles.map((h) => codexSource.read(h)))).flat();
+}
+
 describe("codexSource.discover", () => {
 	it("returns no handles when the Codex home has no sessions", async () => {
 		const home = await isolatedHome();
@@ -312,6 +335,162 @@ describe("codexSource.discover", () => {
 		vi.stubEnv("CODEX_HOME", custom);
 
 		expect(await codexSource.discover()).toEqual([{ source: "codex", path }]);
+	});
+});
+
+describe("codexSource.discover: archived_sessions", () => {
+	it("finds a rollout under sessions/ and one directly under archived_sessions/, plain and compressed", async () => {
+		const home = await isolatedHome();
+		vi.stubEnv("CODEX_HOME", home);
+		const live = await writeRollout(home, "live", [], "2026/12/01");
+		const plain = await writeArchived(home, "plain", []);
+		const zst = await writeArchived(home, "zst", [], true);
+
+		const handles = await codexSource.discover();
+
+		expect(handles.map((h) => h.path).sort()).toEqual(
+			[live, plain, zst].sort(),
+		);
+		expect(handles.every((h) => h.source === codexSource.name)).toBe(true);
+	});
+
+	it("finds nothing else in archived_sessions", async () => {
+		const home = await isolatedHome();
+		vi.stubEnv("CODEX_HOME", home);
+		const archived = join(home, "archived_sessions");
+		const kept = await writeArchived(home, "kept", []);
+		await writeFile(join(archived, "notes.txt"), "");
+		await writeFile(join(archived, "x.jsonl"), "");
+		await writeFile(join(archived, `rollout-2026-${THREAD}.jsonl.bak`), "");
+		await writeFile(join(archived, `rollout-2026-${THREAD}.zst`), "");
+		await mkdir(join(archived, "rollout-dir.jsonl"));
+
+		expect(await codexSource.discover()).toEqual([
+			{ source: "codex", path: kept },
+		]);
+	});
+
+	it("is silent about a missing archived_sessions folder, the normal case", async () => {
+		const home = await isolatedHome();
+		vi.stubEnv("CODEX_HOME", home);
+		const live = await writeRollout(home, "live", [], "2026/12/01");
+
+		expect(await codexSource.discover()).toEqual([
+			{ source: "codex", path: live },
+		]);
+	});
+
+	it("finds archived rollouts when there is no sessions folder", async () => {
+		const home = await isolatedHome();
+		vi.stubEnv("CODEX_HOME", home);
+		const archived = await writeArchived(home, "only", []);
+
+		expect(await codexSource.discover()).toEqual([
+			{ source: "codex", path: archived },
+		]);
+	});
+
+	it("reads the archived folder of the same Codex home as sessions/ (~/.codex by default)", async () => {
+		const home = await isolatedHome();
+		const archived = await writeArchived(join(home, ".codex"), "d", []);
+
+		expect(await codexSource.discover()).toEqual([
+			{ source: "codex", path: archived },
+		]);
+	});
+
+	it("counts the responses of a sessions rollout and an archived one together", async () => {
+		const home = await isolatedHome();
+		vi.stubEnv("CODEX_HOME", home);
+		await writeRollout(
+			home,
+			"live",
+			[
+				sessionMeta({ id: "live" }),
+				record({ id: "resp_live", usage: usage({ output_tokens: 10 }) }),
+			],
+			"2026/12/01",
+		);
+		await writeArchived(home, "old", [
+			sessionMeta({ id: "old" }),
+			record({ id: "resp_old1", usage: usage({ output_tokens: 20 }) }),
+			record({ id: "resp_old2", usage: usage({ output_tokens: 30 }) }),
+		]);
+
+		const rows = await readEverything();
+
+		expect(rows.map((row) => row.messageId).sort()).toEqual([
+			"resp_live",
+			"resp_old1",
+			"resp_old2",
+		]);
+		expect(
+			rows.reduce((n, row) => n + row.tokens.output + row.tokens.reasoning, 0),
+		).toBe(60);
+	});
+
+	it("reads a compressed archived rollout like any other", async () => {
+		const home = await isolatedHome();
+		vi.stubEnv("CODEX_HOME", home);
+		await writeArchived(
+			home,
+			"old",
+			[sessionMeta({ id: "old" }), record({ id: "resp_z" })],
+			true,
+		);
+
+		const rows = await readEverything();
+
+		expect(rows.map((row) => row.messageId)).toEqual(["resp_z"]);
+		expect(rows[0]?.sessionId).toBe("old");
+	});
+
+	it("counts each response once when a rollout is in both folders", async () => {
+		const home = await isolatedHome();
+		vi.stubEnv("CODEX_HOME", home);
+		const lines = [
+			sessionMeta({ id: "both" }),
+			record({ id: "resp_1" }),
+			record({ id: "resp_2" }),
+		];
+		await writeRollout(home, "both", lines, "2026/12/01");
+		await writeArchived(home, "both", lines);
+
+		const handles = await codexSource.discover();
+		const everything = await readEverything();
+		const rows = dedupeRows(everything);
+
+		// Both copies are read, so the single copy below is dedupe's doing, not a folder skipped.
+		expect(handles).toHaveLength(2);
+		expect(everything.map((row) => row.messageId).sort()).toEqual([
+			"resp_1",
+			"resp_1",
+			"resp_2",
+			"resp_2",
+		]);
+		expect(rows.map((row) => row.messageId).sort()).toEqual([
+			"resp_1",
+			"resp_2",
+		]);
+	});
+
+	it("counts each response of an older rollout (token_count only) once when it is in both folders", async () => {
+		const home = await isolatedHome();
+		vi.stubEnv("CODEX_HOME", home);
+		const lines = [
+			sessionMeta({ id: "both" }),
+			turnContext(),
+			tokenCount(usage()),
+		];
+		await writeRollout(home, "both", lines, "2026/12/01");
+		await writeArchived(home, "both", lines, true);
+
+		const everything = await readEverything();
+		const rows = dedupeRows(everything);
+
+		// Both copies are read, so the single row below is dedupe's doing, not a folder skipped.
+		expect(everything).toHaveLength(2);
+		expect(rows).toHaveLength(1);
 	});
 });
 
@@ -1530,6 +1709,31 @@ describe("codexSource through runCli", () => {
 			record({ id: "resp_b", timestamp: today }),
 			record({ id: "resp_c", timestamp: today }),
 		]);
+
+		const { code, scanned, data } = await runOver(home);
+
+		expect(code).toBe(EXIT_OK);
+		expect(scanned).toBe(3);
+		const days = (JSON.parse(data) as { days: { responses: number }[] }).days;
+		expect(days.reduce((n, day) => n + day.responses, 0)).toBe(3);
+	});
+
+	it("counts a response once when its rollout is in both sessions and archived_sessions", async () => {
+		const home = await isolatedHome();
+		const today = new Date().toISOString();
+		const lines = [
+			sessionMeta({ id: "moved" }),
+			record({ id: "resp_a", timestamp: today }),
+			record({ id: "resp_b", timestamp: today }),
+		];
+		await writeRollout(home, "moved", lines);
+		await writeArchived(home, "moved", lines);
+		await writeArchived(
+			home,
+			"gone",
+			[sessionMeta({ id: "gone" }), record({ id: "resp_c", timestamp: today })],
+			true,
+		);
 
 		const { code, scanned, data } = await runOver(home);
 

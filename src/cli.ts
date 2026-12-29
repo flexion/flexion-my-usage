@@ -108,7 +108,8 @@ export const NO_DATA_HINT =
 	"my-usage: no usage data found - looked for opencode under $XDG_DATA_HOME/opencode (or " +
 	"~/.local/share/opencode when XDG_DATA_HOME is unset) and for Claude Code under " +
 	"$CLAUDE_CONFIG_DIR/projects (or ~/.claude/projects when it is unset) and for Codex CLI " +
-	"under $CODEX_HOME/sessions (or ~/.codex/sessions when it is unset). If opencode " +
+	"under $CODEX_HOME/sessions and $CODEX_HOME/archived_sessions (or ~/.codex/sessions and " +
+	"~/.codex/archived_sessions when it is unset). If opencode " +
 	"keeps its data somewhere else, point OPENCODE_DB at the file.\n";
 
 /** The one line printed for a failure: an Error's own message, or anything else as text. */
@@ -413,9 +414,14 @@ export async function runCli(
 		// scanned: aggregateDaily always returns one bucket per window day and drops rows outside
 		// it, so `rows.length` alone would overcount and `days.length` alone is just the window.
 		const inWindow = days.reduce((n, day) => n + day.responses, 0);
+		// The note is about opencode rows this run cannot tell apart (old ones look like new), so the
+		// honest condition is one opencode response read; no attempt is made to spot old rows.
+		const note = rows.some((r) => r.source === "opencode")
+			? PRE_1_3_16_NOTE
+			: "";
 		deps.stdout(
 			`my-usage: ${inWindow} responses in the last ${days.length} days ` +
-				`(${rows.length} scanned in total)\n${PRE_1_3_16_NOTE}`,
+				`(${rows.length} scanned in total)\n${note}`,
 		);
 		deps.stdout(`Serving at ${server.url} - press Ctrl+C to stop.\n`);
 

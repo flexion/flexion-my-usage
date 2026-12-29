@@ -1235,7 +1235,8 @@ describe("runCli: no data", () => {
 			"my-usage: no usage data found - looked for opencode under $XDG_DATA_HOME/opencode (or " +
 				"~/.local/share/opencode when XDG_DATA_HOME is unset) and for Claude Code under " +
 				"$CLAUDE_CONFIG_DIR/projects (or ~/.claude/projects when it is unset) and for Codex CLI " +
-				"under $CODEX_HOME/sessions (or ~/.codex/sessions when it is unset). If opencode " +
+				"under $CODEX_HOME/sessions and $CODEX_HOME/archived_sessions (or ~/.codex/sessions and " +
+				"~/.codex/archived_sessions when it is unset). If opencode " +
 				"keeps its data somewhere else, point OPENCODE_DB at the file.\n",
 		);
 		expect(r.calls).toEqual([
@@ -1244,13 +1245,79 @@ describe("runCli: no data", () => {
 			"serve 0",
 			`open ${SERVER_URL}`,
 		]);
-		expect(r.stdout).toContain(
-			"my-usage: 0 responses in the last 30 days (0 scanned in total)",
+		// Exactly the summary and the serving line: no pre-1.3.16 note when nothing was read.
+		expect(r.stdout).toBe(
+			"my-usage: 0 responses in the last 30 days (0 scanned in total)\n" +
+				`Serving at ${SERVER_URL} - press Ctrl+C to stop.\n`,
 		);
 		// Still a full, zero-filled window: the page draws an empty chart, not an error.
 		expect(servedPayload(r).days).toHaveLength(30);
 		expect(servedModels(r)).toEqual([]);
 		expect(servedPayload(r).skipped).toEqual({ skipped: 0, total: 0 });
+	});
+});
+
+describe("runCli: the pre-1.3.16 note (myusage-gow.44)", () => {
+	// Pinned to literal text, not the exported constant, so gutting its wording fails.
+	const NOTE =
+		"Note: usage from before opencode v1.3.16 may be over-billed on reasoning-heavy models " +
+		"(OpenAI, Gemini) - an old bug double-counted reasoning tokens, and there's no way to spot " +
+		"or correct affected rows after the fact.\n";
+	const from = (source: string, id: string): NormalizedUsageRow => ({
+		...row(id, 10),
+		source,
+	});
+	const runWith = async (rows: NormalizedUsageRow[]): Promise<Recorded> => {
+		const r = record({
+			discover: async () => [HANDLE_A],
+			read: async () => rows,
+		});
+		expect(await runCli([], r.deps)).toBe(EXIT_OK);
+		return r;
+	};
+	const noteCount = (stdout: string) => stdout.split(NOTE).length - 1;
+
+	it("a run of only Claude Code and Codex responses prints no note", async () => {
+		const r = await runWith([from("claude", "c1"), from("codex", "x1")]);
+		expect(r.stdout).toBe(
+			"my-usage: 2 responses in the last 30 days (2 scanned in total)\n" +
+				`Serving at ${SERVER_URL} - press Ctrl+C to stop.\n`,
+		);
+	});
+
+	it("a run with at least one opencode response prints the note once, after the summary", async () => {
+		const r = await runWith([
+			from("claude", "c1"),
+			from("opencode", "o1"),
+			from("opencode", "o2"),
+		]);
+		expect(r.stdout).toBe(
+			"my-usage: 3 responses in the last 30 days (3 scanned in total)\n" +
+				NOTE +
+				`Serving at ${SERVER_URL} - press Ctrl+C to stop.\n`,
+		);
+	});
+
+	it("counts an opencode response outside the window, so the note is printed once", async () => {
+		const old = from("opencode", "o-old");
+		old.timestamp = new Date(Date.now() - 60 * 24 * 60 * 60 * 1000);
+		const r = await runWith([from("claude", "c1"), old]);
+		expect(r.stdout).toBe(
+			"my-usage: 1 responses in the last 30 days (2 scanned in total)\n" +
+				NOTE +
+				`Serving at ${SERVER_URL} - press Ctrl+C to stop.\n`,
+		);
+	});
+
+	it("adding one opencode response to the same run flips the note from absent to present", async () => {
+		const without = await runWith([from("claude", "c1"), from("codex", "x1")]);
+		const withOne = await runWith([
+			from("claude", "c1"),
+			from("codex", "x1"),
+			from("opencode", "o1"),
+		]);
+		expect(noteCount(without.stdout)).toBe(0);
+		expect(noteCount(withOne.stdout)).toBe(1);
 	});
 });
 

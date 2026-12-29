@@ -26,6 +26,7 @@ import { SkeletonChart, SkeletonKpiRow } from "./components/Skeleton";
 import { csvFilename } from "./lib/csv";
 import { type PollEnv, startPolling } from "./lib/livePolling";
 import { modelLabeler, rankModels } from "./lib/modelStacks";
+import { monthProjection } from "./lib/projection";
 import { updatedText } from "./lib/updatedAge";
 import { useScrollToHash } from "./lib/useScrollToHash";
 import { useSourceParam } from "./lib/useSourceParam";
@@ -157,6 +158,7 @@ function Dashboard({
 					previousDays={days.length}
 					planMonthlyPrice={payload.planMonthlyPrice}
 					windowLabel={selectionLabel(window)}
+					projection={monthProjection(window, days)}
 				/>
 			</div>
 			<DailyCostSection
@@ -243,12 +245,10 @@ function sameWindow(a: WindowSelection, b: WindowSelection): boolean {
 
 function Body({
 	state,
-	window,
 	source,
 	save,
 }: {
 	state: State;
-	window: WindowSelection;
 	source: string | null;
 	save: (filename: string, text: string) => void;
 }) {
@@ -290,7 +290,7 @@ function Body({
 	return (
 		<Dashboard
 			payload={state.payload}
-			window={window}
+			window={state.window}
 			source={source}
 			save={save}
 		/>
@@ -551,7 +551,7 @@ export function App({
 			<div aria-live="polite" style={VISUALLY_HIDDEN}>
 				{announcement(state)}
 			</div>
-			<Body state={state} window={selection} source={source} save={save} />
+			<Body state={state} source={source} save={save} />
 		</main>
 	);
 }

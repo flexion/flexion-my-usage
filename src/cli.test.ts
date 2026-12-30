@@ -2014,10 +2014,10 @@ describe("runCli: the rate cards on the data route (myusage-gow.51)", () => {
 		const withTokens = (
 			x: NormalizedUsageRow,
 			input: number,
-			cacheRead: number,
+			output: number,
 		): NormalizedUsageRow => ({
 			...x,
-			tokens: { ...x.tokens, input, cacheRead },
+			tokens: { ...x.tokens, input, output },
 		});
 		const r = record({
 			now: () => NOW,
@@ -2046,7 +2046,7 @@ describe("runCli: the rate cards on the data route (myusage-gow.51)", () => {
 			servedPayload(r, "30d", source).pricedTokens.map((t) => [
 				t.model,
 				t.input,
-				t.cacheRead,
+				t.output,
 			]);
 		expect(served(null)).toEqual([["m", 30, 300]]);
 		expect(served("codex")).toEqual([["m", 20, 200]]);

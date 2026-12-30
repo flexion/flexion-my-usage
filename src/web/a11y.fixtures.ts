@@ -152,8 +152,9 @@ export const FULL_PAYLOAD: UsagePayload = {
 			responses: 6,
 		},
 	],
-	// The two priced models' rates, and their tokens over their priced responses: the By Model
-	// table draws a cost bar under each (myusage-gow.52); the unpriced model has none.
+	// The two priced models' rates, and their tokens over their priced responses. Both Opus
+	// versions fold into one family row, so the By Model table draws a cost bar under that row and
+	// one under each version when it is opened (myusage-gow.52); the unpriced model has none.
 	rates: [
 		{
 			provider: "p",

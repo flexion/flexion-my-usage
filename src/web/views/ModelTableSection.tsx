@@ -8,9 +8,8 @@
 // which is wrong for other vendors' models; this one multiplies each bucket's tokens over the
 // model's priced responses (the data route's `pricedTokens`) by that model's own rates (lib/
 // costMix). The bar is a drawing with a text alternative, not a keyboard stop, and a model with
-// no cost has none. The same "not
-// real spend" badge treatment that dashboard gave subscription rows is reused for models no
-// published rate covered. The last column, "vs previous" (myusage-gow.40), is each model's change
+// no cost has none. The same "not real spend" badge treatment that dashboard gave subscription
+// rows is reused for models no published rate covered. The last column, "vs previous" (myusage-gow.40), is each model's change
 // in the measure the table is ranked by against the window of the same length just before it (the
 // data route sends that window's cost, tokens and responses per model): up, down, flat or new by
 // the KPI tiles' own rules, with rising cost the thing flagged, shown as an arrow and words and

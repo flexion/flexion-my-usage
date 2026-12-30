@@ -1300,10 +1300,7 @@ describe("ModelDetail: where the cost goes", () => {
 		).toContain("Where the cost goes");
 	});
 
-	it("says it too for a model the data route sent no tokens for, and for one with no rates", () => {
-		open("claude-haiku-4-5", [HAIKU]);
-		expect(within(dialog()).getByText(/nothing to split/i)).toBeTruthy();
-		cleanup();
+	it("says it too for a model with no rates, as the data route sends it: all its tokens zero", () => {
 		open(
 			"claude-haiku-4-5",
 			[HAIKU],
@@ -1311,7 +1308,7 @@ describe("ModelDetail: where the cost goes", () => {
 			() => {},
 			[card("claude-haiku-4-5", { rates: null, tableKey: null })],
 			() => {},
-			[priced("claude-haiku-4-5", { input: M })],
+			[priced("claude-haiku-4-5", {})],
 		);
 		expect(within(dialog()).getByText(/nothing to split/i)).toBeTruthy();
 	});

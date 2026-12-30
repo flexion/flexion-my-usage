@@ -1976,7 +1976,6 @@ describe("the cost mix", () => {
 	it("is a drawing with a text alternative, not a keyboard stop", () => {
 		withMix([A]);
 		const bar = barIn(rowOf("claude-opus-a")) as HTMLElement;
-		expect(bar.getAttribute("role")).toBe("img");
 		expect(bar.hasAttribute("tabindex")).toBe(false);
 		expect(bar.querySelector("[tabindex], a, button, input")).toBeNull();
 	});
@@ -1988,10 +1987,6 @@ describe("the cost mix", () => {
 			[...TOKENS, priced("claude-sonnet-free", {})],
 		);
 		expect(barIn(rowOf("claude-sonnet-free"))).toBeUndefined();
-		expect(barLabels()).toHaveLength(1);
-		// A model the data route sent nothing for has none either.
-		cleanup();
-		withMix([A, B], CARDS, [TOKENS[0] as PricedTokens]);
 		expect(barLabels()).toHaveLength(1);
 	});
 

@@ -2425,34 +2425,6 @@ describe("aggregateWindow: priced tokens (myusage-gow.52)", () => {
 		).toEqual(["new"]);
 		expect(pricedOf([])).toEqual([]);
 	});
-
-	it("multiplied by the model's rates, adds up to the cost the rows were priced at", () => {
-		const rates = { input: 3, output: 15, cacheRead: 0.3, cacheWrite: 3.75 };
-		const tokens = {
-			input: 1_234,
-			output: 5_678,
-			reasoning: 90,
-			cacheRead: 2_000_000,
-			cacheWrite: 31_415,
-		};
-		const cost =
-			(tokens.input * rates.input +
-				(tokens.output + tokens.reasoning) * rates.output +
-				tokens.cacheRead * rates.cacheRead +
-				tokens.cacheWrite * rates.cacheWrite) /
-			1_000_000;
-		const rows = [made("a", tokens, { notionalCost: cost })];
-		const [got] = pricedOf(rows);
-		const sum =
-			((got?.input ?? 0) * rates.input +
-				((got?.output ?? 0) + (got?.reasoning ?? 0)) * rates.output +
-				(got?.cacheRead ?? 0) * rates.cacheRead +
-				(got?.cacheWrite ?? 0) * rates.cacheWrite) /
-			1_000_000;
-		const { days } = aggregateWindow(tabulate(rows), 7, NOW_, null);
-		const dayCost = days.reduce((acc, d) => acc + d.notionalCost, 0);
-		expect(Math.abs(sum - dayCost)).toBeLessThan(0.0001);
-	});
 });
 
 // aggregateWindow is what the data route calls: every section from one pass over the rows

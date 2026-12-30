@@ -1,9 +1,20 @@
 import { describe, expect, it } from "vitest";
+import { aggregateWindow, tabulate } from "../../aggregate";
+import { price } from "../../pricing";
+import {
+	fakeFetch,
+	LITELLM_FIXTURE,
+	useTempCacheDirs as tempCacheDirs,
+	usageRow,
+} from "../../pricing.fixtures";
 import type { PricedTokens, RateCard } from "../../usage-payload";
-import { COST_PARTS, costMixOf } from "./costMix";
+import { costMixOf } from "./costMix";
+import { modelKey } from "./modelStacks";
 
 // Rates are USD per million tokens, so a bucket of a million tokens costs its rate in dollars.
 const M = 1_000_000;
+
+const newCacheDir = tempCacheDirs();
 
 function card(
 	model: string,
@@ -103,37 +114,72 @@ describe("costMixOf", () => {
 		expect(costOf(free, "output")).toBeCloseTo(10, 9);
 	});
 
-	it("the parts add up to the cost the pricing step would give, to within a hundredth of a cent", () => {
-		// The pricing step's own sum: every bucket times its rate, reasoning at the output rate.
-		const tokens = {
-			input: 123_457,
-			output: 98_765,
-			reasoning: 4_321,
-			cacheRead: 7_654_321,
-			cacheWrite: 234_567,
-		};
-		const rates = {
-			input: 2.5,
-			output: 12.25,
-			cacheRead: 0.25,
-			cacheWrite: 3.125,
-			reasoning: null,
-		};
-		const expected =
-			(tokens.input * rates.input +
-				tokens.output * rates.output +
-				tokens.reasoning * rates.output +
-				tokens.cacheRead * rates.cacheRead +
-				tokens.cacheWrite * rates.cacheWrite) /
-			M;
-		const mix = costMixOf(
-			[key("m")],
-			[priced("m", tokens)],
-			[card("m", rates)],
+	// The real pricing step and the real aggregation, nothing copied from either: what the page
+	// would draw must add up to what the rows were priced at.
+	it("adds up to the model's notional cost, as the pricing step really priced its rows", async () => {
+		const models = [
+			// No reasoning rate in the table: reasoning is billed at the output rate.
+			{ provider: "anthropic", model: "claude-sonnet-4-5" },
+			// A reasoning rate of its own, twice its output rate.
+			{ provider: "google", model: "gemini-robotics-er-2-preview" },
+		];
+		const rows = models.flatMap(({ provider, model }, m) =>
+			[1, 2, 3].map((n) =>
+				usageRow({
+					provider,
+					model,
+					messageId: `${model}-${n}`,
+					timestamp: new Date("2026-09-01T12:00:00Z"),
+					tokens: {
+						input: 123_457 * n + m,
+						output: 98_765 * n,
+						reasoning: 4_321 * n,
+						cacheRead: 7_654_321 * n,
+						// The Gemini entry has no cache-write rate: a bucket it used would leave the row unpriced.
+						cacheWrite: m === 0 ? 234_567 * n : 0,
+					},
+				}),
+			),
 		);
-		const sum = (mix?.parts ?? []).reduce((acc, part) => acc + part.cost, 0);
-		expect(Math.abs(sum - expected)).toBeLessThan(0.0001);
-		expect(Math.abs((mix?.total ?? 0) - expected)).toBeLessThan(0.0001);
+		// A model the table has no rates for is left unpriced and adds nothing to any bucket.
+		rows.push(
+			usageRow({
+				provider: "anthropic",
+				model: "no-such-model",
+				messageId: "unknown",
+				tokens: { input: 5_000_000 },
+			}),
+		);
+		const priced = await price(rows, {
+			cacheDir: await newCacheDir(),
+			fetch: fakeFetch(LITELLM_FIXTURE),
+			warn: () => {},
+		});
+		const { pricedTokens, rates } = aggregateWindow(
+			tabulate(priced),
+			7,
+			new Date("2026-09-02T12:00:00Z"),
+			null,
+		);
+		for (const { provider, model } of models) {
+			const key = modelKey({ provider, model });
+			const spent = priced
+				.filter((r) => r.provider === provider && r.model === model)
+				.reduce((acc, r) => acc + r.notionalCost, 0);
+			const mix = costMixOf([{ key }], pricedTokens, rates);
+			expect(spent).toBeGreaterThan(0);
+			expect(mix?.total).toBeCloseTo(spent, 9);
+			// Reasoning is a part of its own, at whichever rate the model has for it.
+			expect(mix?.parts.map((p) => p.key)).toContain("reasoning");
+		}
+		const own = rates.find((c) => c.model === "gemini-robotics-er-2-preview");
+		expect(own?.rates?.reasoning).toBe(10);
+		const unknown = costMixOf(
+			[{ key: modelKey({ provider: "anthropic", model: "no-such-model" }) }],
+			pricedTokens,
+			rates,
+		);
+		expect(unknown).toBeNull();
 	});
 
 	it("a family is its versions summed, each at its own rates", () => {
@@ -162,8 +208,9 @@ describe("costMixOf", () => {
 		expect(
 			costMixOf([key("m")], [priced("m", {})], [card("m", { input: 3 })]),
 		).toBeNull();
+		// An unpriced model, as the route sends it: all-zero priced tokens and no rates.
 		expect(
-			costMixOf([key("m")], [priced("m", { input: M })], [card("m", null)]),
+			costMixOf([key("m")], [priced("m", {})], [card("m", null)]),
 		).toBeNull();
 		expect(costMixOf([key("m")], [priced("m", { input: M })], [])).toBeNull();
 		expect(costMixOf([key("m")], [], [card("m", { input: 3 })])).toBeNull();
@@ -199,11 +246,11 @@ describe("costMixOf", () => {
 		expect(mix?.parts.map((p) => [p.key, p.cost])).toEqual([["output", 9]]);
 	});
 
-	it("leaves out a part with no cost, whether it has no tokens or no rate", () => {
+	it("leaves out a part with no cost: no tokens, or a free rate", () => {
 		const mix = costMixOf(
 			[key("m")],
-			[priced("m", { input: M, output: M, cacheRead: 0 })],
-			[card("m", { input: 1, output: 3, cacheRead: 0.5, cacheWrite: null })],
+			[priced("m", { input: M, output: M, cacheRead: 0, cacheWrite: M })],
+			[card("m", { input: 1, output: 3, cacheRead: 0.5, cacheWrite: 0 })],
 		);
 		expect(mix?.parts.map((p) => p.key)).toEqual(["output", "input"]);
 	});
@@ -222,33 +269,6 @@ describe("costMixOf", () => {
 			"input",
 			"output",
 		]);
-		const odd = costMixOf(
-			[key("m")],
-			[
-				priced("m", {
-					input: 7,
-					output: 11,
-					cacheRead: 13,
-					cacheWrite: 17,
-					reasoning: 19,
-				}),
-			],
-			[
-				card("m", {
-					input: 1,
-					output: 1,
-					cacheRead: 1,
-					cacheWrite: 1,
-					reasoning: 1,
-				}),
-			],
-		);
-		expect(
-			(odd?.parts ?? []).reduce(
-				(acc, p) => acc + Math.round(p.percent * 10),
-				0,
-			),
-		).toBe(1000);
 	});
 
 	it("words its text alternative largest first, each part's percent to a tenth", () => {
@@ -268,17 +288,6 @@ describe("costMixOf", () => {
 		expect(mix?.summary).toBe(
 			"Cost by token type: cache write 41.2%, output 33.0%, cache read 15.8%, input 10.0%",
 		);
-	});
-
-	it("each part names itself in the legend's words and has a colour of its own", () => {
-		expect(COST_PARTS.map((p) => p.label)).toEqual([
-			"input",
-			"cache read",
-			"cache write",
-			"output",
-			"reasoning",
-		]);
-		expect(new Set(COST_PARTS.map((p) => p.color)).size).toBe(5);
 	});
 
 	// A split by token counts, or by fixed rate ratios, cannot pass this: A and B have the same

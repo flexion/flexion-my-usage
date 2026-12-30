@@ -518,9 +518,9 @@ export interface UsagePayload {
 	 */
 	rates: RateCard[];
 	/**
-	 * Each model's tokens over its priced responses, for every model with a response in the window
-	 * and in the order of `rates` (myusage-gow.52): the By Model table's cost bars and the model
-	 * drawer's 'Where the cost goes' list, multiplied by the rate cards' rates.
+	 * Each model's tokens over its priced responses, one per model with a response in the window
+	 * (myusage-gow.52); the page looks one up by the model's key. The By Model table's cost bars and
+	 * the model drawer's 'Where the cost goes' list multiply them by the rate cards' rates.
 	 */
 	pricedTokens: PricedTokens[];
 	/** The window's token mix, for the Efficiency section (myusage-gow.4). */

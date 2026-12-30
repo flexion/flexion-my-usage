@@ -132,10 +132,7 @@ describe("price: long-context tiers", () => {
 		);
 		expect(at?.notionalCost).toBeCloseTo(200_000 * 3e-6 + 1_000 * 15e-6, 9);
 		expect(at?.longContextThreshold).toBeUndefined();
-		expect(over?.notionalCost).toBeCloseTo(
-			200_001 * 6e-6 + 1_000 * 22.5e-6,
-			9,
-		);
+		expect(over?.notionalCost).toBeCloseTo(200_001 * 6e-6 + 1_000 * 22.5e-6, 9);
 		expect(over?.longContextThreshold).toBe(200_000);
 	});
 

@@ -8,8 +8,11 @@
 // card), so a model whose cache reads cost a fortieth of its output reads that way and another
 // whose cache reads cost a twelfth reads its own.
 import type {
+	PricedBuckets,
 	PricedTokens,
 	RateCard,
+	RatesPerMillion,
+	TierRatesPerMillion,
 	TokenBuckets,
 } from "../../usage-payload.js";
 import { STACK_COLORS } from "./chartTheme.js";
@@ -52,11 +55,27 @@ export interface CostMix {
 
 const PER_MILLION = 1_000_000;
 
+/** The buckets `tokens` hold less the tiers' (what was priced at the base rates). */
+function baseBuckets(tokens: PricedTokens): PricedBuckets {
+	const rest = { ...tokens };
+	for (const tier of tokens.tiers ?? []) {
+		rest.input -= tier.input;
+		rest.output -= tier.output;
+		rest.reasoning -= tier.reasoning;
+		rest.cacheRead -= tier.cacheRead;
+		rest.cacheWrite -= tier.cacheWrite;
+		rest.cacheWrite1h = (rest.cacheWrite1h ?? 0) - (tier.cacheWrite1h ?? 0);
+	}
+	return rest;
+}
+
 /**
  * What `rows` cost, by token type: for each row, its priced tokens in `pricedTokens` times its
- * rates in `rates`, summed over the rows. Reasoning is billed at its own rate when the model has
- * one and at the output rate otherwise, as the pricing step bills it. A row with no priced tokens
- * or no rates adds nothing, and null when the rows add up to no cost at all.
+ * rates in `rates`, summed over the rows. The tokens of responses priced at a long-context tier
+ * are billed at that tier's rates and the rest at the base rates (myusage-gow.71). Reasoning is
+ * billed at its own rate when the model has one and at the output rate otherwise, as the pricing
+ * step bills it. A row with no priced tokens or no rates adds nothing, and null when the rows add
+ * up to no cost at all.
  */
 export function costMixOf(
 	rows: readonly { key: string }[],
@@ -70,10 +89,10 @@ export function costMixOf(
 		const cost = (tokens * rate) / PER_MILLION;
 		if (cost > 0) costs.set(key, (costs.get(key) ?? 0) + cost);
 	};
-	for (const { key } of rows) {
-		const tokens = tokensOf.get(key);
-		const rate = ratesOf.get(key);
-		if (!tokens || !rate) continue;
+	const addBuckets = (
+		tokens: PricedBuckets,
+		rate: Omit<RatesPerMillion, "tiers">,
+	) => {
 		// A bucket with no rate has no priced tokens (its response would be unpriced), so a null
 		// rate here only ever multiplies zero.
 		add("input", tokens.input, rate.input);
@@ -84,6 +103,21 @@ export function costMixOf(
 		add("cacheWrite", oneHour, rate.cacheWrite1h ?? rate.cacheWrite ?? 0);
 		add("output", tokens.output, rate.output);
 		add("reasoning", tokens.reasoning, rate.reasoning ?? rate.output);
+	};
+	for (const { key } of rows) {
+		const tokens = tokensOf.get(key);
+		const rate = ratesOf.get(key);
+		if (!tokens || !rate) continue;
+		addBuckets(baseBuckets(tokens), rate);
+		for (const tier of tokens.tiers ?? []) {
+			// The rate card holds a tier for every threshold the pricing step applied.
+			addBuckets(
+				tier,
+				(rate.tiers as TierRatesPerMillion[]).find(
+					(t) => t.threshold === tier.threshold,
+				) as TierRatesPerMillion,
+			);
+		}
 	}
 	if (costs.size === 0) return null;
 	const parts = toPercentShares(costs).map(({ key, value, percent }) => {

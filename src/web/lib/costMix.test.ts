@@ -127,23 +127,22 @@ describe("costMixOf", () => {
 	describe("long-context tiers", () => {
 		// Base rates input 3, output 15, cache read 0.3, cache write 3.75, 1-hour 6; from 200,000 tokens
 		// of input side: input 6, output 22.5, cache read 0.6, cache write 7.5, 1-hour 12.
+		const tier = {
+			threshold: 200_000,
+			input: 6,
+			output: 22.5,
+			cacheRead: 0.6,
+			cacheWrite: 7.5,
+			cacheWrite1h: 12,
+			reasoning: null,
+		};
 		const rates = {
 			input: 3,
 			output: 15,
 			cacheRead: 0.3,
 			cacheWrite: 3.75,
 			cacheWrite1h: 6,
-			tiers: [
-				{
-					threshold: 200_000,
-					input: 6,
-					output: 22.5,
-					cacheRead: 0.6,
-					cacheWrite: 7.5,
-					cacheWrite1h: 12,
-					reasoning: null,
-				},
-			],
+			tiers: [tier],
 		};
 
 		it("bills the tier's tokens at the tier's rates and the rest at the base rates, the parts adding up to the cost of the two kinds of response", () => {
@@ -220,10 +219,7 @@ describe("costMixOf", () => {
 				[
 					card("m", {
 						...rates,
-						tiers: [
-							{ ...rates.tiers[0], threshold: 200_000 },
-							{ ...rates.tiers[0], threshold: 512_000, input: 12 },
-						],
+						tiers: [tier, { ...tier, threshold: 512_000, input: 12 }],
 					}),
 				],
 			);

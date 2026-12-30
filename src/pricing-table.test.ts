@@ -227,11 +227,14 @@ describe("parsePriceTable: long-context tiers", () => {
 		["cache_read_input_token_cost_above_200k_tokens"],
 		["cache_creation_input_token_cost_above_200k_tokens"],
 		["cache_creation_input_token_cost_above_1hr_above_200k_tokens"],
-	])("rejects the entry when %s is invalid, as any other invalid rate does", (key) => {
-		expect(entry({ [key]: -1e-6 })).toBeUndefined();
-		expect(entry({ [key]: 3 })).toBeUndefined();
-		expect(entry({ [key]: "6e-6" })).toBeUndefined();
-	});
+	])(
+		"rejects the entry when %s is invalid, as any other invalid rate does",
+		(key) => {
+			expect(entry({ [key]: -1e-6 })).toBeUndefined();
+			expect(entry({ [key]: 3 })).toBeUndefined();
+			expect(entry({ [key]: "6e-6" })).toBeUndefined();
+		},
+	);
 });
 
 describe("isCacheStale: the age/max-age boundary", () => {

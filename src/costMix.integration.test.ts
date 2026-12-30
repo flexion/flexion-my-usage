@@ -166,7 +166,11 @@ describe("costMixOf against the real pricing step", () => {
 			null,
 		);
 		const mix = costMixOf(
-			[{ key: modelKey({ provider: "anthropic", model: "claude-sonnet-4-5" }) }],
+			[
+				{
+					key: modelKey({ provider: "anthropic", model: "claude-sonnet-4-5" }),
+				},
+			],
 			pricedTokens,
 			rates,
 		);

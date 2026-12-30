@@ -11,11 +11,12 @@ import {
 	loadPriceTable,
 	type ModelRates,
 	type PriceTable,
+	type RateTier,
 	resolveOptionsCacheDir,
 	type Warn,
 } from "./pricing-table.js";
 import type { NormalizedUsageRow } from "./sources/types.js";
-import type { RateCard } from "./usage-payload.js";
+import type { RateCard, RatesPerMillion } from "./usage-payload.js";
 
 /**
  * The exact text to show beside a cost that came from the first-party fallback (see
@@ -41,6 +42,12 @@ export interface PricedRow extends NormalizedUsageRow {
 	 * some of them, that priced this row. Absent otherwise, and never set on an unpriced row.
 	 */
 	overridden?: true;
+	/**
+	 * Set only when the row was priced at a long-context tier: the tier's threshold, in tokens. Its
+	 * input, cache-read and cache-write tokens add up to more than that, so every token of it cost
+	 * the tier's rates (myusage-gow.71). Absent on a row priced at the base rates.
+	 */
+	longContextThreshold?: number;
 	/**
 	 * The rates this row's model was priced with and where they came from (myusage-gow.51). Every
 	 * row of a model holds the same record, so a year of rows costs one pointer each. Priced or
@@ -84,6 +91,20 @@ function perMillionOrNull(rate: number | undefined): number | null {
 	return rate === undefined ? null : perMillion(rate);
 }
 
+/** `rates` as USD per million tokens; its tiers are not part of them. */
+function perMillionRates(rates: ModelRates): RatesPerMillion {
+	return {
+		input: perMillion(rates.input),
+		output: perMillion(rates.output),
+		cacheRead: perMillionOrNull(rates.cacheRead),
+		cacheWrite: perMillionOrNull(rates.cacheWrite),
+		reasoning: perMillionOrNull(rates.reasoning),
+		...(rates.cacheWrite1h === undefined
+			? {}
+			: { cacheWrite1h: perMillion(rates.cacheWrite1h) }),
+	};
+}
+
 /** What the page shows of a model's resolution: its rates per million tokens and where they came from. */
 function rateCardOf(
 	provider: string,
@@ -105,19 +126,40 @@ function rateCardOf(
 		provider,
 		model,
 		rates: {
-			input: perMillion(rates.input),
-			output: perMillion(rates.output),
-			cacheRead: perMillionOrNull(rates.cacheRead),
-			cacheWrite: perMillionOrNull(rates.cacheWrite),
-			reasoning: perMillionOrNull(rates.reasoning),
-			...(rates.cacheWrite1h === undefined
+			...perMillionRates(rates),
+			...(rates.tiers === undefined
 				? {}
-				: { cacheWrite1h: perMillion(rates.cacheWrite1h) }),
+				: {
+						tiers: rates.tiers.map((tier) => ({
+							threshold: tier.threshold,
+							...perMillionRates(ratesAt(rates, tier)),
+						})),
+					}),
 		},
 		tableKey: resolution.tableKey,
 		listPrice: resolution.fallback,
 		overridden: resolution.overridden === true,
 	};
+}
+
+/** `rates` with the tier's rates in place of the base ones; a rate the tier lacks stays the base rate. */
+function ratesAt(rates: ModelRates, tier: RateTier): ModelRates {
+	const { threshold: _threshold, ...tierRates } = tier;
+	return { ...rates, ...tierRates };
+}
+
+/**
+ * The tier that prices a response: the one with the largest threshold its input side (input,
+ * cache-read and cache-write tokens, output left out) is above. A side of exactly the threshold
+ * is not above it.
+ */
+function tierOf(
+	tokens: NormalizedUsageRow["tokens"],
+	rates: ModelRates,
+): RateTier | undefined {
+	const side =
+		count(tokens.input) + count(tokens.cacheRead) + count(tokens.cacheWrite);
+	return rates.tiers?.findLast((tier) => side > tier.threshold);
 }
 
 /** Token counts are untrusted numbers: anything non-finite or negative counts as zero. */
@@ -186,7 +228,9 @@ function notionalCost(
 /**
  * Notional cost = token buckets x published per-model rates from the LiteLLM price table,
  * with cache-read and cache-write priced at their own rates (a Claude Code response's 1-hour
- * cache writes at the entry's 1-hour rate when it has one). The table is fetched once and
+ * cache writes at the entry's 1-hour rate when it has one). A response whose input, cache-read
+ * and cache-write tokens add up to more than a long-context threshold of the entry is priced, all
+ * its tokens, at that tier's rates (myusage-gow.71). The table is fetched once and
  * cached; with a usable cache this makes no network call. Rows whose model has no published
  * rate keep their tokens, cost 0 and are flagged `unpriced`.
  *
@@ -263,9 +307,19 @@ async function pricedWith(
 		const { resolution, rateCard } = found;
 		const unpriced = { ...row, notionalCost: 0, unpriced: true, rateCard };
 		if (!resolution?.ok) return unpriced;
-		const cost = notionalCost(row.tokens, resolution.rates);
+		const tier = tierOf(row.tokens, resolution.rates);
+		const cost = notionalCost(
+			row.tokens,
+			tier ? ratesAt(resolution.rates, tier) : resolution.rates,
+		);
 		if (cost === undefined) return unpriced;
-		const priced = { ...row, notionalCost: cost, unpriced: false, rateCard };
+		const priced = {
+			...row,
+			notionalCost: cost,
+			unpriced: false,
+			rateCard,
+			...(tier && { longContextThreshold: tier.threshold }),
+		};
 		if (resolution.overridden) return { ...priced, overridden: true as const };
 		return resolution.fallback
 			? { ...priced, priceLabel: FIRST_PARTY_FALLBACK_LABEL }

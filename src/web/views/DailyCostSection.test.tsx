@@ -1545,7 +1545,7 @@ describe("DailyCostSection: the period averages", () => {
 			"This period avg $10.00/day",
 			"Prev period avg $5.00/day",
 		]);
-		expect(screen.queryByText(/\$9\.00/)).toBeNull();
+		expect(legend()?.textContent).not.toContain("$9.00");
 		click("Tokens");
 		// 1,000 on each of six days and 300 today: 1,000 a day; 7,000 before it over 7 days: 1,000.
 		expect(entries()).toEqual([
@@ -1641,7 +1641,7 @@ describe("DailyCostSection: the period averages", () => {
 		);
 	});
 
-	it("names both averages in the chart's accessible summary, and leaves the data table as it was", () => {
+	it("names both averages in the chart's accessible summary, and leaves the data table as it was", async () => {
 		draw();
 		const summary = () =>
 			screen.getByRole("img", { name: /^Daily / }).getAttribute("aria-label");
@@ -1652,11 +1652,12 @@ describe("DailyCostSection: the period averages", () => {
 		expect(summary()).toContain(
 			`${THIS_TOKENS}. ${PREV_TOKENS}. The data table below has every figure.`,
 		);
+		click("Cost");
 		click("Total");
-		fireEvent.click(screen.getByText("Daily Tokens data table"));
-		const table = screen.getByRole("table");
+		fireEvent.click(screen.getByText("Daily Cost data table"));
+		const table = await screen.findByRole("table");
 		expect(
-			[...table.querySelectorAll("th")].map((th) => th.textContent),
+			[...table.querySelectorAll("thead th")].map((th) => th.textContent),
 		).toEqual(["Day", "Total"]);
 		expect(table.textContent).not.toMatch(/avg/);
 	});

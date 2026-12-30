@@ -265,7 +265,7 @@ describe("text alternatives for the charts", () => {
 		await renderApp();
 		const daily = section("Daily Cost");
 		expect(chartImage(daily).getAttribute("aria-label")).toBe(
-			"Daily Cost by model, 3 days from 2026-09-01 to 2026-09-03. Total $7.75, highest day 2026-09-03 at $4.00. The dashed line is at prev avg $1.67/day. The data table below has every figure.",
+			"Daily Cost by model, 3 days from 2026-09-01 to 2026-09-03. Total $7.75, highest day 2026-09-03 at $4.00. This period avg $2.58/day. Prev period avg $1.67/day. The data table below has every figure.",
 		);
 		const rows = await tableOf(daily, "Daily Cost data table");
 		expect(rows[0]).toEqual([

@@ -56,6 +56,10 @@ function payload(generation: number, laterDayResponses = 0): UsagePayload {
 			{ day: "2026-09-01", ...EMPTY_DAY },
 			{ day: "2026-09-02", ...EMPTY_DAY, responses: laterDayResponses },
 		],
+		toolDays: [
+			{ day: "2026-09-01", toolReportingResponses: 0, toolUsingResponses: 0 },
+			{ day: "2026-09-02", toolReportingResponses: 0, toolUsingResponses: 0 },
+		],
 		previous: { notionalCost: 0, tokens: 0, responses: 0 },
 		previousByModel: [],
 		rates: [],

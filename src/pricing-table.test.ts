@@ -161,6 +161,79 @@ describe("parsePriceTable: the 1-hour cache-write rate", () => {
 	);
 });
 
+describe("parsePriceTable: long-context tiers", () => {
+	const entry = (fields: Record<string, unknown>) =>
+		parsePriceTable({
+			"anthropic/model": {
+				litellm_provider: "anthropic",
+				input_cost_per_token: 3e-6,
+				output_cost_per_token: 1.5e-5,
+				cache_read_input_token_cost: 3e-7,
+				cache_creation_input_token_cost: 3.75e-6,
+				...fields,
+			},
+		}).get("anthropic/model");
+
+	it("reads the _above_200k_tokens rates of every bucket as a tier with threshold 200000", () => {
+		const rates = entry({
+			input_cost_per_token_above_200k_tokens: 6e-6,
+			output_cost_per_token_above_200k_tokens: 2.25e-5,
+			cache_read_input_token_cost_above_200k_tokens: 6e-7,
+			cache_creation_input_token_cost_above_200k_tokens: 7.5e-6,
+			cache_creation_input_token_cost_above_1hr_above_200k_tokens: 1.2e-5,
+		});
+		expect(rates?.tiers).toEqual([
+			{
+				threshold: 200_000,
+				input: 6e-6,
+				output: 2.25e-5,
+				cacheRead: 6e-7,
+				cacheWrite: 7.5e-6,
+				cacheWrite1h: 1.2e-5,
+			},
+		]);
+		expect(rates?.input).toBe(3e-6);
+	});
+
+	it("reads _above_272k_tokens as threshold 272000", () => {
+		const rates = entry({ input_cost_per_token_above_272k_tokens: 6e-6 });
+		expect(rates?.tiers).toEqual([{ threshold: 272_000, input: 6e-6 }]);
+	});
+
+	it("keeps two thresholds, smallest first, whatever order the keys come in", () => {
+		const rates = entry({
+			input_cost_per_token_above_512k_tokens: 1.2e-5,
+			input_cost_per_token_above_128k_tokens: 6e-6,
+		});
+		expect(rates?.tiers).toEqual([
+			{ threshold: 128_000, input: 6e-6 },
+			{ threshold: 512_000, input: 1.2e-5 },
+		]);
+	});
+
+	it("leaves tiers off an entry with none, and ignores keys that are not a bucket's tier", () => {
+		const rates = entry({
+			output_cost_per_reasoning_token_above_200k_tokens: 9e-5,
+			input_cost_per_token_above_0k_tokens: 9e-5,
+			input_cost_per_token_above_200k_requests: 9e-5,
+		});
+		expect(rates).toBeDefined();
+		expect(rates).not.toHaveProperty("tiers");
+	});
+
+	it.each([
+		["input_cost_per_token_above_200k_tokens"],
+		["output_cost_per_token_above_200k_tokens"],
+		["cache_read_input_token_cost_above_200k_tokens"],
+		["cache_creation_input_token_cost_above_200k_tokens"],
+		["cache_creation_input_token_cost_above_1hr_above_200k_tokens"],
+	])("rejects the entry when %s is invalid, as any other invalid rate does", (key) => {
+		expect(entry({ [key]: -1e-6 })).toBeUndefined();
+		expect(entry({ [key]: 3 })).toBeUndefined();
+		expect(entry({ [key]: "6e-6" })).toBeUndefined();
+	});
+});
+
 describe("isCacheStale: the age/max-age boundary", () => {
 	it.each([
 		["far younger than the max age", 1000, DEFAULT_MAX_CACHE_AGE_MS, false],

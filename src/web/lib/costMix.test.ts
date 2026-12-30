@@ -44,6 +44,14 @@ function priced(
 	};
 }
 
+const zero = {
+	input: 0,
+	output: 0,
+	reasoning: 0,
+	cacheRead: 0,
+	cacheWrite: 0,
+};
+
 const key = (model: string) => ({ key: `p/${model}` });
 
 const costOf = (mix: ReturnType<typeof costMixOf>, part: string) =>
@@ -114,6 +122,113 @@ describe("costMixOf", () => {
 			],
 		);
 		expect(costOf(mix, "cacheWrite")).toBeCloseTo(7, 9);
+	});
+
+	describe("long-context tiers", () => {
+		// Base rates input 3, output 15, cache read 0.3, cache write 3.75, 1-hour 6; from 200,000 tokens
+		// of input side: input 6, output 22.5, cache read 0.6, cache write 7.5, 1-hour 12.
+		const rates = {
+			input: 3,
+			output: 15,
+			cacheRead: 0.3,
+			cacheWrite: 3.75,
+			cacheWrite1h: 6,
+			tiers: [
+				{
+					threshold: 200_000,
+					input: 6,
+					output: 22.5,
+					cacheRead: 0.6,
+					cacheWrite: 7.5,
+					cacheWrite1h: 12,
+					reasoning: null,
+				},
+			],
+		};
+
+		it("bills the tier's tokens at the tier's rates and the rest at the base rates, the parts adding up to the cost of the two kinds of response", () => {
+			// A short response of 1 M input, 1 M output, 1 M cache read, 1 M cache write (0.5 M of them
+			// 1-hour) plus a long one with the same tokens, all inside the model's totals.
+			const each = {
+				input: M,
+				output: M,
+				cacheRead: M,
+				cacheWrite: M,
+				cacheWrite1h: M / 2,
+			};
+			const mix = costMixOf(
+				[key("m")],
+				[
+					priced("m", {
+						input: 2 * M,
+						output: 2 * M,
+						cacheRead: 2 * M,
+						cacheWrite: 2 * M,
+						cacheWrite1h: M,
+						tiers: [{ threshold: 200_000, reasoning: 0, ...each }],
+					}),
+				],
+				[card("m", rates)],
+			);
+			const short = 3 + 15 + 0.3 + (0.5 * 3.75 + 0.5 * 6);
+			const long = 6 + 22.5 + 0.6 + (0.5 * 7.5 + 0.5 * 12);
+			expect(costOf(mix, "input")).toBeCloseTo(3 + 6, 9);
+			expect(costOf(mix, "output")).toBeCloseTo(15 + 22.5, 9);
+			expect(costOf(mix, "cacheRead")).toBeCloseTo(0.3 + 0.6, 9);
+			expect(costOf(mix, "cacheWrite")).toBeCloseTo(
+				0.5 * 3.75 + 0.5 * 6 + 0.5 * 7.5 + 0.5 * 12,
+				9,
+			);
+			expect(mix?.total).toBeCloseTo(short + long, 9);
+		});
+
+		it("bills tier reasoning at the tier's output rate when the model has no reasoning rate of its own", () => {
+			const mix = costMixOf(
+				[key("m")],
+				[
+					priced("m", {
+						reasoning: M,
+						tiers: [
+							{
+								threshold: 200_000,
+								input: 0,
+								output: 0,
+								reasoning: M,
+								cacheRead: 0,
+								cacheWrite: 0,
+							},
+						],
+					}),
+				],
+				[card("m", { ...rates, reasoning: null })],
+			);
+			expect(costOf(mix, "reasoning")).toBeCloseTo(22.5, 9);
+		});
+
+		it("keeps each threshold's tokens at that threshold's rates when a model has two", () => {
+			const mix = costMixOf(
+				[key("m")],
+				[
+					priced("m", {
+						input: 3 * M,
+						tiers: [
+							{ threshold: 200_000, ...zero, input: M },
+							{ threshold: 512_000, ...zero, input: M },
+						],
+					}),
+				],
+				[
+					card("m", {
+						...rates,
+						tiers: [
+							{ ...rates.tiers[0], threshold: 200_000 },
+							{ ...rates.tiers[0], threshold: 512_000, input: 12 },
+						],
+					}),
+				],
+			);
+			expect(costOf(mix, "input")).toBeCloseTo(3 + 6 + 12, 9);
+		});
 	});
 
 	it("bills reasoning at its own rate when the model has one, and at the output rate when it has not", () => {

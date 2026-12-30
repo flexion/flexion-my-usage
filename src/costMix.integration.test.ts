@@ -126,4 +126,55 @@ describe("costMixOf against the real pricing step", () => {
 			9,
 		);
 	});
+
+	it("adds up to the notional cost for a model with responses on both sides of its long-context threshold", async () => {
+		const table = {
+			"claude-sonnet-4-5": {
+				...(LITELLM_FIXTURE["claude-sonnet-4-5"] as Record<string, unknown>),
+				input_cost_per_token_above_200k_tokens: 6e-6,
+				output_cost_per_token_above_200k_tokens: 22.5e-6,
+				cache_read_input_token_cost_above_200k_tokens: 6e-7,
+			},
+		};
+		const priced = await price(
+			[
+				usageRow({
+					messageId: "short",
+					timestamp: new Date("2026-09-01T12:00:00Z"),
+					tokens: { input: 150_000, output: 100_000, cacheWrite: 10_000 },
+				}),
+				usageRow({
+					messageId: "long",
+					timestamp: new Date("2026-09-01T13:00:00Z"),
+					tokens: { input: 10_000, cacheRead: 250_000, output: 1_000 },
+				}),
+			],
+			{
+				cacheDir: await newCacheDir(),
+				fetch: fakeFetch(table),
+				warn: () => {},
+			},
+		);
+		expect(priced.map((p) => p.notionalCost)).toEqual([
+			expect.closeTo(0.45 + 1.5 + 0.0375, 9),
+			expect.closeTo(0.06 + 0.15 + 0.0225, 9),
+		]);
+		const { pricedTokens, rates } = aggregateWindow(
+			tabulate(priced),
+			7,
+			new Date("2026-09-02T12:00:00Z"),
+			null,
+		);
+		const mix = costMixOf(
+			[{ key: modelKey({ provider: "anthropic", model: "claude-sonnet-4-5" }) }],
+			pricedTokens,
+			rates,
+		);
+		const total = priced.reduce((sum, p) => sum + p.notionalCost, 0);
+		expect(mix?.total).toBeCloseTo(total, 9);
+		expect(mix?.parts.find((p) => p.key === "cacheRead")?.cost).toBeCloseTo(
+			0.15,
+			9,
+		);
+	});
 });

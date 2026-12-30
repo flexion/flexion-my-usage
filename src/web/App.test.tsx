@@ -190,6 +190,37 @@ const PAYLOAD: UsagePayload = {
 };
 
 describe("App", () => {
+	it("hands the Daily Cost chart the page's own today: a window ending on it leaves it out of the average", async () => {
+		// PAYLOAD's two days are 2026-09-01 ($1.25) and 2026-09-02 (nothing).
+		const averages = () =>
+			screen.findByRole("list", { name: "Period averages" });
+		render(
+			<App
+				loadDay={neverLoadDay}
+				save={noSave}
+				load={async () => PAYLOAD}
+				now={() => new Date(2026, 8, 2, 12)}
+			/>,
+		);
+		// Today is the second day: the average is the first day's alone.
+		expect((await averages()).textContent).toContain(
+			"This period avg $1.25/day",
+		);
+		cleanup();
+		render(
+			<App
+				loadDay={neverLoadDay}
+				save={noSave}
+				load={async () => PAYLOAD}
+				now={() => new Date(2026, 8, 3, 12)}
+			/>,
+		);
+		// A day on, both days have completed: $1.25 over two.
+		expect((await averages()).textContent).toContain(
+			"This period avg $0.63/day",
+		);
+	});
+
 	it("shows no Plan Value tile when no subscription price was given", async () => {
 		render(
 			<App loadDay={neverLoadDay} save={noSave} load={async () => PAYLOAD} />,

@@ -185,9 +185,8 @@ function record(overrides: Partial<CliDeps> = {}): Recorded {
 				r.calls.push(`open ${url}`);
 				r.opened = url;
 			},
-			// A file that reads as changed at every look, so a test that does not care about the
-			// look's skipping of unchanged files sees every file read at every look, as before it
-			// (myusage-gow.62). The tests of that skipping drive their own stamps.
+			// Every stat differs from the last, so every file is read at every look. The tests of
+			// the skipping of unchanged files (myusage-gow.62) drive their own stamps.
 			stat: async () => ({ size: 1, mtimeMs: ++stamps }),
 			now: () => new Date(),
 			stdout: (text) => {
@@ -2925,17 +2924,6 @@ describe("runCli: a look re-reads only the files that changed (myusage-gow.62)",
 	const counted = (r: Recorded): number =>
 		servedPayload(r).days.reduce((n, day) => n + day.responses, 0);
 
-	it("reads every file at the first look", async () => {
-		const d = disk();
-		d.put("/p/a.jsonl", { rows: [response(1, T1)] });
-		d.put("/p/b.jsonl", { rows: [response(2, T1)] });
-		d.put("/p/c.jsonl", { rows: [response(3, T1)] });
-		const r = record(d.deps);
-		expect(await runCli([], r.deps)).toBe(EXIT_OK);
-		expect(d.readSince()).toEqual(["/p/a.jsonl", "/p/b.jsonl", "/p/c.jsonl"]);
-		expect(held(r)).toEqual([1, 2, 3]);
-	});
-
 	it("reads only the file that grew, keeps the unchanged file's rows, drops the vanished file's, and moves the version", async () => {
 		const d = disk();
 		d.put("/p/unchanged.jsonl", { rows: [response(1, T1)] });
@@ -2944,7 +2932,11 @@ describe("runCli: a look re-reads only the files that changed (myusage-gow.62)",
 		const r = record(d.deps);
 		expect(await runCli([], r.deps)).toBe(EXIT_OK);
 		expect(held(r)).toEqual([1, 2, 4]);
-		expect(d.readSince()).toHaveLength(3);
+		expect(d.readSince()).toEqual([
+			"/p/gone.jsonl",
+			"/p/grows.jsonl",
+			"/p/unchanged.jsonl",
+		]);
 		const before = await reading(r);
 		expect(before.newest).toEqual({ claude: T2.toISOString() });
 		d.readSince();
@@ -2959,20 +2951,32 @@ describe("runCli: a look re-reads only the files that changed (myusage-gow.62)",
 		expect(counted(r)).toBe(3);
 		expect(after.newest).toEqual({ claude: T3.toISOString() });
 		expect(after).toMatchObject({ skipped: 0, total: 2 });
+
+		// The gone file comes back with the very size and time it had: it is new again, so it is
+		// read, and its rows return.
+		d.put("/p/gone.jsonl", { rows: [response(4, T1)] });
+		const back = await reading(r);
+		expect(d.readSince()).toEqual(["/p/gone.jsonl"]);
+		expect(held(r)).toEqual([1, 2, 4, 8]);
+		expect(back).toMatchObject({ skipped: 0, total: 3 });
 	});
 
 	it("reads nothing at a look where no file changed, and shows the same rows", async () => {
 		const d = disk();
 		d.put("/p/a.jsonl", { rows: [response(1, T1)] });
 		d.put("/p/b.jsonl", { rows: [response(2, T2)] });
+		d.put("/p/c.jsonl", {
+			source: "codex",
+			rows: [response(4, T1, { source: "codex" })],
+		});
 		const r = record(d.deps);
 		expect(await runCli([], r.deps)).toBe(EXIT_OK);
+		expect(d.readSince()).toEqual(["/p/a.jsonl", "/p/b.jsonl", "/p/c.jsonl"]);
 		const first = await reading(r);
-		d.readSince();
 		expect(await reading(r)).toEqual(first);
 		expect(await reading(r)).toEqual(first);
 		expect(d.readSince()).toEqual([]);
-		expect(held(r)).toEqual([1, 2]);
+		expect(held(r)).toEqual([1, 2, 4]);
 		expect(r.stderr).toBe("");
 	});
 
@@ -3103,21 +3107,6 @@ describe("runCli: a look re-reads only the files that changed (myusage-gow.62)",
 			await reading(r);
 			expect(d.readSince()).toEqual(["/data/opencode.db"]);
 		});
-
-		it("is read even when its stamp cannot be taken", async () => {
-			const d = disk();
-			d.put("/data/opencode.db", {
-				source: "opencode",
-				rows: [response(1, T1, { source: "opencode" })],
-				statFailure: "ENOENT",
-			});
-			const r = record(d.deps);
-			expect(await runCli([], r.deps)).toBe(EXIT_OK);
-			d.readSince();
-			await reading(r);
-			expect(d.readSince()).toEqual(["/data/opencode.db"]);
-			expect(r.stderr).toBe("");
-		});
 	});
 
 	describe("a file whose size and time cannot be taken", () => {
@@ -3162,6 +3151,15 @@ describe("runCli: a look re-reads only the files that changed (myusage-gow.62)",
 			expect(r.stderr.match(/read said no/g)).toHaveLength(1);
 			expect(held(r)).toEqual([2]);
 			expect(servedPayload(r).skipped).toEqual({ skipped: 1, total: 2 });
+
+			// Both clear: the file is read again, reads, and leaves the skipped count.
+			odd.statFailure = undefined;
+			odd.readFailure = undefined;
+			const after = await reading(r);
+			expect(d.readSince()).toEqual(["/p/odd.jsonl"]);
+			expect(after).toMatchObject({ skipped: 0, total: 2 });
+			expect(servedPayload(r).skipped).toEqual({ skipped: 0, total: 2 });
+			expect(held(r)).toEqual([1, 2]);
 		});
 	});
 

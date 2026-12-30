@@ -2137,7 +2137,11 @@ describe("App: the By Model rank and the Distribution measure", () => {
 	const ready = () => screen.findByRole("region", { name: "By model" });
 
 	it("starts on the rank and measure the URL names, so a reload keeps them", async () => {
-		window.history.replaceState(null, "", "/?window=7d&rank=tokens&dist=tokens");
+		window.history.replaceState(
+			null,
+			"",
+			"/?window=7d&rank=tokens&dist=tokens",
+		);
 		render(<App loadDay={neverLoadDay} save={noSave} load={load} />);
 		await ready();
 		expect(rankPressed("Tokens")).toBe("true");

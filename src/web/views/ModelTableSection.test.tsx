@@ -619,17 +619,15 @@ describe("ModelTableSection: the rank kept in the address", () => {
 	const at = (search: string) =>
 		window.history.replaceState(null, "", `/${search}`);
 	const pressedMeasures = () =>
-		screen
-			.getAllByRole("button", { pressed: true })
-			.map((b) => b.textContent);
-	const MODELS = () => [
+		screen.getAllByRole("button", { pressed: true }).map((b) => b.textContent);
+	const twoModels = () => [
 		row("claude-opus-4-1", 9, 100, 0, 5),
 		row("claude-haiku-4-5", 1, 300, 0, 7),
 	];
 
 	it("opens on the measure the address names, and ranks the table by it", () => {
 		at("?rank=tokens&dist=tokens");
-		section(MODELS());
+		section(twoModels());
 		expect(pressedMeasures()).toEqual(["Tokens"]);
 		expect(sortedColumn()).toEqual([["Tokens", "descending"]]);
 		expect(bodyLabels()).toEqual(["claude-haiku-4-5", "claude-opus-4-1"]);
@@ -637,14 +635,14 @@ describe("ModelTableSection: the rank kept in the address", () => {
 
 	it("opens on Responses when the address says so", () => {
 		at("?rank=responses");
-		section(MODELS());
+		section(twoModels());
 		expect(pressedMeasures()).toEqual(["Responses"]);
 		expect(sortedColumn()).toEqual([["Responses", "descending"]]);
 	});
 
 	it("a click writes the rank to the address on the same history entry, and every other parameter stays", () => {
 		at("?window=7d&source=claude&dist=tokens&keep=1#by-model");
-		section(MODELS());
+		section(twoModels());
 		const entries = window.history.length;
 		rankBy("Tokens");
 		expect(window.location.search).toBe(
@@ -661,7 +659,7 @@ describe("ModelTableSection: the rank kept in the address", () => {
 	});
 
 	it("a default writes no parameter: the bare address stays bare", () => {
-		section(MODELS());
+		section(twoModels());
 		rankBy("Responses");
 		expect(window.location.search).toBe("?rank=responses");
 		rankBy("Cost");
@@ -669,7 +667,7 @@ describe("ModelTableSection: the rank kept in the address", () => {
 	});
 
 	it("a popstate alone moves the pressed toggle and the ranking", () => {
-		section(MODELS());
+		section(twoModels());
 		expect(pressedMeasures()).toEqual(["Cost"]);
 		at("?rank=tokens");
 		act(() => {
@@ -687,17 +685,17 @@ describe("ModelTableSection: the rank kept in the address", () => {
 	it("a value it does not know opens on Cost and leaves the address alone", () => {
 		at("?rank=bogus&window=7d");
 		const entries = window.history.length;
-		section(MODELS());
+		section(twoModels());
 		expect(pressedMeasures()).toEqual(["Cost"]);
 		expect(window.location.search).toBe("?rank=bogus&window=7d");
 		expect(window.history.length).toBe(entries);
 	});
 
 	it("a section mounted afresh (as the dashboard is at every window pick) opens on the rank chosen", () => {
-		const first = section(MODELS());
+		const first = section(twoModels());
 		rankBy("Responses");
 		first.unmount();
-		section(MODELS());
+		section(twoModels());
 		expect(pressedMeasures()).toEqual(["Responses"]);
 	});
 });

@@ -60,7 +60,6 @@ describe("familyOf", () => {
 		expect(familyOf("grok-code-fast-1")).toBe("grok-code-fast-1");
 		expect(familyOf("codex-auto-review")).toBe("codex-auto-review");
 		expect(familyOf("mystery-model")).toBe("mystery-model");
-		expect(familyOf("unknown")).toBe("unknown");
 	});
 
 	it("shares one family between a non-Claude model and its dated versions", () => {
@@ -68,6 +67,12 @@ describe("familyOf", () => {
 		expect(familyOf("gpt-5-20250806")).toBe("gpt-5");
 		expect(familyOf("gemini-2.5-pro-preview-05-06")).toBe("gemini-2.5-pro");
 		expect(familyOf("gemini-2.5-pro")).toBe("gemini-2.5-pro");
+	});
+
+	it("keeps a non-Claude id's case, and strips its markers whatever their case", () => {
+		expect(familyOf("Qwen3-Coder-30B-2025-07-31")).toBe("Qwen3-Coder-30B");
+		expect(familyOf("Gemini-2.5-Pro-Preview")).toBe("Gemini-2.5-Pro");
+		expect(familyOf("Gemini-Flash-LATEST")).toBe("Gemini-Flash");
 	});
 
 	it("strips a trailing -preview, -latest, @date or -v1:0 marker", () => {

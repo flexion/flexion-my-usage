@@ -28,19 +28,20 @@ const CLAUDE_TIER = /(?:^|[/.])claude-(?:\d+(?:[-.]\d+)*-)?([a-z]+)(?:[-@]|$)/;
 // "@20250929" and Bedrock's "-v1:0". Markers can stack ("o1-preview-2024-09-12"), so they are
 // stripped until none is left.
 const MARKER =
-	/(?:-\d{4}-\d{2}-\d{2}|-\d{8}|-preview(?:-\d{2}-(?:\d{2}|\d{4}))?|-latest|@\d+|-v\d+:\d+)$/;
+	/(?:-\d{4}-\d{2}-\d{2}|-\d{8}|-preview(?:-\d{2}-(?:\d{2}|\d{4}))?|-latest|@\d+|-v\d+:\d+)$/i;
 
 /**
  * The family a model id belongs to. A Claude id is named by its tier, e.g.
- * "claude-sonnet-4-5-20250929" -> "Claude Sonnet". Any other model is its own family: its id
- * after the last "/" of a gateway path, with trailing date and version markers removed, so
- * "gpt-5" and "gpt-5-2025-08-07" share a row and "gpt-5-codex" does not.
+ * "claude-sonnet-4-5-20250929" -> "Claude Sonnet" (the tier is read without regard to case).
+ * Any other model is its own family: its id after the last "/" of a gateway path, with trailing
+ * date and version markers removed, so "gpt-5" and "gpt-5-2025-08-07" share a row and
+ * "gpt-5-codex" does not. The id's case is kept; the markers match without regard to case, so
+ * "Gemini-2.5-Pro-Preview" shares a family with "Gemini-2.5-Pro".
  */
 export function familyOf(model: string): string {
-	const id = model.toLowerCase();
-	const tier = CLAUDE_TIER.exec(id)?.[1];
+	const tier = CLAUDE_TIER.exec(model.toLowerCase())?.[1];
 	if (tier) return `Claude ${tier[0]?.toUpperCase()}${tier.slice(1)}`;
-	let family = id.slice(id.lastIndexOf("/") + 1);
+	let family = model.slice(model.lastIndexOf("/") + 1);
 	while (MARKER.test(family)) family = family.replace(MARKER, "");
 	return family;
 }

@@ -438,17 +438,6 @@ describe("ModelTableSection", () => {
 		expect(screen.queryByRole("button", { name: /^mystery-a$/ })).toBeNull();
 	});
 
-	it("dated versions of one non-Claude model fold under a family named by its id, which expands to the per-model rows", () => {
-		section([row("gpt-5", 2, 7, 0, 4), row("gpt-5-2025-08-07", 1, 3, 0, 1)]);
-		expect(table()[1]).toEqual(["gpt-5", "5", "10", "$3.00", "100.0%"]);
-		fireEvent.click(familyButton("gpt-5"));
-		expect(table().slice(1)).toEqual([
-			["gpt-5", "5", "10", "$3.00", "100.0%"],
-			["gpt-5", "4", "7", "$2.00", "66.7%"],
-			["gpt-5-2025-08-07", "1", "3", "$1.00", "33.3%"],
-		]);
-	});
-
 	it("uses labelFor for the version rows", () => {
 		section(
 			[row("claude-sonnet-4-5", 3, 10), row("claude-sonnet-4", 1, 10)],

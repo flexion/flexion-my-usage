@@ -61,7 +61,7 @@ describe("previousOfFamily", () => {
 		});
 	});
 
-	it("sums a non-Claude family's versions, the dated ones included, and no other model", () => {
+	it("sums a non-Claude family's versions, the dated ones included (even one the window no longer lists under the family's name), and no other model", () => {
 		expect(previousOfFamily(previous, "gpt-5")).toEqual({
 			notionalCost: 13,
 			tokens: 130,
@@ -77,15 +77,6 @@ describe("previousOfFamily", () => {
 			tokens: 60,
 			responses: 1,
 		});
-	});
-
-	it("finds a version the window no longer lists under its family's name", () => {
-		expect(
-			previousOfFamily(
-				[usedBefore("openai", "gpt-5-2025-08-07", 4, 40, 2)],
-				"gpt-5",
-			),
-		).toEqual({ notionalCost: 4, tokens: 40, responses: 2 });
 	});
 
 	it("is nothing for a family the previous window did not use", () => {

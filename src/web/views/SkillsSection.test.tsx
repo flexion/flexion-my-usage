@@ -1,12 +1,13 @@
 // @vitest-environment jsdom
 import {
+	act,
 	cleanup,
 	fireEvent,
 	render,
 	screen,
 	within,
 } from "@testing-library/react";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { SkillsUsage, SkillTotals } from "../../usage-payload";
 import { expectNoAxeViolations } from "../a11y.fixtures.js";
 import { SORTABLE_SKILLS } from "../lib/skillGroups.fixtures.js";
@@ -20,6 +21,11 @@ import { pressKey } from "../sortPress.fixtures.js";
 import { SkillsSection } from "./SkillsSection";
 
 afterEach(cleanup);
+// The sort is kept in the address (myusage-gow.74): every test starts from a bare one, on a fresh
+// history entry, so a count of entries can see a push that a test earlier left room for.
+beforeEach(() => {
+	window.history.pushState(null, "", "/");
+});
 restoreScreenWidthAfterEach();
 
 const skill = (
@@ -796,4 +802,111 @@ describe("SkillsSection, narrow screens", () => {
 		});
 		await expectNoAxeViolations(view.container);
 	}, 20_000);
+});
+
+// The table's sort is kept in the address (myusage-gow.74), as `skills=<column>.<asc|desc>`, so a
+// pick of another window or source (which unmounts the section), a refresh and a reload keep it.
+describe("SkillsSection: the sort kept in the address", () => {
+	const at = (search: string) =>
+		window.history.replaceState(null, "", `/${search}`);
+	const popstate = () =>
+		act(() => {
+			window.dispatchEvent(new PopStateEvent("popstate"));
+		});
+
+	it("opens sorted as the address says: aria-sort on the header and the rows in that order", () => {
+		at("?skills=invocations.desc");
+		renderSection(SORTABLE);
+		expect(header("Invocations").getAttribute("aria-sort")).toBe("descending");
+		expect(names()).toEqual(["plugin:*", "pdf", "other:*", "lonely"]);
+		cleanup();
+		at("?skills=invocations.asc");
+		renderSection(SORTABLE);
+		expect(header("Invocations").getAttribute("aria-sort")).toBe("ascending");
+		expect(names()).toEqual(["other:*", "lonely", "pdf", "plugin:*"]);
+	});
+
+	it("a press writes the sort on the same history entry, and every other parameter stays", () => {
+		at("?window=7d&source=claude&keep=1#skills");
+		renderSection(SORTABLE);
+		const entries = window.history.length;
+		fireEvent.click(sortButton("Invocations"));
+		expect(window.location.search).toBe(
+			"?window=7d&source=claude&keep=1&skills=invocations.desc",
+		);
+		expect(window.location.hash).toBe("#skills");
+		expect(window.history.length).toBe(entries);
+		expect(names()).toEqual(["plugin:*", "pdf", "other:*", "lonely"]);
+		fireEvent.click(sortButton("Invocations"));
+		expect(window.location.search).toBe(
+			"?window=7d&source=claude&keep=1&skills=invocations.asc",
+		);
+		expect(window.history.length).toBe(entries);
+		expect(header("Invocations").getAttribute("aria-sort")).toBe("ascending");
+		expect(names()).toEqual(["other:*", "lonely", "pdf", "plugin:*"]);
+	});
+
+	it("a press leaves another table's sort in the address", () => {
+		at("?projects=tokens.desc");
+		renderSection(SORTABLE);
+		fireEvent.click(sortButton("Invocations"));
+		expect(window.location.search).toBe(
+			"?projects=tokens.desc&skills=invocations.desc",
+		);
+	});
+
+	it("the default order writes no parameter: the bare address stays bare", () => {
+		renderSection(SORTABLE);
+		expect(window.location.search).toBe("");
+		expect(names()).toEqual(["plugin:*", "pdf", "other:*", "lonely"]);
+		for (const cell of screen.getAllByRole("columnheader")) {
+			expect(cell.getAttribute("aria-sort")).toBeNull();
+		}
+	});
+
+	it("a popstate alone reorders the rows and moves aria-sort", () => {
+		renderSection(SORTABLE);
+		expect(names()).toEqual(["plugin:*", "pdf", "other:*", "lonely"]);
+		at("?skills=invocations.desc");
+		popstate();
+		expect(header("Invocations").getAttribute("aria-sort")).toBe("descending");
+		expect(names()).toEqual(["plugin:*", "pdf", "other:*", "lonely"]);
+		at("?skills=invocations.asc");
+		popstate();
+		expect(header("Invocations").getAttribute("aria-sort")).toBe("ascending");
+		expect(names()).toEqual(["other:*", "lonely", "pdf", "plugin:*"]);
+		at("");
+		popstate();
+		expect(header("Invocations").getAttribute("aria-sort")).toBeNull();
+		expect(names()).toEqual(["plugin:*", "pdf", "other:*", "lonely"]);
+	});
+
+	it.each([
+		"?skills=bogus.desc",
+		"?skills=invocations.up",
+		"?skills=invocations",
+		"?skills=",
+	])(
+		"%s opens in the default order, with no header sorted, and leaves the address alone",
+		(search) => {
+			at(`${search}&window=7d`);
+			const entries = window.history.length;
+			renderSection(SORTABLE);
+			expect(names()).toEqual(["plugin:*", "pdf", "other:*", "lonely"]);
+			for (const cell of screen.getAllByRole("columnheader")) {
+				expect(cell.getAttribute("aria-sort")).toBeNull();
+			}
+			expect(window.location.search).toBe(`${search}&window=7d`);
+			expect(window.history.length).toBe(entries);
+		},
+	);
+
+	it("a section mounted afresh (as the dashboard is at every window pick) opens on the sort chosen", () => {
+		const first = renderSection(SORTABLE);
+		fireEvent.click(sortButton("Invocations"));
+		first.unmount();
+		renderSection(SORTABLE);
+		expect(header("Invocations").getAttribute("aria-sort")).toBe("descending");
+		expect(names()).toEqual(["plugin:*", "pdf", "other:*", "lonely"]);
+	});
 });

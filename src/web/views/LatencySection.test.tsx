@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import {
+	act,
 	cleanup,
 	fireEvent,
 	render,
@@ -7,7 +8,7 @@ import {
 	waitFor,
 	within,
 } from "@testing-library/react";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type {
 	CacheLatency,
 	LatencySource,
@@ -33,6 +34,11 @@ import { pressKey } from "../sortPress.fixtures.js";
 import { LatencySection } from "./LatencySection";
 
 afterEach(cleanup);
+// The sort is kept in the address (myusage-gow.74): every test starts from a bare one, on a fresh
+// history entry, so a count of entries can see a push that a test earlier left room for.
+beforeEach(() => {
+	window.history.pushState(null, "", "/");
+});
 restoreScreenWidthAfterEach();
 
 const bareId = (key: string) => key.slice(key.indexOf("/") + 1);
@@ -726,4 +732,111 @@ describe("LatencySection, narrow screens", () => {
 		expect(scroller().getAttribute("tabindex")).toBe("0");
 		await expectNoAxeViolations(view.container);
 	}, 20_000);
+});
+
+// The table's sort is kept in the address (myusage-gow.74), as `latency=<column>.<asc|desc>`, so a
+// pick of another window or source (which unmounts the section), a refresh and a reload keep it.
+describe("LatencySection: the sort kept in the address", () => {
+	const at = (search: string) =>
+		window.history.replaceState(null, "", `/${search}`);
+	const popstate = () =>
+		act(() => {
+			window.dispatchEvent(new PopStateEvent("popstate"));
+		});
+
+	it("opens sorted as the address says: aria-sort on the header and the rows in that order", () => {
+		at("?latency=p95.desc");
+		renderSection(SORTABLE, nameOf);
+		expect(header("p95").getAttribute("aria-sort")).toBe("descending");
+		expect(shown()).toEqual(["alpha", "bravo", "delta", "charlie"]);
+		cleanup();
+		at("?latency=p95.asc");
+		renderSection(SORTABLE, nameOf);
+		expect(header("p95").getAttribute("aria-sort")).toBe("ascending");
+		expect(shown()).toEqual(["delta", "charlie", "bravo", "alpha"]);
+	});
+
+	it("a press writes the sort on the same history entry, and every other parameter stays", () => {
+		at("?window=7d&source=claude&keep=1#latency");
+		renderSection(SORTABLE, nameOf);
+		const entries = window.history.length;
+		fireEvent.click(sortButton("p95"));
+		expect(window.location.search).toBe(
+			"?window=7d&source=claude&keep=1&latency=p95.desc",
+		);
+		expect(window.location.hash).toBe("#latency");
+		expect(window.history.length).toBe(entries);
+		expect(shown()).toEqual(["alpha", "bravo", "delta", "charlie"]);
+		fireEvent.click(sortButton("p95"));
+		expect(window.location.search).toBe(
+			"?window=7d&source=claude&keep=1&latency=p95.asc",
+		);
+		expect(window.history.length).toBe(entries);
+		expect(header("p95").getAttribute("aria-sort")).toBe("ascending");
+		expect(shown()).toEqual(["delta", "charlie", "bravo", "alpha"]);
+	});
+
+	it("a press leaves another table's sort in the address", () => {
+		at("?projects=tokens.desc");
+		renderSection(SORTABLE, nameOf);
+		fireEvent.click(sortButton("p95"));
+		expect(window.location.search).toBe(
+			"?projects=tokens.desc&latency=p95.desc",
+		);
+	});
+
+	it("the default order writes no parameter: the bare address stays bare", () => {
+		renderSection(SORTABLE, nameOf);
+		expect(window.location.search).toBe("");
+		expect(shown()).toEqual(["delta", "bravo", "charlie", "alpha"]);
+		for (const cell of within(modelTable()).getAllByRole("columnheader")) {
+			expect(cell.getAttribute("aria-sort")).toBeNull();
+		}
+	});
+
+	it("a popstate alone reorders the rows and moves aria-sort", () => {
+		renderSection(SORTABLE, nameOf);
+		expect(shown()).toEqual(["delta", "bravo", "charlie", "alpha"]);
+		at("?latency=p95.desc");
+		popstate();
+		expect(header("p95").getAttribute("aria-sort")).toBe("descending");
+		expect(shown()).toEqual(["alpha", "bravo", "delta", "charlie"]);
+		at("?latency=p95.asc");
+		popstate();
+		expect(header("p95").getAttribute("aria-sort")).toBe("ascending");
+		expect(shown()).toEqual(["delta", "charlie", "bravo", "alpha"]);
+		at("");
+		popstate();
+		expect(header("p95").getAttribute("aria-sort")).toBeNull();
+		expect(shown()).toEqual(["delta", "bravo", "charlie", "alpha"]);
+	});
+
+	it.each([
+		"?latency=bogus.desc",
+		"?latency=p95.up",
+		"?latency=p95",
+		"?latency=",
+	])(
+		"%s opens in the default order, with no header sorted, and leaves the address alone",
+		(search) => {
+			at(`${search}&window=7d`);
+			const entries = window.history.length;
+			renderSection(SORTABLE, nameOf);
+			expect(shown()).toEqual(["delta", "bravo", "charlie", "alpha"]);
+			for (const cell of within(modelTable()).getAllByRole("columnheader")) {
+				expect(cell.getAttribute("aria-sort")).toBeNull();
+			}
+			expect(window.location.search).toBe(`${search}&window=7d`);
+			expect(window.history.length).toBe(entries);
+		},
+	);
+
+	it("a section mounted afresh (as the dashboard is at every window pick) opens on the sort chosen", () => {
+		const first = renderSection(SORTABLE, nameOf);
+		fireEvent.click(sortButton("p95"));
+		first.unmount();
+		renderSection(SORTABLE, nameOf);
+		expect(header("p95").getAttribute("aria-sort")).toBe("descending");
+		expect(shown()).toEqual(["alpha", "bravo", "delta", "charlie"]);
+	});
 });

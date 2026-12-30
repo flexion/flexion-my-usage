@@ -1,6 +1,6 @@
 // The Projects section's rows: the payload's per-folder totals, labelled by the folder's last two
-// segments, merged where two folders share a label, and cut to the top few with the tail folded
-// into one Other row. Plain data in, plain data out, like the other lib modules.
+// segments (a Claude Code worktree by its repository's), merged where two folders share a label,
+// and cut to the top few with the tail folded into one Other row. Plain data in, plain data out, like the other lib modules.
 import type { ProjectTotals } from "../../usage-payload";
 import { nextSort, type TableSort } from "./tableSort";
 

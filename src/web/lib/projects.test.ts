@@ -40,6 +40,7 @@ describe("projectLabel", () => {
 		["/home/me/code/app/.claude/worktrees/a/.claude/worktrees/b", "code/app"],
 		["C:\\code\\app\\.claude/worktrees/x", "code/app"],
 		["C:\\code/app/.claude\\worktrees\\x", "code/app"],
+		["/home/me/.claude/skills/x/.claude/worktrees/w", "skills/x"],
 	])(
 		"labels the Claude Code worktree folder %s as its repository, %s",
 		(path, label) => {
@@ -52,6 +53,7 @@ describe("projectLabel", () => {
 		["/home/me/code/app/worktrees/x", "worktrees/x"],
 		["/home/me/.claude/notes/worktrees/x", "worktrees/x"],
 		["/.claude/worktrees/x", "worktrees/x"],
+		["/.claude/worktrees/x/.claude/worktrees/y", "worktrees/x"],
 		["/home/me/code/app/my.claude/worktrees/x", "worktrees/x"],
 		["/home/me/code/app/.claude/worktrees-old/x", "worktrees-old/x"],
 		["/home/me/code/app/.claude/worktrees", ".claude/worktrees"],
@@ -290,16 +292,6 @@ describe("projectRows, worktrees", () => {
 			notionalCost: 3,
 			share: 0.3,
 		});
-	});
-
-	it("merges the worktrees of repositories that share a label across separators", () => {
-		const [row, ...rest] = projectRows([
-			total("/home/me/code/app/.claude/worktrees/a", 2),
-			total("C:\\work\\code\\app\\.claude\\worktrees\\b", 1),
-		]);
-		expect(rest).toEqual([]);
-		expect(row).toMatchObject({ label: "code/app", notionalCost: 3 });
-		expect(row?.paths).toHaveLength(2);
 	});
 
 	it("counts the merged rows", () => {

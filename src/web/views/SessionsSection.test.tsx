@@ -158,7 +158,6 @@ describe("SessionsSection", () => {
 		expect(cells(row)[2]).toBe("code/app");
 		expect(section().textContent).not.toContain("worktrees");
 		const button = within(row).getByRole("button");
-		button.focus();
 		fireEvent.click(button);
 		expect(screen.getByRole("dialog").textContent).toContain(
 			`Claude Code session ses_wt in ${worktree}`,

@@ -1,7 +1,7 @@
 // Each key's share of a window, as the pie view reads it. Ported from the forked dashboard's
 // percentShare helpers (sumByKey, toPercentShares, Other always last), typed, and
 // taking the series rows lib/modelStacks.ts already builds rather than that dashboard's API rows.
-import { OTHER_KEY, type SeriesRow } from "./modelStacks";
+import { OTHER_KEY, type SeriesRow } from "./modelStacks.js";
 
 /** One slice: its key, its window total, and its share of all the slices' totals. */
 export interface PercentShare {

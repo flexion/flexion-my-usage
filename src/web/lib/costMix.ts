@@ -7,10 +7,14 @@
 // for other vendors' models. These use the rates the data route priced each model with (its rate
 // card), so a model whose cache reads cost a fortieth of its output reads that way and another
 // whose cache reads cost a twelfth reads its own.
-import type { PricedTokens, RateCard, TokenBuckets } from "../../usage-payload";
-import { STACK_COLORS } from "./chartTheme";
-import { modelKey } from "./modelStacks";
-import { toPercentShares } from "./percentShare";
+import type {
+	PricedTokens,
+	RateCard,
+	TokenBuckets,
+} from "../../usage-payload.js";
+import { STACK_COLORS } from "./chartTheme.js";
+import { modelKey } from "./modelStacks.js";
+import { toPercentShares } from "./percentShare.js";
 
 export type CostPartKey = keyof TokenBuckets;
 
@@ -33,7 +37,7 @@ export interface CostPart {
 	color: string;
 	/** USD. */
 	cost: number;
-	/** In tenths of a percent; every part's percent adds up to exactly 100. */
+	/** A percent to one decimal; every part's percent adds up to exactly 100. */
 	percent: number;
 }
 

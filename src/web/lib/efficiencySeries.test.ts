@@ -5,7 +5,7 @@ import {
 	efficiencyOf,
 	type TokenBuckets,
 } from "../../usage-payload";
-import { efficiencyDays } from "./efficiencySeries";
+import { efficiencyDays, outlierDays } from "./efficiencySeries";
 
 /** A day with `responses` responses and the given token buckets (the rest zero). */
 function day(
@@ -166,5 +166,96 @@ describe("efficiencyDays", () => {
 		);
 		expect(got.map((d) => d.day)).toEqual(dates);
 		expect(got.map((d) => d.avgInput)).toEqual([null, 10, null, 10]);
+	});
+});
+
+/** One response a day, so each day's average input is `inputs[i]`; 0 is a quiet day (no response). */
+function rowsAveraging(...inputs: number[]) {
+	const days = inputs.map((input, i) => {
+		const date = `2026-09-${String(i + 1).padStart(2, "0")}`;
+		return input === 0 ? day(date, 0) : day(date, 1, { input });
+	});
+	return efficiencyDays(
+		days,
+		days.map((d) => tools(d.day, 0, 0)),
+	);
+}
+
+const outlierNames = (...inputs: number[]) =>
+	outlierDays(rowsAveraging(...inputs)).map((row) => row.day);
+
+describe("outlierDays", () => {
+	it("names a day whose average input is more than 3 times the median of the days, with its figures", () => {
+		const got = outlierDays(
+			rowsAveraging(10_000, 10_000, 12_000, 14_000, 200_000),
+		);
+		expect(got.map((row) => row.day)).toEqual(["2026-09-05"]);
+		expect(got[0]?.avgInput).toBe(200_000);
+	});
+
+	it("does not name the largest day when it is within 3 times the median", () => {
+		expect(outlierNames(10_000, 10_000, 12_000, 14_000, 30_000)).toEqual([]);
+	});
+
+	it("does not name a day at exactly 3 times the median, and names one just above it", () => {
+		expect(outlierNames(10_000, 10_000, 10_000, 30_000)).toEqual([]);
+		expect(outlierNames(10_000, 10_000, 10_000, 30_001)).toEqual([
+			"2026-09-04",
+		]);
+	});
+
+	it("takes the median by interpolating percentile(), not by picking the middle day", () => {
+		// Median of 10k, 10k, 20k, 50k is 15k (between the two middle days): 3 times is 45k, so 50k is
+		// an outlier. A middle day picked by rank (20k) would put the line at 60k and name nothing.
+		expect(outlierNames(10_000, 10_000, 20_000, 50_000)).toEqual([
+			"2026-09-04",
+		]);
+		expect(outlierNames(10_000, 10_000, 20_000, 40_000)).toEqual([]);
+	});
+
+	it("sorts the days by number before taking the median, whatever order and digit counts they come in", () => {
+		// Median of 9k, 9k, 30k, 40k, 100k is 30k, so only 100k is above 90k. Unsorted, or sorted as
+		// text (100000 before 30000), the middle day is another and the line moves.
+		expect(outlierNames(9_000, 9_000, 100_000, 30_000, 40_000)).toEqual([
+			"2026-09-03",
+		]);
+	});
+
+	it("counts a day with a response but no input-side tokens as a zero day, not a quiet one", () => {
+		// Three days average 0 and one 10k: the median is 0, so the 10k day is above 3 times it.
+		const days = [
+			day("2026-09-01", 1),
+			day("2026-09-02", 1),
+			day("2026-09-03", 1),
+			day("2026-09-04", 1, { input: 10_000 }),
+		];
+		const rows = efficiencyDays(
+			days,
+			days.map((d) => tools(d.day, 0, 0)),
+		);
+		expect(outlierDays(rows).map((row) => row.day)).toEqual(["2026-09-04"]);
+	});
+
+	it("names every day above the line, in day order", () => {
+		expect(
+			outlierNames(100_000, 1_000, 1_000, 1_000, 1_000, 90_000, 1_000),
+		).toEqual(["2026-09-01", "2026-09-06"]);
+	});
+
+	it("names nothing for one day alone, or for days that are all equal", () => {
+		expect(outlierNames(500_000)).toEqual([]);
+		expect(outlierNames(7_000, 7_000, 7_000, 7_000)).toEqual([]);
+	});
+
+	it("takes the median over days with a response only: quiet days never pull it down or count", () => {
+		// With the three quiet days read as 0 the median would be 0 and every busy day an outlier.
+		const busy = [10_000, 10_000, 12_000, 40_000];
+		expect(outlierNames(0, ...busy, 0, 0)).toEqual(["2026-09-05"]);
+		expect(outlierNames(0, 0, 10_000, 0, 0)).toEqual([]);
+	});
+
+	it("names nothing for a window with no day that has a response", () => {
+		expect(outlierNames(0, 0)).toEqual([]);
+		expect(outlierDays([])).toEqual([]);
 	});
 });

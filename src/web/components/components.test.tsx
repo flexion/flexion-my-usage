@@ -115,4 +115,24 @@ describe("MeasureToggle", () => {
 		fireEvent.click(screen.getByRole("button", { name: "Tokens" }));
 		expect(onChange).toHaveBeenCalledWith("tokens");
 	});
+
+	it("wraps its buttons onto a second row and never breaks a label across lines", () => {
+		render(
+			<MeasureToggle
+				label="Measure"
+				value="cost"
+				onChange={() => {}}
+				options={[
+					{ value: "cost", label: "Cost" },
+					{ value: "tokens", label: "Tokens" },
+				]}
+			/>,
+		);
+		expect(screen.getByRole("group", { name: "Measure" }).style.flexWrap).toBe(
+			"wrap",
+		);
+		for (const button of screen.getAllByRole("button")) {
+			expect(button.style.whiteSpace).toBe("nowrap");
+		}
+	});
 });

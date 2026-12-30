@@ -11,12 +11,19 @@ import {
 	useLayoutEffect,
 	useRef,
 } from "react";
+import { useNarrow } from "../lib/useNarrow";
 
 /**
- * The drawer's width, and the page padding reserved while it is open. Capped at 60vw so on a
- * narrow screen the page keeps a usable strip instead of collapsing to nothing.
+ * The drawer's width on a wide screen, and the page padding reserved while it is open. Capped at
+ * 60vw so a window only a little wider than the cutoff still keeps a strip of page.
  */
 const DRAWER_WIDTH = "min(26rem, 60vw)";
+
+/**
+ * On a narrow screen (see isNarrow) the drawer is the screen's width and reserves no padding: a
+ * page strip beside it would be too thin to use, and the Close button and Escape are how it goes.
+ */
+const NARROW_DRAWER_WIDTH = "100vw";
 
 /**
  * The one open drawer, if any: only one is ever open at a time, so a drawer that opens closes the
@@ -61,19 +68,16 @@ export function Drawer({
 		onCloseRef.current = onClose;
 	}, [onClose]);
 
-	// Reserve the drawer's width beside the page while it is open, so the fixed panel covers
-	// nothing (at 1440px it would otherwise sit over the window picker and the latest bars). The
-	// first drawer to open saves the page's own padding; a drawer that opens over another closes
-	// it and inherits the reservation, so the padding is put back only by the drawer that is
-	// still the current one when it closes. A layout effect, so a drawer is current before it
-	// first paints and the one it replaces is gone with it.
+	// Register as the one open drawer. The first to open saves the page's own padding; a drawer
+	// that opens over another closes it and inherits the reservation, so the padding is put back
+	// only by the drawer that is still the current one when it closes. A layout effect, so a drawer
+	// is current before it first paints and the one it replaces is gone with it.
 	useLayoutEffect(() => {
 		const entry = { close: () => onCloseRef.current() };
 		const previous = current;
 		if (previous === null)
 			paddingBeforeDrawer = document.body.style.paddingRight;
 		current = entry;
-		document.body.style.paddingRight = DRAWER_WIDTH;
 		previous?.close();
 		return () => {
 			if (current !== entry) return;
@@ -81,6 +85,17 @@ export function Drawer({
 			document.body.style.paddingRight = paddingBeforeDrawer;
 		};
 	}, []);
+
+	// Reserve the drawer's width beside the page while it is open, so the fixed panel covers
+	// nothing (at 1440px it would otherwise sit over the window picker and the latest bars). On a
+	// narrow screen the drawer covers the page and reserves nothing, and follows the screen if it
+	// is resized while open.
+	const narrow = useNarrow();
+	useLayoutEffect(() => {
+		document.body.style.paddingRight = narrow
+			? paddingBeforeDrawer
+			: DRAWER_WIDTH;
+	}, [narrow]);
 
 	// Focus goes in on open and back out on close. The opener is read before focus moves, and only
 	// on the first run: a later run (StrictMode's second pass, or the fallback changing) would find
@@ -131,7 +146,7 @@ export function Drawer({
 				right: 0,
 				bottom: 0,
 				zIndex: 20,
-				width: DRAWER_WIDTH,
+				width: narrow ? NARROW_DRAWER_WIDTH : DRAWER_WIDTH,
 				overflowY: "auto",
 				boxSizing: "border-box",
 				padding: "1rem",

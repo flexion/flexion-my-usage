@@ -12,10 +12,17 @@ import type { ModelTotals, SessionTotals } from "../../usage-payload";
 import { sourceLabel } from "../../usage-source";
 import { expectNoAxeViolations } from "../a11y.fixtures.js";
 import { SORTABLE_SESSIONS } from "../lib/sessions.fixtures.js";
+import {
+	DESKTOP,
+	PHONE,
+	restoreScreenWidthAfterEach,
+	setScreenWidth,
+} from "../screenWidth.fixtures.js";
 import { pressKey } from "../sortPress.fixtures.js";
 import { SessionsSection } from "./SessionsSection";
 
 afterEach(cleanup);
+restoreScreenWidthAfterEach();
 
 const model = (name: string, over: Partial<ModelTotals> = {}): ModelTotals => ({
 	provider: "p",
@@ -485,6 +492,34 @@ describe("SessionsSection, sorting", () => {
 		await expectNoAxeViolations(view.container);
 		fireEvent.click(sortButton("Source"));
 		fireEvent.click(within(bodyRows()[0] as HTMLElement).getByRole("button"));
+		await expectNoAxeViolations(view.container);
+	}, 20_000);
+});
+
+describe("SessionsSection, narrow screens", () => {
+	const scroller = () =>
+		screen.getByRole("region", { name: "Costliest sessions, scrollable" });
+
+	it("sits its table in a sideways scroller named for the table", () => {
+		renderSection(SORTABLE);
+		expect(scroller().style.overflowX).toBe("auto");
+		expect(
+			within(scroller()).getByRole("table", { name: "Costliest sessions" }),
+		).toBeTruthy();
+	});
+
+	it.each([
+		["a phone's", "0", PHONE],
+		["a desktop's", null, DESKTOP],
+	])("%s width gives the scroller tabindex %s", (_screen, tabindex, width) => {
+		setScreenWidth(width);
+		renderSection(SORTABLE);
+		expect(scroller().getAttribute("tabindex")).toBe(tabindex);
+	});
+
+	it("has no axe violation on a phone, with the scroller a tab stop", async () => {
+		setScreenWidth(PHONE);
+		const view = renderSection(SORTABLE);
 		await expectNoAxeViolations(view.container);
 	}, 20_000);
 });

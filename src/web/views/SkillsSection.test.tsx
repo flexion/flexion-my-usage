@@ -10,10 +10,17 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { SkillsUsage, SkillTotals } from "../../usage-payload";
 import { expectNoAxeViolations } from "../a11y.fixtures.js";
 import { SORTABLE_SKILLS } from "../lib/skillGroups.fixtures.js";
+import {
+	DESKTOP,
+	PHONE,
+	restoreScreenWidthAfterEach,
+	setScreenWidth,
+} from "../screenWidth.fixtures.js";
 import { pressKey } from "../sortPress.fixtures.js";
 import { SkillsSection } from "./SkillsSection";
 
 afterEach(cleanup);
+restoreScreenWidthAfterEach();
 
 const skill = (
 	over: Partial<SkillTotals> & { skill: string },
@@ -750,6 +757,43 @@ describe("SkillsSection, sorting", () => {
 		await expectNoAxeViolations(view.container);
 		fireEvent.click(groupButton("plugin"));
 		fireEvent.click(sortButton("Skill"));
+		await expectNoAxeViolations(view.container);
+	}, 20_000);
+});
+
+describe("SkillsSection, narrow screens", () => {
+	const scroller = () =>
+		screen.getByRole("region", { name: "Skill usage, scrollable" });
+
+	it("sits its table in a sideways scroller named for the table", () => {
+		renderSection({
+			reportingResponses: 10,
+			bySkill: [skill({ skill: "pdf", responses: 2 })],
+		});
+		expect(scroller().style.overflowX).toBe("auto");
+		expect(
+			within(scroller()).getByRole("table", { name: "Skill usage" }),
+		).toBeTruthy();
+	});
+
+	it.each([
+		["a phone's", "0", PHONE],
+		["a desktop's", null, DESKTOP],
+	])("%s width gives the scroller tabindex %s", (_screen, tabindex, width) => {
+		setScreenWidth(width);
+		renderSection({
+			reportingResponses: 10,
+			bySkill: [skill({ skill: "pdf", responses: 2 })],
+		});
+		expect(scroller().getAttribute("tabindex")).toBe(tabindex);
+	});
+
+	it("has no axe violation on a phone, with the scroller a tab stop", async () => {
+		setScreenWidth(PHONE);
+		const view = renderSection({
+			reportingResponses: 10,
+			bySkill: [skill({ skill: "pdf", responses: 2 })],
+		});
 		await expectNoAxeViolations(view.container);
 	}, 20_000);
 });

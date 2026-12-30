@@ -10,6 +10,7 @@ import {
 import type { UnpricedModel } from "../../usage-payload";
 import { Card } from "../components/Card";
 import { SectionHeader } from "../components/SectionHeader";
+import { TableScroller } from "../components/TableScroller";
 import { formatTokens } from "../lib/formatters";
 import { modelKey } from "../lib/modelStacks";
 import { SECTION_IDS } from "../sections";
@@ -83,34 +84,36 @@ export function UnpricedSection({
 						input and output, or those responses stay unpriced; the starter
 						leaves the two out, so add them.
 					</p>
-					<table
-						style={{
-							width: "100%",
-							borderCollapse: "collapse",
-							marginTop: "0.75rem",
-						}}
-					>
-						<thead>
-							<tr>
-								<th style={{ ...TH, textAlign: "left" }}>Model</th>
-								<th style={{ ...TH, textAlign: "left" }}>Override key</th>
-								<th style={TH}>Unpriced tokens</th>
-							</tr>
-						</thead>
-						<tbody>
-							{models.map((row) => (
-								<tr key={modelKey(row)}>
-									<td style={{ ...TD, textAlign: "left" }}>
-										{labelFor(modelKey(row))}
-									</td>
-									<td style={{ ...TD, textAlign: "left" }}>
-										{overrideKeyText(row)}
-									</td>
-									<td style={TD}>{formatTokens(row.tokens)}</td>
+					<TableScroller name="Models needing a price">
+						<table
+							aria-label="Models needing a price"
+							style={{
+								width: "100%",
+								borderCollapse: "collapse",
+							}}
+						>
+							<thead>
+								<tr>
+									<th style={{ ...TH, textAlign: "left" }}>Model</th>
+									<th style={{ ...TH, textAlign: "left" }}>Override key</th>
+									<th style={TH}>Unpriced tokens</th>
 								</tr>
-							))}
-						</tbody>
-					</table>
+							</thead>
+							<tbody>
+								{models.map((row) => (
+									<tr key={modelKey(row)}>
+										<td style={{ ...TD, textAlign: "left" }}>
+											{labelFor(modelKey(row))}
+										</td>
+										<td style={{ ...TD, textAlign: "left" }}>
+											{overrideKeyText(row)}
+										</td>
+										<td style={TD}>{formatTokens(row.tokens)}</td>
+									</tr>
+								))}
+							</tbody>
+						</table>
+					</TableScroller>
 					<textarea
 						readOnly
 						aria-label="Starter price-overrides file"

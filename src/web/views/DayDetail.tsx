@@ -149,10 +149,48 @@ function ResponseList({
 	);
 }
 
+/** A step button for the drawer: aria-disabled at the window's end, so a press there keeps focus. */
+function StepButton({
+	label,
+	to,
+	onStep,
+}: {
+	label: string;
+	/** The day it opens, or null at the window's end. */
+	to: string | null;
+	onStep: (day: string) => void;
+}) {
+	return (
+		<button
+			type="button"
+			aria-disabled={to === null}
+			onClick={() => {
+				if (to !== null) onStep(to);
+			}}
+			style={{
+				background: "transparent",
+				border: "1px solid var(--color-border)",
+				borderRadius: "var(--radius-sm)",
+				color:
+					to === null ? "var(--color-text-subtle)" : "var(--color-text-muted)",
+				fontSize: "0.72rem",
+				padding: "0.2rem 0.5rem",
+				cursor: to === null ? "default" : "pointer",
+				whiteSpace: "nowrap",
+			}}
+		>
+			{label}
+		</button>
+	);
+}
+
 export function DayDetail({
 	day,
 	labelFor,
 	loadResponses,
+	previousDay,
+	nextDay,
+	onStep,
 	onClose,
 	fallbackFocus,
 	keepFocusOnFallback,
@@ -164,6 +202,11 @@ export function DayDetail({
 	 * function from one render to the next: a new one asks again.
 	 */
 	loadResponses: (day: string) => Promise<DayResponses>;
+	/** The day before and the day after this one in the window, or null at its first and last day. */
+	previousDay: string | null;
+	nextDay: string | null;
+	/** Open another day of the window. */
+	onStep: (day: string) => void;
 	onClose: () => void;
 	/** Where focus lands on close when nothing focusable opened the drawer (see Drawer). */
 	fallbackFocus?: RefObject<HTMLElement | null>;
@@ -212,6 +255,12 @@ export function DayDetail({
 					{" - "}
 					{formatCurrency(day.notionalCost)}, {formatTokens(day.tokens)} tokens,{" "}
 					{formatInt(day.responses)} responses
+				</>
+			}
+			actions={
+				<>
+					<StepButton label="Previous day" to={previousDay} onStep={onStep} />
+					<StepButton label="Next day" to={nextDay} onStep={onStep} />
 				</>
 			}
 			onClose={onClose}

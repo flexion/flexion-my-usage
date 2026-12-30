@@ -78,10 +78,16 @@ function Harness({
 	bucket = DAY,
 	onClose = () => {},
 	loadResponses = neverLoadDay,
+	previousDay = null,
+	nextDay = null,
+	onStep = () => {},
 }: {
 	bucket?: DayBucket;
 	onClose?: () => void;
 	loadResponses?: (day: string) => Promise<DayResponses>;
+	previousDay?: string | null;
+	nextDay?: string | null;
+	onStep?: (day: string) => void;
 }) {
 	return (
 		<DayDetail
@@ -89,6 +95,9 @@ function Harness({
 			labelFor={modelLabeler([bucket])}
 			loadResponses={loadResponses}
 			onClose={onClose}
+			previousDay={previousDay}
+			nextDay={nextDay}
+			onStep={onStep}
 		/>
 	);
 }
@@ -157,6 +166,43 @@ describe("DayDetail", () => {
 		);
 	});
 
+	it("Previous day and Next day ask to step to the day each names, and nothing else", () => {
+		const onStep = vi.fn();
+		render(
+			<Harness previousDay="2026-08-31" nextDay="2026-09-02" onStep={onStep} />,
+		);
+		fireEvent.click(screen.getByRole("button", { name: "Previous day" }));
+		expect(onStep).toHaveBeenLastCalledWith("2026-08-31");
+		fireEvent.click(screen.getByRole("button", { name: "Next day" }));
+		expect(onStep).toHaveBeenLastCalledWith("2026-09-02");
+		expect(onStep).toHaveBeenCalledTimes(2);
+	});
+
+	it("Previous day and Next day sit beside Close, ahead of it, in the drawer's actions", () => {
+		render(<Harness />);
+		const close = screen.getByRole("button", { name: "Close" });
+		for (const name of ["Previous day", "Next day"]) {
+			const step = screen.getByRole("button", { name });
+			expect(step.parentElement).toBe(close.parentElement);
+			expect(
+				step.compareDocumentPosition(close) & Node.DOCUMENT_POSITION_FOLLOWING,
+			).toBeTruthy();
+		}
+	});
+
+	it("a step with no day to go to is aria-disabled, keeps focus and asks for nothing", () => {
+		const onStep = vi.fn();
+		render(<Harness onStep={onStep} />);
+		for (const name of ["Previous day", "Next day"]) {
+			const button = screen.getByRole("button", { name });
+			expect(button.getAttribute("aria-disabled")).toBe("true");
+			button.focus();
+			fireEvent.click(button);
+			expect(document.activeElement).toBe(button);
+		}
+		expect(onStep).not.toHaveBeenCalled();
+	});
+
 	it("the Close button calls onClose", () => {
 		const onClose = vi.fn();
 		render(<Harness onClose={onClose} />);
@@ -199,6 +245,9 @@ describe("DayDetail", () => {
 		document.body.append(target);
 		const { unmount } = render(
 			<DayDetail
+				previousDay={null}
+				nextDay={null}
+				onStep={() => {}}
 				day={DAY}
 				labelFor={modelLabeler([DAY])}
 				onClose={() => {}}
@@ -219,6 +268,9 @@ describe("DayDetail", () => {
 		opener.focus();
 		const { unmount } = render(
 			<DayDetail
+				previousDay={null}
+				nextDay={null}
+				onStep={() => {}}
 				day={DAY}
 				labelFor={modelLabeler([DAY])}
 				onClose={() => {}}
@@ -243,6 +295,9 @@ describe("DayDetail", () => {
 		gone.focus();
 		const { unmount } = render(
 			<DayDetail
+				previousDay={null}
+				nextDay={null}
+				onStep={() => {}}
 				day={DAY}
 				labelFor={modelLabeler([DAY])}
 				onClose={() => {}}
@@ -262,6 +317,9 @@ describe("DayDetail", () => {
 		input.focus();
 		const { unmount } = render(
 			<DayDetail
+				previousDay={null}
+				nextDay={null}
+				onStep={() => {}}
 				day={DAY}
 				labelFor={modelLabeler([DAY])}
 				onClose={() => {}}
@@ -295,6 +353,9 @@ describe("DayDetail", () => {
 		document.body.append(fallback, other);
 		const { unmount } = render(
 			<DayDetail
+				previousDay={null}
+				nextDay={null}
+				onStep={() => {}}
 				day={DAY}
 				labelFor={modelLabeler([DAY])}
 				onClose={() => {}}

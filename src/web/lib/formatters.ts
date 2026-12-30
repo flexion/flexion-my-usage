@@ -3,14 +3,16 @@
 // "NaN".
 
 /**
- * A dollar amount. Small values (< $0.01) show 4 decimal places; everything else shows 2.
- * e.g. "$12.34" or "$0.0045".
+ * A dollar amount. Small values (< $0.01) show 4 decimal places; everything else shows 2, with commas
+ * between the thousands. e.g. "$12.34", "$12,345.68" or "$0.0045".
  */
 export function formatCurrency(n: number): string {
 	const v = Number(n) || 0;
 	if (v === 0) return "$0.00";
 	if (Math.abs(v) < 0.01) return `$${v.toFixed(4)}`;
-	return `$${v.toFixed(2)}`;
+	// Round first, then group: grouping the unrounded number would miss a carry into a new group
+	// (999.999 is "$1,000.00"). Commas by hand, not toLocaleString, so they hold in any locale.
+	return `$${v.toFixed(2).replace(/\B(?=(\d{3})+\.)/g, ",")}`;
 }
 
 /**

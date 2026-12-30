@@ -125,6 +125,7 @@ function fakeServer(): RunningServer {
 
 /** A CliDeps whose every member records itself; each can be replaced per test. */
 function record(overrides: Partial<CliDeps> = {}): Recorded {
+	let stamps = 0;
 	const r: Recorded = {
 		calls: [],
 		stdout: "",
@@ -184,6 +185,9 @@ function record(overrides: Partial<CliDeps> = {}): Recorded {
 				r.calls.push(`open ${url}`);
 				r.opened = url;
 			},
+			// Every stat differs from the last, so every file is read at every look. The tests of
+			// the skipping of unchanged files (myusage-gow.62) drive their own stamps.
+			stat: async () => ({ size: 1, mtimeMs: ++stamps }),
 			now: () => new Date(),
 			stdout: (text) => {
 				r.stdout += text;
@@ -2835,5 +2839,428 @@ describe("runCli: one day's responses", () => {
 		expect(await runCli([], r.deps)).toBe(EXIT_OK);
 		const [only] = (await askDay(r)).responses;
 		expect(only).toMatchObject({ cost: null, tools: 2, responseMs: 1_500 });
+	});
+});
+
+// A look reads a session file again only when its size or modification time moved, or when its
+// last read failed (myusage-gow.62): the page polls every minute, and re-reading every session
+// file each time took over a minute on a machine with 23,000 of them. `stat` is the fake disk's
+// answer; `read` records which files were actually read.
+describe("runCli: a look re-reads only the files that changed (myusage-gow.62)", () => {
+	const NOW = new Date(2026, 2, 15, 13);
+	const T1 = new Date(2026, 2, 15, 9);
+	const T2 = new Date(2026, 2, 15, 11);
+	const T3 = new Date(2026, 2, 15, 12);
+	const THE_DAY = "2026-03-15";
+
+	interface FakeFile {
+		source: string;
+		size: number;
+		mtimeMs: number;
+		rows: NormalizedUsageRow[];
+		/** The error `read` throws, when set. */
+		readFailure?: string;
+		/** The error `stat` throws, when set. */
+		statFailure?: string;
+	}
+
+	/** A response whose `input` tokens are its identity in what the pages show. */
+	const response = (
+		id: number,
+		at: Date,
+		over: Partial<NormalizedUsageRow> = {},
+	): NormalizedUsageRow => ({
+		...row(`m${id}`, id),
+		source: "claude",
+		timestamp: at,
+		...over,
+	});
+
+	/** A disk of session files, and the deps that look at it. */
+	function disk() {
+		const files = new Map<string, FakeFile>();
+		const reads: string[] = [];
+		const put = (path: string, file: Partial<FakeFile> = {}): FakeFile => {
+			const made: FakeFile = {
+				source: "claude",
+				size: 100,
+				mtimeMs: 1_000,
+				rows: [],
+				...file,
+			};
+			files.set(path, made);
+			return made;
+		};
+		const deps: Partial<CliDeps> = {
+			now: () => NOW,
+			discover: async () =>
+				[...files].map(([path, file]) => ({ source: file.source, path })),
+			stat: async (handle) => {
+				const file = files.get(handle.path);
+				if (file?.statFailure !== undefined) throw new Error(file.statFailure);
+				return { size: file?.size ?? 0, mtimeMs: file?.mtimeMs ?? 0 };
+			},
+			read: async (handle) => {
+				reads.push(handle.path);
+				const file = files.get(handle.path);
+				if (file?.readFailure !== undefined) throw new Error(file.readFailure);
+				return file?.rows ?? [];
+			},
+		};
+		/** The paths read since the last call. */
+		const readSince = (): string[] => reads.splice(0).sort();
+		return { files, put, deps, readSince };
+	}
+
+	const reading = async (r: Recorded): Promise<UsageVersion> =>
+		JSON.parse((await r.served?.site.version()) ?? "null") as UsageVersion;
+	/** The `input` of each response the page holds for the day, sorted: which responses are there. */
+	const held = (r: Recorded): number[] =>
+		(
+			JSON.parse(r.served?.site.day(THE_DAY, null) ?? "null") as DayResponses
+		).responses
+			.map((x) => x.input)
+			.sort((a, b) => a - b);
+	const counted = (r: Recorded): number =>
+		servedPayload(r).days.reduce((n, day) => n + day.responses, 0);
+
+	it("reads only the file that grew, keeps the unchanged file's rows, drops the vanished file's, and moves the version", async () => {
+		const d = disk();
+		d.put("/p/unchanged.jsonl", { rows: [response(1, T1)] });
+		const grows = d.put("/p/grows.jsonl", { rows: [response(2, T2)] });
+		d.put("/p/gone.jsonl", { rows: [response(4, T1)] });
+		const r = record(d.deps);
+		expect(await runCli([], r.deps)).toBe(EXIT_OK);
+		expect(held(r)).toEqual([1, 2, 4]);
+		expect(d.readSince()).toEqual([
+			"/p/gone.jsonl",
+			"/p/grows.jsonl",
+			"/p/unchanged.jsonl",
+		]);
+		const before = await reading(r);
+		expect(before.newest).toEqual({ claude: T2.toISOString() });
+		d.readSince();
+
+		grows.size = 250;
+		grows.rows = [response(2, T2), response(8, T3)];
+		d.files.delete("/p/gone.jsonl");
+		const after = await reading(r);
+
+		expect(d.readSince()).toEqual(["/p/grows.jsonl"]);
+		expect(held(r)).toEqual([1, 2, 8]);
+		expect(counted(r)).toBe(3);
+		expect(after.newest).toEqual({ claude: T3.toISOString() });
+		expect(after).toMatchObject({ skipped: 0, total: 2 });
+
+		// The gone file comes back with the very size and time it had: it is new again, so it is
+		// read, and its rows return.
+		d.put("/p/gone.jsonl", { rows: [response(4, T1)] });
+		const back = await reading(r);
+		expect(d.readSince()).toEqual(["/p/gone.jsonl"]);
+		expect(held(r)).toEqual([1, 2, 4, 8]);
+		expect(back).toMatchObject({ skipped: 0, total: 3 });
+	});
+
+	it("reads nothing at a look where no file changed, and shows the same rows", async () => {
+		const d = disk();
+		d.put("/p/a.jsonl", { rows: [response(1, T1)] });
+		d.put("/p/b.jsonl", { rows: [response(2, T2)] });
+		d.put("/p/c.jsonl", {
+			source: "codex",
+			rows: [response(4, T1, { source: "codex" })],
+		});
+		const r = record(d.deps);
+		expect(await runCli([], r.deps)).toBe(EXIT_OK);
+		expect(d.readSince()).toEqual(["/p/a.jsonl", "/p/b.jsonl", "/p/c.jsonl"]);
+		const first = await reading(r);
+		expect(await reading(r)).toEqual(first);
+		expect(await reading(r)).toEqual(first);
+		expect(d.readSince()).toEqual([]);
+		expect(held(r)).toEqual([1, 2, 4]);
+		expect(r.stderr).toBe("");
+	});
+
+	it("reads a file that is new at the second look, and only that one", async () => {
+		const d = disk();
+		d.put("/p/a.jsonl", { rows: [response(1, T1)] });
+		const r = record(d.deps);
+		expect(await runCli([], r.deps)).toBe(EXIT_OK);
+		d.readSince();
+		d.put("/p/new.jsonl", { rows: [response(2, T3)] });
+		const after = await reading(r);
+		expect(d.readSince()).toEqual(["/p/new.jsonl"]);
+		expect(held(r)).toEqual([1, 2]);
+		expect(after).toMatchObject({ skipped: 0, total: 2 });
+		expect(after.newest).toEqual({ claude: T3.toISOString() });
+	});
+
+	it("reads a file again when only its modification time moved, the size the same", async () => {
+		const d = disk();
+		const file = d.put("/p/a.jsonl", { rows: [response(1, T1)] });
+		d.put("/p/b.jsonl", { rows: [response(2, T1)] });
+		const r = record(d.deps);
+		expect(await runCli([], r.deps)).toBe(EXIT_OK);
+		d.readSince();
+		file.mtimeMs += 5_000;
+		file.rows = [response(1, T1), response(16, T2)];
+		await reading(r);
+		expect(d.readSince()).toEqual(["/p/a.jsonl"]);
+		expect(held(r)).toEqual([1, 2, 16]);
+	});
+
+	it("reads a file again when the size moved and the modification time did not", async () => {
+		const d = disk();
+		const file = d.put("/p/a.jsonl", { rows: [response(1, T1)] });
+		const r = record(d.deps);
+		expect(await runCli([], r.deps)).toBe(EXIT_OK);
+		d.readSince();
+		file.size += 1;
+		file.rows = [response(1, T1), response(16, T2)];
+		await reading(r);
+		expect(d.readSince()).toEqual(["/p/a.jsonl"]);
+		expect(held(r)).toEqual([1, 16]);
+	});
+
+	describe("a file whose read failed", () => {
+		it("is read again at the next look though its size and time are the same, and leaves the skipped count when it reads", async () => {
+			const d = disk();
+			d.put("/p/ok.jsonl", { rows: [response(1, T1)] });
+			const bad = d.put("/p/bad.jsonl", {
+				rows: [response(2, T2)],
+				readFailure: "permission denied",
+			});
+			const r = record(d.deps);
+			expect(await runCli([], r.deps)).toBe(EXIT_OK);
+			expect(held(r)).toEqual([1]);
+			expect(servedPayload(r).skipped).toEqual({ skipped: 1, total: 2 });
+			expect(d.readSince()).toEqual(["/p/bad.jsonl", "/p/ok.jsonl"]);
+
+			// Still failing: read again, still skipped, and the reason is not said a second time.
+			const told = r.stderr;
+			expect(told).toContain("/p/bad.jsonl");
+			expect(await reading(r)).toMatchObject({ skipped: 1, total: 2 });
+			expect(d.readSince()).toEqual(["/p/bad.jsonl"]);
+			expect(r.stderr).toBe(told);
+
+			// Reads at last: the same stamps as the failed look, and it leaves the count.
+			bad.readFailure = undefined;
+			const after = await reading(r);
+			expect(d.readSince()).toEqual(["/p/bad.jsonl"]);
+			expect(after).toMatchObject({ skipped: 0, total: 2 });
+			expect(servedPayload(r).skipped).toEqual({ skipped: 0, total: 2 });
+			expect(held(r)).toEqual([1, 2]);
+			expect(after.newest).toEqual({ claude: T2.toISOString() });
+
+			// And once read it is unchanged like any other file.
+			await reading(r);
+			expect(d.readSince()).toEqual([]);
+		});
+
+		it("is read again after it changed and then failed to read, and its earlier rows are not shown while it fails", async () => {
+			const d = disk();
+			d.put("/p/ok.jsonl", { rows: [response(1, T1)] });
+			const flaky = d.put("/p/flaky.jsonl", { rows: [response(2, T2)] });
+			const r = record(d.deps);
+			expect(await runCli([], r.deps)).toBe(EXIT_OK);
+			expect(held(r)).toEqual([1, 2]);
+			d.readSince();
+
+			flaky.size += 10;
+			flaky.readFailure = "database is locked";
+			await reading(r);
+			expect(d.readSince()).toEqual(["/p/flaky.jsonl"]);
+			expect(servedPayload(r).skipped).toEqual({ skipped: 1, total: 2 });
+			expect(held(r)).toEqual([1]);
+			expect(r.stderr).toContain("database is locked");
+
+			// Same stamps as the failed look: read again anyway.
+			flaky.readFailure = undefined;
+			await reading(r);
+			expect(d.readSince()).toEqual(["/p/flaky.jsonl"]);
+			expect(servedPayload(r).skipped).toEqual({ skipped: 0, total: 2 });
+			expect(held(r)).toEqual([1, 2]);
+		});
+	});
+
+	describe("an opencode database", () => {
+		it("is read at every look, whatever its size and time say, and the other files are not", async () => {
+			const d = disk();
+			const db = d.put("/data/opencode.db", {
+				source: "opencode",
+				rows: [response(1, T1, { source: "opencode" })],
+			});
+			d.put("/p/a.jsonl", { rows: [response(2, T1)] });
+			const r = record(d.deps);
+			expect(await runCli([], r.deps)).toBe(EXIT_OK);
+			expect(d.readSince()).toEqual(["/data/opencode.db", "/p/a.jsonl"]);
+
+			// New rows sit in the -wal file: the main file's size and time have not moved.
+			db.rows = [
+				response(1, T1, { source: "opencode" }),
+				response(32, T3, { source: "opencode" }),
+			];
+			const after = await reading(r);
+			expect(d.readSince()).toEqual(["/data/opencode.db"]);
+			expect(held(r)).toEqual([1, 2, 32]);
+			expect(after.newest.opencode).toBe(T3.toISOString());
+
+			await reading(r);
+			expect(d.readSince()).toEqual(["/data/opencode.db"]);
+		});
+	});
+
+	describe("a file whose size and time cannot be taken", () => {
+		it("is read, and the look goes on with the other files", async () => {
+			const d = disk();
+			const odd = d.put("/p/odd.jsonl", { rows: [response(1, T1)] });
+			const grows = d.put("/p/grows.jsonl", { rows: [response(2, T1)] });
+			d.put("/p/steady.jsonl", { rows: [response(4, T1)] });
+			const r = record(d.deps);
+			expect(await runCli([], r.deps)).toBe(EXIT_OK);
+			d.readSince();
+
+			odd.statFailure = "EACCES: permission denied, stat";
+			odd.rows = [response(1, T1), response(64, T2)];
+			grows.size += 1;
+			grows.rows = [response(2, T1), response(128, T3)];
+			await reading(r);
+
+			expect(d.readSince()).toEqual(["/p/grows.jsonl", "/p/odd.jsonl"]);
+			expect(held(r)).toEqual([1, 2, 4, 64, 128]);
+			expect(servedPayload(r).skipped).toEqual({ skipped: 0, total: 3 });
+			expect(r.stderr).toBe("");
+		});
+
+		it("reports the read's own error, not the stat's, once, when the read throws too", async () => {
+			const d = disk();
+			const odd = d.put("/p/odd.jsonl", { rows: [response(1, T1)] });
+			d.put("/p/ok.jsonl", { rows: [response(2, T1)] });
+			const r = record(d.deps);
+			expect(await runCli([], r.deps)).toBe(EXIT_OK);
+			d.readSince();
+			expect(r.stderr).toBe("");
+
+			odd.statFailure = "stat said no";
+			odd.readFailure = "read said no";
+			await reading(r);
+			await reading(r);
+
+			expect(d.readSince()).toEqual(["/p/odd.jsonl", "/p/odd.jsonl"]);
+			expect(r.stderr).toContain("couldn't read /p/odd.jsonl (read said no)");
+			expect(r.stderr).not.toContain("stat said no");
+			expect(r.stderr.match(/read said no/g)).toHaveLength(1);
+			expect(held(r)).toEqual([2]);
+			expect(servedPayload(r).skipped).toEqual({ skipped: 1, total: 2 });
+
+			// Both clear: the file is read again, reads, and leaves the skipped count.
+			odd.statFailure = undefined;
+			odd.readFailure = undefined;
+			const after = await reading(r);
+			expect(d.readSince()).toEqual(["/p/odd.jsonl"]);
+			expect(after).toMatchObject({ skipped: 0, total: 2 });
+			expect(servedPayload(r).skipped).toEqual({ skipped: 0, total: 2 });
+			expect(held(r)).toEqual([1, 2]);
+		});
+	});
+
+	describe("a response copied into a second file (a resumed session)", () => {
+		const resumed = async () => {
+			const d = disk();
+			const a = d.put("/p/a.jsonl", {
+				rows: [response(1, T1), response(2, T2)],
+			});
+			const r = record(d.deps);
+			expect(await runCli([], r.deps)).toBe(EXIT_OK);
+			expect(counted(r)).toBe(2);
+			d.readSince();
+			// The second look finds a file holding a copy of A's second response, and a new one.
+			d.put("/p/b.jsonl", {
+				rows: [response(2, T2, { sessionId: "ses_resumed" }), response(4, T3)],
+			});
+			return { d, a, r };
+		};
+
+		it("is counted once at the look that finds the copy, though the first file was not read again", async () => {
+			const { d, r } = await resumed();
+			await reading(r);
+			expect(d.readSince()).toEqual(["/p/b.jsonl"]);
+			expect(counted(r)).toBe(3);
+			expect(held(r)).toEqual([1, 2, 4]);
+		});
+
+		it("is still counted once, from the copy, when the first file later disappears", async () => {
+			const { d, r } = await resumed();
+			await reading(r);
+			d.readSince();
+			d.files.delete("/p/a.jsonl");
+			await reading(r);
+			// B was read at the look that found it and has not changed since.
+			expect(d.readSince()).toEqual([]);
+			expect(counted(r)).toBe(2);
+			expect(held(r)).toEqual([2, 4]);
+		});
+	});
+
+	describe("a look where every file fails to read", () => {
+		it("says once that it is still showing what was read before, and reads the failed files again until they read", async () => {
+			const d = disk();
+			const a = d.put("/p/a.jsonl", { rows: [response(1, T1)] });
+			const b = d.put("/p/b.jsonl", { rows: [response(2, T2)] });
+			const r = record(d.deps);
+			expect(await runCli([], r.deps)).toBe(EXIT_OK);
+			d.readSince();
+
+			a.size += 1;
+			b.size += 1;
+			a.readFailure = "disk gone";
+			b.readFailure = "disk gone";
+			await reading(r);
+			await reading(r);
+
+			// Both failed at the changed look, so both are read again, though the stamps stood still.
+			expect(d.readSince()).toEqual([
+				"/p/a.jsonl",
+				"/p/a.jsonl",
+				"/p/b.jsonl",
+				"/p/b.jsonl",
+			]);
+			expect(
+				r.stderr.match(/still showing what was read before/g),
+			).toHaveLength(1);
+			expect(held(r)).toEqual([1, 2]);
+			expect(servedPayload(r).skipped).toEqual({ skipped: 0, total: 2 });
+
+			a.readFailure = undefined;
+			b.readFailure = undefined;
+			a.rows = [response(1, T1), response(16, T3)];
+			await reading(r);
+			expect(d.readSince()).toEqual(["/p/a.jsonl", "/p/b.jsonl"]);
+			expect(held(r)).toEqual([1, 2, 16]);
+		});
+	});
+
+	it("takes the stamp before reading, so a file that grows during its read is read again at the next look", async () => {
+		const d = disk();
+		const file = d.put("/p/a.jsonl", { rows: [response(1, T1)] });
+		let growDuringRead = true;
+		const read = d.deps.read as CliDeps["read"];
+		const r = record({
+			...d.deps,
+			read: async (handle, options) => {
+				const rows = await read(handle, options);
+				if (growDuringRead) {
+					growDuringRead = false;
+					file.size += 50;
+					file.rows = [response(1, T1), response(16, T2)];
+				}
+				return rows;
+			},
+		});
+		expect(await runCli([], r.deps)).toBe(EXIT_OK);
+		expect(held(r)).toEqual([1]);
+		d.readSince();
+		await reading(r);
+		expect(d.readSince()).toEqual(["/p/a.jsonl"]);
+		expect(held(r)).toEqual([1, 16]);
 	});
 });

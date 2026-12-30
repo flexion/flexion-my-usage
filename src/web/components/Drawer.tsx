@@ -36,6 +36,7 @@ let paddingBeforeDrawer = "";
 export function Drawer({
 	ariaLabel,
 	heading,
+	actions,
 	onClose,
 	fallbackFocus,
 	keepFocusOnFallback = false,
@@ -44,6 +45,8 @@ export function Drawer({
 	ariaLabel: string;
 	/** The h3's content. */
 	heading: ReactNode;
+	/** Buttons that sit before Close, in the same wrapping row. */
+	actions?: ReactNode;
 	onClose: () => void;
 	/**
 	 * Where focus lands on close when nothing focusable opened the drawer. Clicking an SVG bar
@@ -168,22 +171,32 @@ export function Drawer({
 				<h3 style={{ margin: 0, fontSize: "0.8125rem", fontWeight: 600 }}>
 					{heading}
 				</h3>
-				<button
-					type="button"
-					ref={closeButton}
-					onClick={onClose}
+				<div
 					style={{
-						background: "transparent",
-						border: "1px solid var(--color-border)",
-						borderRadius: "var(--radius-sm)",
-						color: "var(--color-text-muted)",
-						fontSize: "0.72rem",
-						padding: "0.2rem 0.5rem",
-						cursor: "pointer",
+						display: "flex",
+						flexWrap: "wrap",
+						alignItems: "baseline",
+						gap: "0.35rem",
 					}}
 				>
-					Close
-				</button>
+					{actions}
+					<button
+						type="button"
+						ref={closeButton}
+						onClick={onClose}
+						style={{
+							background: "transparent",
+							border: "1px solid var(--color-border)",
+							borderRadius: "var(--radius-sm)",
+							color: "var(--color-text-muted)",
+							fontSize: "0.72rem",
+							padding: "0.2rem 0.5rem",
+							cursor: "pointer",
+						}}
+					>
+						Close
+					</button>
+				</div>
 			</div>
 			{children}
 		</div>

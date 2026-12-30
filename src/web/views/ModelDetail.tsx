@@ -31,6 +31,7 @@ import {
 	AXIS_STYLE,
 	CHART_COLORS,
 	GRID_STYLE,
+	MONEY_AXIS_WIDTH,
 	TOOLTIP_CURSOR,
 } from "../lib/chartTheme";
 import { costMixOf } from "../lib/costMix";
@@ -282,7 +283,11 @@ export function ModelDetail({
 							tickFormatter={axis.format}
 							interval={0}
 						/>
-						<YAxis tickFormatter={fmt.axis} {...AXIS_STYLE} width={56} />
+						<YAxis
+							tickFormatter={fmt.axis}
+							{...AXIS_STYLE}
+							width={MONEY_AXIS_WIDTH}
+						/>
 						<Tooltip
 							cursor={TOOLTIP_CURSOR}
 							content={

@@ -11,7 +11,8 @@ import {
 	waitFor,
 	within,
 } from "@testing-library/react";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { DayResponses } from "../../usage-day";
 import type {
 	DayBucket,
 	ModelTotals,
@@ -20,9 +21,10 @@ import type {
 	TokenBuckets,
 } from "../../usage-payload";
 import { expectNoAxeViolations } from "../a11y.fixtures.js";
-import { OTHER_COLOR, STACK_COLORS } from "../lib/chartTheme";
+import { MONEY_AXIS_WIDTH, OTHER_COLOR, STACK_COLORS } from "../lib/chartTheme";
 import { modelKey, modelLabeler } from "../lib/modelStacks";
 import { neverLoadDay } from "../loadDay.fixtures.js";
+import { pressMatchKey } from "../pressMatch.fixtures.js";
 import { DailyCostSection, MAX_BAR_DAYS, RoundedBar } from "./DailyCostSection";
 
 // The card's choices live in the page URL, which outlasts a test: every test starts at the bare one.
@@ -927,25 +929,33 @@ describe("DailyCostSection: a window too long for bars", () => {
 		const { container } = draw(LONG);
 		const wrapper = () =>
 			container.querySelector(".recharts-wrapper") as Element;
-		const click = async (clientX: number, day: string) => {
+		// The day under the cursor is read from the tooltip, so the test does not depend on how wide
+		// the y axis is.
+		const hovered = () =>
+			container
+				.querySelector(".recharts-tooltip-wrapper")
+				?.textContent?.match(/\d{4}-\d{2}-\d{2}/)?.[0];
+		const click = async (clientX: number, before?: string) => {
 			fireEvent.mouseMove(wrapper(), { clientX, clientY: 100 });
-			await waitFor(() =>
-				expect(
-					container.querySelector(".recharts-tooltip-wrapper")?.textContent,
-				).toContain(day),
-			);
+			await waitFor(() => {
+				expect(hovered()).toBeTruthy();
+				expect(hovered()).not.toBe(before);
+			});
+			const shown = hovered() as string;
 			fireEvent.click(wrapper(), { clientX, clientY: 100 });
+			return shown;
 		};
-		await click(150, "2026-01-17");
+		const first = await click(150);
 		expect(
-			screen.getByRole("dialog", { name: "Usage on 2026-01-17" }),
+			screen.getByRole("dialog", { name: `Usage on ${first}` }),
 		).toBeTruthy();
 		// Another day replaces it; the same day again closes it.
-		await click(400, "2026-03-04");
+		const second = await click(400, first);
+		expect(second).not.toBe(first);
 		expect(
-			screen.getByRole("dialog", { name: "Usage on 2026-03-04" }),
+			screen.getByRole("dialog", { name: `Usage on ${second}` }),
 		).toBeTruthy();
-		await click(400, "2026-03-04");
+		await click(400);
 		expect(screen.queryByRole("dialog")).toBeNull();
 	});
 
@@ -1538,5 +1548,221 @@ describe("DailyCostSection: the previous period's daily average", () => {
 				.getByRole("img", { name: /^Daily Cost by model/ })
 				.getAttribute("aria-label"),
 		).not.toMatch(/dashed line/);
+	});
+});
+
+describe("DailyCostSection: large dollar amounts on the cost axis", () => {
+	const BIG = [
+		day("2026-09-01", [totals("alpha", 123_456.78, 100)], undefined, {
+			claude: { notionalCost: 123_456.78, tokens: 100, responses: 1 },
+		}),
+		day("2026-09-02", [totals("alpha", 12_345.68, 50)], undefined, {
+			claude: { notionalCost: 12_345.68, tokens: 50, responses: 1 },
+		}),
+	];
+	const draw = () => renderSection(BIG, "Last 2 days", ["claude"]);
+	const click = (name: string) =>
+		fireEvent.click(screen.getByRole("button", { name }));
+	/** The y axis's drawn width: the axis line sits on the plot area's left edge. */
+	const axisWidth = (container: HTMLElement) =>
+		Number(
+			container
+				.querySelector(".recharts-yAxis .recharts-cartesian-axis-line")
+				?.getAttribute("width"),
+		);
+	const ticks = (container: HTMLElement) =>
+		[
+			...container.querySelectorAll(
+				".recharts-yAxis-tick-labels .recharts-cartesian-axis-tick-value",
+			),
+		].map((t) => t.textContent ?? "");
+
+	it.each([["By model"], ["By source"], ["Total"]])(
+		"%s: the axis prints dollars with thousands separators",
+		(stack) => {
+			const { container } = draw();
+			click(stack);
+			const texts = ticks(container);
+			expect(texts.length).toBeGreaterThan(2);
+			for (const tick of texts) {
+				expect(tick).toMatch(/^\$\d{1,3}(,\d{3})*\.\d{2}$/);
+			}
+			expect(texts.some((tick) => tick.includes(","))).toBe(true);
+		},
+	);
+
+	it.each([["By model"], ["By source"], ["Total"]])(
+		"%s: the axis is the shared money width, 84 px or more",
+		(stack) => {
+			const { container } = draw();
+			click(stack);
+			expect(axisWidth(container)).toBe(MONEY_AXIS_WIDTH);
+			expect(axisWidth(container)).toBeGreaterThanOrEqual(84);
+		},
+	);
+
+	it("writes the chart's text alternative with separators too", () => {
+		draw();
+		const name = screen
+			.getByRole("img", { name: /^Daily Cost by model/ })
+			.getAttribute("aria-label");
+		expect(name).toContain("$123,456.78");
+		expect(name).not.toMatch(/\$\d{4,}/);
+	});
+});
+
+describe("DailyCostSection: stepping the day drawer to a neighbouring day", () => {
+	// 2026-08-01 to 2026-08-07, a day of usage each but the 5th, which has none.
+	const STEP_DAYS = [1, 2, 3, 4, 5, 6, 7].map((n) =>
+		day(`2026-08-0${n}`, n === 5 ? [] : [totals("alpha", n, n * 100)]),
+	);
+	const asked = vi.fn((_day: string) => new Promise<DayResponses>(() => {}));
+	const openAt = (open: string) => {
+		window.history.pushState(null, "", `/?day=${open}`);
+		return render(
+			<DailyCostSection
+				days={STEP_DAYS}
+				previous={NO_PREVIOUS}
+				sources={[]}
+				labelFor={modelLabeler(STEP_DAYS)}
+				windowLabel="Last 7 days"
+				loadDay={asked}
+			/>,
+		);
+	};
+	const step = (name: "Previous day" | "Next day") =>
+		screen.getByRole("button", { name });
+	const dialog = (open: string) =>
+		screen.getByRole("dialog", { name: `Usage on ${open}` });
+	beforeEach(() => {
+		asked.mockClear();
+	});
+
+	it("Next opens the next day: day in the address, one history entry, that day's totals, its responses asked for; Back returns", async () => {
+		openAt("2026-08-03");
+		const before = window.history.length;
+		fireEvent.click(step("Next day"));
+		expect(window.location.search).toBe("?day=2026-08-04");
+		expect(window.history.length).toBe(before + 1);
+		expect(
+			within(dialog("2026-08-04")).getByRole("heading", { level: 3 })
+				.textContent,
+		).toContain("$4.00, 400 tokens, 1 responses");
+		expect(asked).toHaveBeenLastCalledWith("2026-08-04");
+		await act(async () => {
+			window.history.back();
+		});
+		await waitFor(() => expect(dialog("2026-08-03")).toBeTruthy());
+		expect(window.location.search).toBe("?day=2026-08-03");
+	});
+
+	it("Previous opens the day before, and the Jump to day input shows the day stepped to", () => {
+		openAt("2026-08-03");
+		fireEvent.click(step("Previous day"));
+		expect(window.location.search).toBe("?day=2026-08-02");
+		expect(dialog("2026-08-02")).toBeTruthy();
+		expect(
+			(screen.getByLabelText("Jump to day") as HTMLInputElement).value,
+		).toBe("2026-08-02");
+	});
+
+	it("on the first day Previous is aria-disabled but still a tab stop, and pressing it changes nothing", () => {
+		openAt("2026-08-01");
+		const before = window.history.length;
+		const previous = step("Previous day");
+		expect(previous.getAttribute("aria-disabled")).toBe("true");
+		expect((previous as HTMLButtonElement).disabled).toBe(false);
+		expect(previous.tabIndex).toBe(0);
+		previous.focus();
+		fireEvent.click(previous);
+		expect(window.location.search).toBe("?day=2026-08-01");
+		expect(window.history.length).toBe(before);
+		expect(document.activeElement).toBe(previous);
+		expect(step("Next day").getAttribute("aria-disabled")).not.toBe("true");
+	});
+
+	it("on the last day Next is aria-disabled but still a tab stop, and pressing it changes nothing", () => {
+		openAt("2026-08-07");
+		const before = window.history.length;
+		const next = step("Next day");
+		expect(next.getAttribute("aria-disabled")).toBe("true");
+		expect((next as HTMLButtonElement).disabled).toBe(false);
+		expect(next.tabIndex).toBe(0);
+		next.focus();
+		fireEvent.click(next);
+		expect(window.location.search).toBe("?day=2026-08-07");
+		expect(window.history.length).toBe(before);
+		expect(document.activeElement).toBe(next);
+		expect(step("Previous day").getAttribute("aria-disabled")).not.toBe("true");
+	});
+
+	it("steps through a day of no usage rather than over it, and stops at the window's end though the calendar goes on", () => {
+		openAt("2026-08-04");
+		fireEvent.click(step("Next day"));
+		expect(window.location.search).toBe("?day=2026-08-05");
+		expect(
+			within(dialog("2026-08-05")).getByText("No usage on this day."),
+		).toBeTruthy();
+		fireEvent.click(step("Next day"));
+		expect(window.location.search).toBe("?day=2026-08-06");
+		fireEvent.click(step("Next day"));
+		expect(window.location.search).toBe("?day=2026-08-07");
+		const before = window.history.length;
+		fireEvent.click(step("Next day"));
+		expect(window.location.search).toBe("?day=2026-08-07");
+		expect(window.history.length).toBe(before);
+	});
+
+	it("Previous steps through a day of no usage too: from the 6th to the empty 5th, then on to the 4th", () => {
+		openAt("2026-08-06");
+		fireEvent.click(step("Previous day"));
+		expect(window.location.search).toBe("?day=2026-08-05");
+		expect(
+			within(dialog("2026-08-05")).getByText("No usage on this day."),
+		).toBeTruthy();
+		fireEvent.click(step("Previous day"));
+		expect(window.location.search).toBe("?day=2026-08-04");
+		expect(dialog("2026-08-04")).toBeTruthy();
+	});
+
+	it("leaves focus on the pressed button after a step, and Enter and Space both step", () => {
+		openAt("2026-08-02");
+		const next = step("Next day");
+		pressMatchKey(next, "Enter");
+		expect(window.location.search).toBe("?day=2026-08-03");
+		expect(document.activeElement).toBe(next);
+		pressMatchKey(next, " ");
+		expect(window.location.search).toBe("?day=2026-08-04");
+		expect(document.activeElement).toBe(next);
+		const previous = step("Previous day");
+		pressMatchKey(previous, "Enter");
+		expect(window.location.search).toBe("?day=2026-08-03");
+		expect(document.activeElement).toBe(previous);
+		expect(step("Next day")).toBe(next);
+	});
+
+	it("Escape after a step closes the drawer, drops the day from the address, and returns focus to the Jump to day input", () => {
+		openAt("2026-08-03");
+		fireEvent.click(step("Next day"));
+		expect(window.location.search).toBe("?day=2026-08-04");
+		fireEvent.keyDown(document, { key: "Escape" });
+		expect(window.location.search).not.toContain("day=");
+		expect(screen.queryByRole("dialog", { name: /Usage on/ })).toBeNull();
+		expect(document.activeElement).toBe(screen.getByLabelText("Jump to day"));
+	});
+
+	it("Close after a step closes the drawer, drops the day from the address, and returns focus to the Jump to day input", () => {
+		openAt("2026-08-03");
+		fireEvent.click(step("Next day"));
+		expect(window.location.search).toBe("?day=2026-08-04");
+		fireEvent.click(screen.getByRole("button", { name: "Close" }));
+		expect(window.location.search).not.toContain("day=");
+		expect(screen.queryByRole("dialog", { name: /Usage on/ })).toBeNull();
+		expect(document.activeElement).toBe(screen.getByLabelText("Jump to day"));
+	});
+
+	it("has no axe violation with the drawer open on the window's first day", async () => {
+		openAt("2026-08-01");
+		await expectNoAxeViolations(dialog("2026-08-01"));
 	});
 });

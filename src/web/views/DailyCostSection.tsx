@@ -65,6 +65,7 @@ import {
 	AXIS_STYLE,
 	CHART_COLORS,
 	GRID_STYLE,
+	MONEY_AXIS_WIDTH,
 	REFERENCE_COLOR,
 	TOOLTIP_CURSOR,
 } from "../lib/chartTheme";
@@ -309,7 +310,8 @@ export function DailyCostSection({
 	const fmt = metricFormatters(metric);
 	const first = (days[0] as DayBucket).day;
 	const last = (days[days.length - 1] as DayBucket).day;
-	const detail = days.find((day) => day.day === selectedDay);
+	const detailIndex = days.findIndex((day) => day.day === selectedDay);
+	const detail = days[detailIndex];
 
 	const closeDetail = useCallback(() => setSelectedDay(null), [setSelectedDay]);
 
@@ -446,7 +448,11 @@ export function DailyCostSection({
 				tickFormatter={axis.format}
 				interval={0}
 			/>
-			<YAxis tickFormatter={fmt.axis} {...AXIS_STYLE} width={62} />
+			<YAxis
+				tickFormatter={fmt.axis}
+				{...AXIS_STYLE}
+				width={MONEY_AXIS_WIDTH}
+			/>
 			<Tooltip cursor={cursor} content={tooltip} />
 			{previousAverage !== null && (
 				<ReferenceLine
@@ -695,6 +701,9 @@ export function DailyCostSection({
 					day={detail}
 					labelFor={labelFor}
 					loadResponses={loadDay}
+					previousDay={days[detailIndex - 1]?.day ?? null}
+					nextDay={days[detailIndex + 1]?.day ?? null}
+					onStep={setSelectedDay}
 					onClose={closeDetail}
 					fallbackFocus={dayInput}
 					keepFocusOnFallback

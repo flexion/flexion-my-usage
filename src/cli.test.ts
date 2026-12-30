@@ -29,6 +29,7 @@ import { DAY_PATH, type DayResponses } from "./usage-day.js";
 import type { RateCard, UsagePayload } from "./usage-payload.js";
 import { type UsageVersion, versionChanged } from "./usage-version.js";
 import type { DateRange, UsageWindow } from "./usage-window.js";
+import { cacheLatency } from "./web/lib/latency.fixtures.js";
 
 type TokenBuckets = NormalizedUsageRow["tokens"];
 
@@ -963,6 +964,7 @@ describe("runCli: the happy path", () => {
 			byModel: [],
 			overall: null,
 			buckets: [0, 0, 0, 0, 0, 0, 0],
+			byCacheBehavior: cacheLatency(),
 		});
 	});
 

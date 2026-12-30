@@ -9,6 +9,7 @@ import {
 	loadVersion,
 	UsageRequestError,
 } from "./api";
+import { cacheLatency } from "./lib/latency.fixtures.js";
 
 const PAYLOAD: UsagePayload = {
 	days: [],
@@ -35,6 +36,7 @@ const PAYLOAD: UsagePayload = {
 		byModel: [],
 		overall: null,
 		buckets: [0, 0, 0, 0, 0, 0, 0],
+		byCacheBehavior: cacheLatency(),
 	},
 	projects: [],
 	sessions: [],

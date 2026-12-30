@@ -18,6 +18,7 @@ import { App } from "./App";
 import { expectNoAxeViolations } from "./a11y.fixtures.js";
 import { loadDayResponses, loadUsage } from "./api";
 import { holdCaughtErrorReports } from "./caughtErrors.fixtures.js";
+import { cacheLatency } from "./lib/latency.fixtures.js";
 import { fakePollEnv } from "./lib/livePolling.fixtures";
 import { evenCosts, monthDays } from "./lib/projection.fixtures.js";
 import { neverLoadDay } from "./loadDay.fixtures.js";
@@ -134,6 +135,9 @@ const PAYLOAD: UsagePayload = {
 		],
 		overall: { responses: 2, p50: 2_500, p95: 3_800, p99: 3_970 },
 		buckets: [0, 2, 0, 0, 0, 0, 0],
+		byCacheBehavior: cacheLatency({
+			hit: { responses: 2, p50: 2_500, p95: 3_800, p99: 3_970 },
+		}),
 	},
 	projects: [
 		{
@@ -626,7 +630,11 @@ describe("App", () => {
 			name: "Response latency",
 		});
 		expect(
-			within(section)
+			within(
+				within(section).getByRole("table", {
+					name: "Response latency by model",
+				}),
+			)
 				.getAllByRole("row")
 				.map((row) => row.textContent),
 		).toEqual(["ModelResponsesp50p95p99", "alpha22.5 s3.8 s4.0 s"]);
@@ -1419,6 +1427,7 @@ function payloadFor(window: WindowSelection, cost: number): UsagePayload {
 			byModel: [],
 			overall: null,
 			buckets: [0, 0, 0, 0, 0, 0, 0],
+			byCacheBehavior: cacheLatency(),
 		},
 		sources: [],
 		planMonthlyPrice: null,

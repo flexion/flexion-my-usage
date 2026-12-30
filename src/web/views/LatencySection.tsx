@@ -1,7 +1,7 @@
 // Response latency for the window: how long a model took to answer, as p50, p95 and p99 per
 // model, then the same three over every timed response of the window with the models pooled, as
-// tiles above the table, and a chart of the timed responses by how long they took (seven fixed
-// buckets, counted by the server). A source that does not record response times is listed as "not reported" beside the
+// tiles above the table, a chart of the timed responses by how long they took (seven fixed
+// buckets, counted by the server), and a second table by cache behaviour. A source that does not record response times is listed as "not reported" beside the
 // ones that do, never as a zero, and a window where none does says so instead of drawing an
 // empty table. Sources time a response differently (see the caption), so the figures pool them
 // and say that they do.
@@ -15,7 +15,7 @@ import {
 	XAxis,
 	YAxis,
 } from "recharts";
-import type { LatencyUsage } from "../../usage-payload";
+import type { CacheBehavior, LatencyUsage } from "../../usage-payload";
 import { sourceLabel } from "../../usage-source";
 import { Card } from "../components/Card";
 import { ChartTable } from "../components/ChartTable";
@@ -47,6 +47,25 @@ const COLUMNS: { key: LatencySortKey; title: string; left?: boolean }[] = [
 	{ key: "p95", title: "p95" },
 	{ key: "p99", title: "p99" },
 ];
+
+const CACHE_LABELS: Record<CacheBehavior, string> = {
+	none: "No cache",
+	hit: "Cache hit",
+	mixed: "Mixed",
+	miss: "Cache miss",
+};
+
+const CACHE_COLUMNS = ["Behaviour", "Responses", "p50", "p95", "p99"];
+
+const TH: CSSProperties = {
+	padding: "0.5rem 0.75rem",
+	fontSize: "0.68rem",
+	fontWeight: 600,
+	letterSpacing: "0.06em",
+	textTransform: "uppercase",
+	color: "var(--color-text-subtle)",
+	borderBottom: "1px solid var(--color-border)",
+};
 
 const TD: CSSProperties = {
 	padding: "0.55rem 0.75rem",
@@ -137,7 +156,7 @@ export function LatencySection({
 	labelFor: (key: string) => string;
 	windowLabel: string;
 }) {
-	const { sources, byModel, overall, buckets } = latency;
+	const { sources, byModel, overall, buckets, byCacheBehavior } = latency;
 	const [sort, setSort] = useState<LatencySort | null>(null);
 	const sourceList = (
 		<ul style={SOURCES}>
@@ -227,6 +246,45 @@ export function LatencySection({
 									<tr key={modelKey(entry)}>
 										<td style={{ ...TD, textAlign: "left" }}>
 											{labelFor(modelKey(entry))}
+										</td>
+										<td style={TD}>{formatInt(entry.responses)}</td>
+										<td style={TD}>{formatDuration(entry.p50)}</td>
+										<td style={TD}>{formatDuration(entry.p95)}</td>
+										<td style={TD}>{formatDuration(entry.p99)}</td>
+									</tr>
+								))}
+							</tbody>
+						</table>
+					</TableScroller>
+					<p style={{ ...NOTE, marginTop: "1.25rem" }}>By cache behaviour</p>
+					<p style={NOTE}>
+						No cache: the response read no cache tokens and wrote none. Cache
+						hit: under 10% of its cache tokens were writes. Mixed: 10% to 80% of
+						its cache tokens were writes. Cache miss: over 80% of its cache
+						tokens were writes. Only responses with a recorded time are counted.
+					</p>
+					<TableScroller name="Response latency by cache behaviour">
+						<table
+							aria-label="Response latency by cache behaviour"
+							style={{ width: "100%", borderCollapse: "collapse" }}
+						>
+							<thead>
+								<tr>
+									{CACHE_COLUMNS.map((title, i) => (
+										<th
+											key={title}
+											style={{ ...TH, textAlign: i === 0 ? "left" : "right" }}
+										>
+											{title}
+										</th>
+									))}
+								</tr>
+							</thead>
+							<tbody>
+								{byCacheBehavior.map((entry) => (
+									<tr key={entry.behavior}>
+										<td style={{ ...TD, textAlign: "left" }}>
+											{CACHE_LABELS[entry.behavior]}
 										</td>
 										<td style={TD}>{formatInt(entry.responses)}</td>
 										<td style={TD}>{formatDuration(entry.p50)}</td>

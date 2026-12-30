@@ -561,6 +561,30 @@ describe("price overrides: the rate card a row carries (myusage-gow.51)", () => 
 		});
 	});
 
+	it("names the table key when the only rate still coming from the table is its 1-hour cache-write rate", async () => {
+		const cacheDir = await newCacheDir();
+		await writeOverrides(cacheDir, {
+			[SONNET_KEY]: { input: 1, output: 2, cacheRead: 0.1 },
+		});
+		const [row] = await price([usageRow()], {
+			cacheDir,
+			fetch: fakeFetch({
+				"claude-sonnet-4-5": {
+					litellm_provider: "anthropic",
+					input_cost_per_token: 3e-6,
+					output_cost_per_token: 1.5e-5,
+					cache_creation_input_token_cost_above_1hr: 6e-6,
+				},
+			}),
+			warn: vi.fn(),
+		});
+		expect(row?.rateCard).toMatchObject({
+			rates: { cacheWrite: null, cacheWrite1h: 6 },
+			tableKey: "claude-sonnet-4-5",
+			overridden: true,
+		});
+	});
+
 	it("an override that gives one rate shows it over the table entry's, and names the key the rest came from", async () => {
 		const card = await cardOf(usageRow(), { [SONNET_KEY]: { output: 20 } });
 		expect(card).toMatchObject({

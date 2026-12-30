@@ -56,6 +56,7 @@ const TABLE_RATES = [
 	"output",
 	"cacheRead",
 	"cacheWrite",
+	"cacheWrite1h",
 	"reasoning",
 ] as const;
 type TableRate = (typeof TABLE_RATES)[number];

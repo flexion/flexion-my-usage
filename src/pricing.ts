@@ -128,6 +128,9 @@ function count(tokens: number): number {
 /**
  * How many of a row's cache-write tokens were written to the 1-hour cache: its count, never above
  * the cache-write total. Zero for a row that has none, which is every Codex and opencode row.
+ * The Claude Code reader already caps its count (the contract in sources/types.ts); this cap is on
+ * purpose too, the same guard `count` gives the other buckets, so that the cost here and the cost
+ * parts the page draws from the aggregated counts cannot disagree whatever a source hands over.
  */
 export function cacheWrite1hOf(tokens: NormalizedUsageRow["tokens"]): number {
 	return Math.min(count(tokens.cacheWrite1h ?? 0), count(tokens.cacheWrite));

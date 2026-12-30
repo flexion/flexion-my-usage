@@ -102,7 +102,7 @@ function payload(
 	};
 }
 const onPage = (generation: number) =>
-	`1 of ${generation} databases could not be read - see terminal for details.`;
+	`1 of ${generation} usage file${generation === 1 ? "" : "s"} could not be read - see terminal for details.`;
 
 /** A check's answer: the newest usage per source, and how many databases failed of how many. */
 const reading = (
@@ -780,8 +780,9 @@ describe("App: live refresh", () => {
 // real one does.
 describe("App: live refresh of the unreadable-databases note", () => {
 	const NEWEST = { opencode: "2026-03-15T11:00:00.000Z" };
-	const NOTE = "1 of 2 databases could not be read - see terminal for details.";
-	const NOTE_PATTERN = /databases could not be read/;
+	const NOTE =
+		"1 of 2 usage files could not be read - see terminal for details.";
+	const NOTE_PATTERN = /usage files could not be read/;
 
 	function setupCounts(skipped: number, total: number) {
 		const fake = fakePollEnv();

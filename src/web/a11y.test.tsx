@@ -444,7 +444,7 @@ describe("live regions", () => {
 		resolve(FULL_PAYLOAD);
 		await screen.findByRole("region", { name: "Notional Cost" });
 		const note = screen.getByRole("status");
-		expect(note.textContent).toContain("1 of 3 databases could not be read");
+		expect(note.textContent).toContain("1 of 3 usage files could not be read");
 		expect(liveRegions(container)).toEqual([announcer(container), note]);
 		expect(announcer(container).textContent).toBe(
 			"Usage loaded: Last 30 days, all sources",

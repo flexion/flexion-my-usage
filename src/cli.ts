@@ -380,7 +380,7 @@ export async function runCli(
 		}
 		if (allFailed) {
 			deps.stderr(
-				"my-usage: every discovered database failed to read - nothing to show.\n",
+				"my-usage: every discovered usage file failed to read - nothing to show.\n",
 			);
 			return EXIT_FAILURE;
 		}
@@ -462,7 +462,7 @@ export async function runCli(
 				if (allFailedAgain) {
 					const reasons = failedReads(again).map((f) => errorMessage(f.error));
 					throw new Error(
-						`every discovered database failed to read: ${reasons.join("; ")}`,
+						`every discovered usage file failed to read: ${reasons.join("; ")}`,
 					);
 				}
 				snapshot = snapshotOf(again, await deps.priceAgain(again.rows));

@@ -573,7 +573,8 @@ export function ModelTableSection({
 						}}
 					>
 						<KpiCard
-							label="Invocations"
+							label="Responses"
+							name="Responses in By model"
 							value={formatInt(measureTotal(models, "responses"))}
 							sub={windowLabel}
 						/>

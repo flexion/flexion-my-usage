@@ -165,20 +165,31 @@ describe("ModelTableSection", () => {
 		);
 	});
 
-	it("shows the window's invocations and tokens as KPIs, summed over every model, priced or not", () => {
+	it("shows the window's responses and tokens as KPIs, summed over every model, priced or not", () => {
 		section(kpiModels());
-		const invocations = screen.getByRole("region", { name: "Invocations" });
-		expect(invocations.textContent).toContain("4,321");
-		expect(invocations.textContent).toContain(WINDOW);
+		const responses = screen.getByRole("region", {
+			name: "Responses in By model",
+		});
+		expect(responses.textContent).toContain("4,321");
+		expect(responses.textContent).toContain(WINDOW);
 		const tokens = screen.getByRole("region", { name: "Tokens" });
 		expect(tokens.textContent).toContain("3.46M");
 		expect(tokens.textContent).toContain(WINDOW);
 	});
 
-	it("separates thousands in the invocations KPI", () => {
+	it("names the figure Responses and calls nothing in the section Invocations", () => {
+		const { container } = section(kpiModels());
+		expect(
+			screen.getByRole("region", { name: "Responses in By model" }).textContent,
+		).toMatch(/^Responses/);
+		expect(container.textContent).not.toMatch(/invocations/i);
+		expect(screen.queryByRole("region", { name: "Invocations" })).toBeNull();
+	});
+
+	it("separates thousands in the responses KPI", () => {
 		section([row("claude-opus-4-1", 1, 10, 0, 1_234_567)]);
 		expect(
-			screen.getByRole("region", { name: "Invocations" }).textContent,
+			screen.getByRole("region", { name: "Responses in By model" }).textContent,
 		).toContain("1,234,567");
 	});
 
@@ -271,7 +282,8 @@ describe("ModelTableSection", () => {
 		for (const measure of ["Cost", "Tokens", "Responses"] as const) {
 			rankBy(measure);
 			expect(
-				screen.getByRole("region", { name: "Invocations" }).textContent,
+				screen.getByRole("region", { name: "Responses in By model" })
+					.textContent,
 			).toContain("4,321");
 			expect(
 				screen.getByRole("region", { name: "Tokens" }).textContent,
@@ -609,7 +621,9 @@ describe("ModelTableSection", () => {
 		expect(screen.getByText("No usage recorded in this window.")).toBeTruthy();
 		expect(screen.queryByRole("table")).toBeNull();
 		expect(screen.queryByRole("group", { name: "Rank by" })).toBeNull();
-		expect(screen.queryByRole("region", { name: "Invocations" })).toBeNull();
+		expect(
+			screen.queryByRole("region", { name: "Responses in By model" }),
+		).toBeNull();
 	});
 });
 

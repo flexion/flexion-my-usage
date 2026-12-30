@@ -165,13 +165,6 @@ describe("SessionsSection", () => {
 		);
 	});
 
-	it("labels a project folder named worktrees outside .claude as before", () => {
-		renderSection([
-			session("ses_n", { project: "/home/me/notes/worktrees/x" }),
-		]);
-		expect(cells(bodyRows()[0] as HTMLElement)[2]).toBe("worktrees/x");
-	});
-
 	it("says there is nothing to show when the window has no sessions", () => {
 		renderSection([]);
 		expect(screen.queryByRole("table")).toBeNull();

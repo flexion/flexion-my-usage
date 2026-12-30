@@ -37,6 +37,9 @@ describe("projectLabel", () => {
 		["C:\\code\\app\\.claude\\worktrees\\fix-1", "code/app"],
 		["C:\\code\\app\\.claude\\worktrees\\fix-1\\src", "code/app"],
 		["/app/.claude/worktrees/x", "app"],
+		["/home/me/code/app/.claude/worktrees/a/.claude/worktrees/b", "code/app"],
+		["C:\\code\\app\\.claude/worktrees/x", "code/app"],
+		["C:\\code/app/.claude\\worktrees\\x", "code/app"],
 	])(
 		"labels the Claude Code worktree folder %s as its repository, %s",
 		(path, label) => {
@@ -49,6 +52,10 @@ describe("projectLabel", () => {
 		["/home/me/code/app/worktrees/x", "worktrees/x"],
 		["/home/me/.claude/notes/worktrees/x", "worktrees/x"],
 		["/.claude/worktrees/x", "worktrees/x"],
+		["/home/me/code/app/my.claude/worktrees/x", "worktrees/x"],
+		["/home/me/code/app/.claude/worktrees-old/x", "worktrees-old/x"],
+		["/home/me/code/app/.claude/worktrees", ".claude/worktrees"],
+		["/home/me/code/app/.claude/worktrees/", ".claude/worktrees"],
 	])(
 		"labels %s as before, since it is no worktree under a repository: %s",
 		(path, label) => {
@@ -285,7 +292,7 @@ describe("projectRows, worktrees", () => {
 		});
 	});
 
-	it("files worktrees under a repository that has no row of its own", () => {
+	it("merges the worktrees of repositories that share a label across separators", () => {
 		const [row, ...rest] = projectRows([
 			total("/home/me/code/app/.claude/worktrees/a", 2),
 			total("C:\\work\\code\\app\\.claude\\worktrees\\b", 1),

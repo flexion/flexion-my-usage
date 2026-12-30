@@ -429,14 +429,24 @@ describe("ModelTableSection", () => {
 		expect(document.activeElement).toBe(toggle);
 	});
 
-	it("unrecognised models fold under an Other family that expands to the per-model rows", () => {
+	it("unrelated non-Claude models are plain rows of their own, never folded together", () => {
 		section([row("mystery-a", 2, 7, 0, 4), row("mystery-b", 1, 3, 0, 1)]);
-		expect(table()[1]).toEqual(["Other", "5", "10", "$3.00", "100.0%"]);
-		fireEvent.click(familyButton("Other"));
 		expect(table().slice(1)).toEqual([
-			["Other", "5", "10", "$3.00", "100.0%"],
 			["mystery-a", "4", "7", "$2.00", "66.7%"],
 			["mystery-b", "1", "3", "$1.00", "33.3%"],
+		]);
+		expect(shows("Other")).toBe(false);
+		expect(screen.queryByRole("button", { name: /^Other$/ })).toBeNull();
+	});
+
+	it("dated versions of one non-Claude model fold under a family named by its id, which expands to the per-model rows", () => {
+		section([row("gpt-5", 2, 7, 0, 4), row("gpt-5-2025-08-07", 1, 3, 0, 1)]);
+		expect(table()[1]).toEqual(["gpt-5", "5", "10", "$3.00", "100.0%"]);
+		fireEvent.click(familyButton("gpt-5"));
+		expect(table().slice(1)).toEqual([
+			["gpt-5", "5", "10", "$3.00", "100.0%"],
+			["gpt-5", "4", "7", "$2.00", "66.7%"],
+			["gpt-5-2025-08-07", "1", "3", "$1.00", "33.3%"],
 		]);
 	});
 
@@ -1564,7 +1574,7 @@ describe("the model drawer's Find a model search", () => {
 		expect(bodyLabels()).toEqual([OPUS, HAIKU, FAMILY]);
 	});
 
-	it("finds a model of Other, which the table folds with the rest of the non-Claude models", () => {
+	it("finds a non-Claude model by its own name, and nothing answers to Other", () => {
 		const window = [
 			bucket("2026-09-01", [
 				totals("claude-opus-4-1", [3, 30, 1]),
@@ -1575,7 +1585,7 @@ describe("the model drawer's Find a model search", () => {
 		sectionOf(window);
 		openModel("claude-opus-4-1");
 		type("other");
-		expect(matches()).toEqual(["Other"]);
+		expect(matches()).toEqual([]);
 		type("qwen");
 		expect(matches()).toEqual(["qwen-3"]);
 		press("qwen-3");
@@ -2019,6 +2029,159 @@ describe("the cost mix", () => {
 
 	it("has no accessibility violations with the legend and the bars on show", async () => {
 		const { container } = withMix([A, B]);
+		await expectNoAxeViolations(container);
+	});
+});
+
+// Non-Claude models (myusage-gow.67): each is its own family, named by its id with a trailing date
+// or version marker removed, so dated versions of one model share a row and unrelated models never
+// do. A family of one is a plain row, and nothing is called "Other".
+describe("ModelTableSection: non-Claude families", () => {
+	const GPT5 = "gpt-5";
+	const CODEX = "gpt-5-codex";
+	const DATED = "gpt-5-2025-08-07";
+	const GEMINI = "gemini-2.5-pro";
+	const SONNET = "claude-sonnet-4-5";
+
+	// gpt-5-codex $9, gpt-5 $5 and gpt-5-2025-08-07 $1 (gpt-5 family $6), gemini $3, sonnet $2.
+	const window = () => [
+		bucket("2026-09-01", [
+			totals(CODEX, [9, 900, 3]),
+			totals(GPT5, [5, 500, 2]),
+			totals(DATED, [1, 100, 1]),
+			totals(GEMINI, [3, 300, 4]),
+			totals(SONNET, [2, 200, 5]),
+		]),
+	];
+
+	const sectionOf = (days: DayBucket[], previous: PreviousModelTotals[] = []) =>
+		render(
+			<ModelTableSection
+				days={days}
+				models={rankModels(days)}
+				rates={[]}
+				pricedTokens={[]}
+				labelFor={modelLabeler(days)}
+				windowLabel="Last 5 days"
+				previous={previous}
+				previousDays={5}
+			/>,
+		);
+	const dialogs = () =>
+		screen.queryAllByRole("dialog").map((d) => d.getAttribute("aria-label"));
+	const openModel = (name: string) =>
+		fireEvent.click(
+			screen.getByRole("button", { name: `${name}, show model details` }),
+		);
+	const drawerHeading = () =>
+		within(screen.getByRole("dialog")).getByRole("heading", { level: 3 })
+			.textContent;
+	const earlier = (
+		model: string,
+		notionalCost: number,
+	): PreviousModelTotals => ({
+		provider: "p",
+		model,
+		notionalCost,
+		tokens: 0,
+		responses: 1,
+	});
+
+	it("would fail if faked: gpt-5 and its dated version share one collapsed row, gpt-5-codex and gemini stay plain, Claude is unchanged", () => {
+		sectionOf(window());
+		expect(table().slice(1)).toEqual([
+			[CODEX, "3", "900", "$9.00", expect.any(String)],
+			[GPT5, "3", "600", "$6.00", expect.any(String)],
+			[GEMINI, "4", "300", "$3.00", expect.any(String)],
+			[SONNET, "5", "200", "$2.00", expect.any(String)],
+		]);
+		// Only the family row has a toggle; the plain rows have none.
+		expect(familyButton(GPT5).getAttribute("aria-expanded")).toBe("false");
+		expect(
+			screen.queryByRole("button", { name: new RegExp(`^${CODEX}$`) }),
+		).toBeNull();
+		expect(
+			screen.queryByRole("button", { name: new RegExp(`^${GEMINI}$`) }),
+		).toBeNull();
+		expect(shows("Other")).toBe(false);
+	});
+
+	it("expanding the gpt-5 family lists its two versions, and not gpt-5-codex", () => {
+		sectionOf(window());
+		fireEvent.click(familyButton(GPT5));
+		expect(bodyLabels()).toEqual([CODEX, GPT5, GPT5, DATED, GEMINI, SONNET]);
+		expect(table().slice(3, 5)).toEqual([
+			[GPT5, "2", "500", "$5.00", expect.any(String)],
+			[DATED, "1", "100", "$1.00", expect.any(String)],
+		]);
+	});
+
+	it("the family's drawer is titled by its id with the summed totals and lists the two versions, never Other", () => {
+		sectionOf(window());
+		openModel(GPT5);
+		expect(dialogs()).toEqual([`Model ${GPT5}`]);
+		expect(drawerHeading()).toBe(`${GPT5} - $6.00, 600 tokens, 3 responses`);
+		expect(
+			within(screen.getByRole("list", { name: "Versions" }))
+				.getAllByRole("listitem")
+				.map((item) => item.textContent),
+		).toEqual([expect.stringContaining(GPT5), expect.stringContaining(DATED)]);
+		expect(dialogs().join(" ")).not.toContain("Other");
+		expect(drawerHeading()).not.toContain("Other");
+	});
+
+	it("the drawer's search finds the family by its id, ahead of its versions, in the table's order, and nothing by 'other'", () => {
+		sectionOf(window());
+		openModel(SONNET);
+		const field = within(screen.getByRole("dialog")).getByLabelText(
+			"Find a model",
+		) as HTMLInputElement;
+		const matches = () => {
+			const list = within(screen.getByRole("dialog")).queryByRole("list", {
+				name: "Matching models",
+			});
+			return list
+				? within(list)
+						.getAllByRole("button")
+						.map((b) => b.textContent)
+				: [];
+		};
+		fireEvent.change(field, { target: { value: "gpt 5" } });
+		expect(matches()).toEqual([CODEX, GPT5, GPT5, DATED]);
+		fireEvent.change(field, { target: { value: "other" } });
+		expect(matches()).toEqual([]);
+		fireEvent.change(field, { target: { value: "gemini" } });
+		expect(matches()).toEqual([GEMINI]);
+	});
+
+	it("'vs previous' compares a non-Claude family with the same family before, a version the window no longer lists included", () => {
+		// Now gpt-5 family is $6 (5 + 1). Before: gpt-5 $2 and a dated version this window lacks, $4.
+		sectionOf(
+			[
+				bucket("2026-09-01", [
+					totals(GPT5, [5, 500, 2]),
+					totals(DATED, [1, 100, 1]),
+					totals(CODEX, [9, 900, 3]),
+				]),
+			],
+			[earlier(GPT5, 2), earlier("gpt-5-20250806", 4), earlier(CODEX, 3)],
+		);
+		const changes = () =>
+			Object.fromEntries(
+				allCells()
+					.slice(1)
+					.map((cells) => [cells[0], cells[5]]),
+			);
+		expect(changes()).toEqual({
+			[CODEX]: "▲ 200%",
+			[GPT5]: "● flat",
+		});
+	});
+
+	it("leaves axe nothing to report with these rows on show, collapsed and expanded", async () => {
+		const { container } = sectionOf(window());
+		await expectNoAxeViolations(container);
+		fireEvent.click(familyButton(GPT5));
 		await expectNoAxeViolations(container);
 	});
 });

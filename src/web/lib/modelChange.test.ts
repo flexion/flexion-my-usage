@@ -48,6 +48,9 @@ describe("previousOfFamily", () => {
 		),
 		usedBefore("anthropic", "claude-opus-4-5", 100, 1000, 10),
 		usedBefore("openai", "gpt-5", 9, 90, 3),
+		usedBefore("openai", "gpt-5-2025-08-07", 4, 40, 2),
+		usedBefore("openai", "gpt-5-codex", 50, 500, 5),
+		usedBefore("google", "gemini-2.5-pro", 6, 60, 1),
 	];
 
 	it("sums every version of the family the previous window used, whichever provider", () => {
@@ -58,12 +61,35 @@ describe("previousOfFamily", () => {
 		});
 	});
 
-	it("sums the models no family claims under Other", () => {
-		expect(previousOfFamily(previous, "Other")).toEqual({
-			notionalCost: 9,
-			tokens: 90,
-			responses: 3,
+	it("sums a non-Claude family's versions, the dated ones included, and no other model", () => {
+		expect(previousOfFamily(previous, "gpt-5")).toEqual({
+			notionalCost: 13,
+			tokens: 130,
+			responses: 5,
 		});
+		expect(previousOfFamily(previous, "gpt-5-codex")).toEqual({
+			notionalCost: 50,
+			tokens: 500,
+			responses: 5,
+		});
+		expect(previousOfFamily(previous, "gemini-2.5-pro")).toEqual({
+			notionalCost: 6,
+			tokens: 60,
+			responses: 1,
+		});
+	});
+
+	it("finds a version the window no longer lists under its family's name", () => {
+		expect(
+			previousOfFamily(
+				[usedBefore("openai", "gpt-5-2025-08-07", 4, 40, 2)],
+				"gpt-5",
+			),
+		).toEqual({ notionalCost: 4, tokens: 40, responses: 2 });
+	});
+
+	it("has no family called Other, whatever the previous window used", () => {
+		expect(previousOfFamily(previous, "Other")).toEqual(NOTHING);
 	});
 
 	it("is nothing for a family the previous window did not use", () => {

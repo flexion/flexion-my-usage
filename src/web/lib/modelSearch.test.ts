@@ -24,7 +24,7 @@ function row(
 /** The bare model id, as the By Model table labels a model no other provider shares. */
 const bare = (key: string) => key.replace(/^[^/]+\//, "");
 
-/** Opus (two versions) $8, Sonnet (two) $3.50, and a gpt-5.1 alone in Other, $1: in this order. */
+/** Opus (two versions) $8, Sonnet (two) $3.50, and a gpt-5.1 alone, $1: in this order. */
 const catalog = () => [
 	row("anthropic", "claude-opus-4-8", 5, 500),
 	row("anthropic", "claude-opus-4-7", 3, 300),
@@ -218,20 +218,36 @@ describe("findModels", () => {
 		});
 
 		it("is not a family when it has one model: the table shows that model as a plain row", () => {
-			// Claude Opus has one version here, and Other has gpt-5.1 alone.
+			// Claude Opus has one version here, and gpt-5.1 is alone in its family.
 			const rows = [row("p", "claude-opus-4-8", 2), row("p", "gpt-5.1", 1)];
 			expect(find("opus", rows).map((m) => [m.id, m.kind])).toEqual([
 				["p/claude-opus-4-8", "model"],
 			]);
 			expect(find("other", rows)).toEqual([]);
+			expect(find("gpt", rows).map((m) => [m.id, m.kind])).toEqual([
+				["p/gpt-5.1", "model"],
+			]);
 			expect(find("claude", rows).map((m) => m.kind)).toEqual(["model"]);
 		});
 
-		it("is a family in Other when several models that are not Claude share it", () => {
+		it("is found by a non-Claude family's own id when it has several versions", () => {
+			const rows = [
+				row("openai", "gpt-5", 3),
+				row("openai", "gpt-5-2025-08-07", 2),
+				row("openai", "gpt-5-codex", 1),
+			];
+			expect(find("gpt 5", rows).map((m) => [m.id, m.kind])).toEqual([
+				["gpt-5", "family"],
+				["openai/gpt-5", "model"],
+				["openai/gpt-5-2025-08-07", "model"],
+				["openai/gpt-5-codex", "model"],
+			]);
+			expect(ids("2025", rows)).toEqual(["openai/gpt-5-2025-08-07"]);
+		});
+
+		it("is never found as Other: models that are not Claude each answer to their own name", () => {
 			const rows = [row("openai", "gpt-5.1", 2), row("local", "qwen-3", 1)];
-			// Its versions are listed only for the words they match themselves.
-			expect(ids("other", rows)).toEqual(["Other"]);
-			expect(ids("other qwen", rows)).toEqual([]);
+			expect(ids("other", rows)).toEqual([]);
 			expect(ids("qwen", rows)).toEqual(["local/qwen-3"]);
 		});
 	});

@@ -52,11 +52,67 @@ describe("familyOf", () => {
 		expect(familyOf("claude-3-5-fable")).toBe("Claude Fable");
 	});
 
-	it("puts anything that isn't a Claude id in Other, by design", () => {
-		expect(familyOf("mystery-model")).toBe("Other");
-		expect(familyOf("gpt-5")).toBe("Other");
-		expect(familyOf("gemini-flash-latest")).toBe("Other");
-		expect(familyOf("grok-4")).toBe("Other");
+	it("names a non-Claude model by its own id", () => {
+		expect(familyOf("gpt-5")).toBe("gpt-5");
+		expect(familyOf("gpt-5-codex")).toBe("gpt-5-codex");
+		expect(familyOf("gpt-5.1")).toBe("gpt-5.1");
+		expect(familyOf("o3")).toBe("o3");
+		expect(familyOf("grok-code-fast-1")).toBe("grok-code-fast-1");
+		expect(familyOf("codex-auto-review")).toBe("codex-auto-review");
+		expect(familyOf("mystery-model")).toBe("mystery-model");
+	});
+
+	it("shares one family between a non-Claude model and its dated versions", () => {
+		expect(familyOf("gpt-5-2025-08-07")).toBe("gpt-5");
+		expect(familyOf("gpt-5-20250806")).toBe("gpt-5");
+		expect(familyOf("gemini-2.5-pro-preview-05-06")).toBe("gemini-2.5-pro");
+		expect(familyOf("gemini-2.5-pro")).toBe("gemini-2.5-pro");
+	});
+
+	it("strips a trailing -preview, -latest, @date or -v1:0 marker", () => {
+		expect(familyOf("gemini-2.5-pro-preview")).toBe("gemini-2.5-pro");
+		expect(familyOf("gemini-flash-latest")).toBe("gemini-flash");
+		expect(familyOf("mistral-large@20250929")).toBe("mistral-large");
+		expect(familyOf("amazon-nova-pro-v1:0")).toBe("amazon-nova-pro");
+	});
+
+	it("reads a non-Claude model after any gateway path", () => {
+		expect(familyOf("openai/gpt-5")).toBe("gpt-5");
+		expect(familyOf("openrouter/openai/gpt-5-2025-08-07")).toBe("gpt-5");
+		expect(familyOf("google/gemini-2.5-pro-preview-05-06")).toBe(
+			"gemini-2.5-pro",
+		);
+	});
+
+	it("keeps unrelated non-Claude models in families of their own", () => {
+		const ids = [
+			"gpt-5",
+			"gpt-5-codex",
+			"gpt-5.1",
+			"gpt-4o",
+			"o3",
+			"o3-mini",
+			"gemini-2.5-pro",
+			"gemini-2.5-flash",
+			"grok-4",
+			"grok-code-fast-1",
+			"codex-auto-review",
+		];
+		expect(new Set(ids.map(familyOf)).size).toBe(ids.length);
+	});
+
+	it("never names a family Other", () => {
+		for (const id of [
+			"mystery-model",
+			"gpt-5",
+			"o3",
+			"gemini-flash-latest",
+			"grok-4",
+			"openai/gpt-5",
+			"claude-sonnet-4-5",
+			"unknown",
+		])
+			expect(familyOf(id)).not.toBe("Other");
 	});
 });
 
@@ -175,30 +231,48 @@ describe("groupModelFamilies", () => {
 		]);
 	});
 
-	it("collects unrecognised models into one Other family, apart from known ones", () => {
+	it("puts dated versions of one non-Claude model in one family, apart from every other model", () => {
 		const families = group([
 			row("p", "claude-sonnet-4-5", 4, 1),
-			row("p", "mystery-a", 0, 7, 7),
-			row("p", "mystery-b", 1, 3),
+			row("p", "gpt-5", 3, 7, 7),
+			row("p", "gpt-5-2025-08-07", 1, 3),
+			row("p", "gpt-5-codex", 2, 5),
+			row("p", "mystery", 0, 2, 2),
 		]);
-		expect(families.map((f) => f.name)).toEqual(["Claude Sonnet", "Other"]);
-		const other = families[1];
-		expect(other?.models.map((m) => m.model)).toEqual([
-			"mystery-a",
-			"mystery-b",
+		// gpt-5 ties Claude Sonnet on cost ($4) and wins on tokens (10 against 1).
+		expect(families.map((f) => f.name)).toEqual([
+			"gpt-5",
+			"Claude Sonnet",
+			"gpt-5-codex",
+			"mystery",
 		]);
-		expect(other?.tokens).toBe(10);
-		expect(other?.unpricedTokens).toBe(7);
+		const gpt5 = families.find((f) => f.name === "gpt-5");
+		expect(gpt5?.models.map((m) => m.model)).toEqual([
+			"gpt-5",
+			"gpt-5-2025-08-07",
+		]);
+		expect(gpt5?.tokens).toBe(10);
+		expect(gpt5?.unpricedTokens).toBe(7);
+		expect(families.map((f) => f.name)).not.toContain("Other");
 	});
 
-	it("ranks Other by cost like any family, so it can lead", () => {
+	it("keeps a lone non-Claude model a family of one, named by its id", () => {
+		const [family, ...rest] = group([row("p", "gpt-5-codex", 2, 5)]);
+		expect(rest).toEqual([]);
+		expect(family?.name).toBe("gpt-5-codex");
+		expect(family?.models).toHaveLength(1);
+	});
+
+	it("ranks a non-Claude family by its summed cost like any family, so it can lead", () => {
 		const families = group([
 			row("p", "claude-sonnet-4-5", 2, 1),
 			row("p", "gpt-5", 3, 1),
-			row("p", "grok-4", 2, 1),
+			row("p", "gpt-5-2025-08-07", 2, 1),
+			row("p", "grok-4", 4, 1),
 		]);
 		expect(families.map((f) => [f.name, f.notionalCost])).toEqual([
-			["Other", 5],
+			["gpt-5", 5],
+			["grok-4", 4],
 			["Claude Sonnet", 2],
 		]);
 	});

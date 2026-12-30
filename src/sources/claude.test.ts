@@ -1,4 +1,4 @@
-import { mkdir, readdir, writeFile } from "node:fs/promises";
+import { mkdir, readdir, stat, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -1433,6 +1433,10 @@ describe("claudeSource through runCli: one response in two transcripts", () => {
 			loadAssets: async () => FILES,
 			discover: combined.discover,
 			read: combined.read,
+			stat: async (handle) => {
+				const { size, mtimeMs } = await stat(handle.path);
+				return { size, mtimeMs };
+			},
 			now: () => new Date(),
 			price: async (rows) => {
 				scanned = rows.length;

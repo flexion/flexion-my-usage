@@ -306,6 +306,11 @@ export const FULL_PAYLOAD: UsagePayload = {
 	sources: ["claude", "opencode"],
 	planMonthlyPrice: 20,
 	skipped: { skipped: 1, total: 3 },
+	reading: {
+		newest: { claude: "2026-09-23T14:00:00.000Z" },
+		skipped: 1,
+		total: 3,
+	},
 };
 
 /**

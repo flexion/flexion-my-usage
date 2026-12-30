@@ -187,6 +187,7 @@ const PAYLOAD: UsagePayload = {
 	sources: [],
 	planMonthlyPrice: null,
 	skipped: { skipped: 0, total: 1 },
+	reading: { newest: {}, skipped: 0, total: 1 },
 };
 
 describe("App", () => {
@@ -1490,6 +1491,7 @@ function payloadFor(window: WindowSelection, cost: number): UsagePayload {
 		sources: [],
 		planMonthlyPrice: null,
 		skipped: { skipped: 0, total: 1 },
+		reading: { newest: {}, skipped: 0, total: 1 },
 	};
 }
 
@@ -2052,8 +2054,11 @@ describe("App: hiding outlier days on the Efficiency chart", () => {
 			skipped: 0,
 			total: 1,
 		};
-		const load = vi.fn(async (window: WindowSelection, source: string | null) =>
-			outlierPayload(window, source, generation === 1 ? 200_000 : 250_000),
+		const load = vi.fn(
+			async (window: WindowSelection, source: string | null) => ({
+				...outlierPayload(window, source, generation === 1 ? 200_000 : 250_000),
+				reading: { ...version },
+			}),
 		);
 		render(
 			<App

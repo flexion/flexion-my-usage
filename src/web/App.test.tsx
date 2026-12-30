@@ -2079,6 +2079,210 @@ describe("App: hiding outlier days on the Efficiency chart", () => {
 	});
 });
 
+// By Model's Rank by and the Distribution measure are kept in the address (myusage-gow.73), beside
+// the window and the source. Body swaps the dashboard for a loading skeleton at every window or
+// source pick, which unmounts both sections, so a choice held in the sections would go back to Cost.
+describe("App: the By Model rank and the Distribution measure", () => {
+	/** Two models the two measures rank oppositely: alpha leads on cost, beta on tokens. */
+	function twoModels(
+		window: WindowSelection,
+		source: string | null,
+	): UsagePayload {
+		const base = payloadForSource(window, source);
+		const [first] = base.days as [DayBucket];
+		const model = (name: string, cost: number, tokens: number) => ({
+			provider: "p",
+			model: name,
+			notionalCost: cost,
+			tokens,
+			unpricedTokens: 0,
+			responses: 1,
+		});
+		return {
+			...base,
+			days: [
+				{
+					...first,
+					byModel: {
+						"p/alpha": model("alpha", 9, 100),
+						"p/beta": model("beta", 1, 300),
+					},
+					notionalCost: 10,
+					tokens: 400,
+				},
+			],
+		};
+	}
+	const load = async (window: WindowSelection, source: string | null) =>
+		twoModels(window, source);
+
+	const inGroup = (group: string, name: string) =>
+		within(screen.getByRole("group", { name })).getByRole("button", {
+			name: group,
+		});
+	const rankPressed = (name: string) =>
+		inGroup(name, "Rank by").getAttribute("aria-pressed");
+	const distPressed = (name: string) =>
+		inGroup(name, "Distribution measure").getAttribute("aria-pressed");
+	/** The By Model table's models, top row first. */
+	const ranked = () =>
+		within(
+			within(screen.getByRole("region", { name: "By model" })).getAllByRole(
+				"table",
+			)[0] as HTMLElement,
+		)
+			.getAllByRole("row")
+			.slice(1)
+			.map((r) => /^[a-z]+/.exec(r.textContent ?? "")?.[0]);
+	const ready = () => screen.findByRole("region", { name: "By model" });
+
+	it("starts on the rank and measure the URL names, so a reload keeps them", async () => {
+		window.history.replaceState(
+			null,
+			"",
+			"/?window=7d&rank=tokens&dist=tokens",
+		);
+		render(<App loadDay={neverLoadDay} save={noSave} load={load} />);
+		await ready();
+		expect(rankPressed("Tokens")).toBe("true");
+		expect(rankPressed("Cost")).toBe("false");
+		expect(distPressed("Tokens")).toBe("true");
+		expect(distPressed("Cost")).toBe("false");
+		expect(ranked()).toEqual(["beta", "alpha"]);
+	});
+
+	it("keeps Rank by Tokens when the 7 days window is picked: still ranked by tokens once it has loaded, and both parameters in the address", async () => {
+		render(<App loadDay={neverLoadDay} save={noSave} load={load} />);
+		await ready();
+		expect(ranked()).toEqual(["alpha", "beta"]);
+		fireEvent.click(inGroup("Tokens", "Rank by"));
+		expect(ranked()).toEqual(["beta", "alpha"]);
+		fireEvent.click(screen.getByRole("button", { name: "7 days" }));
+		expect(await screen.findByLabelText("Loading usage")).toBeTruthy();
+		await ready();
+		expect(rankPressed("Tokens")).toBe("true");
+		expect(ranked()).toEqual(["beta", "alpha"]);
+		expect(window.location.search).toContain("rank=tokens");
+		expect(window.location.search).toContain("window=7d");
+	});
+
+	it("keeps the Distribution measure when a window or a source is picked", async () => {
+		render(<App loadDay={neverLoadDay} save={noSave} load={load} />);
+		await ready();
+		fireEvent.click(inGroup("Tokens", "Distribution measure"));
+		fireEvent.click(screen.getByRole("button", { name: "90 days" }));
+		await ready();
+		expect(distPressed("Tokens")).toBe("true");
+		expect(rankPressed("Cost")).toBe("true");
+		fireEvent.click(await screen.findByRole("button", { name: "Claude Code" }));
+		await ready();
+		expect(distPressed("Tokens")).toBe("true");
+		expect(new URLSearchParams(window.location.search).get("dist")).toBe(
+			"tokens",
+		);
+		expect(new URLSearchParams(window.location.search).get("source")).toBe(
+			"claude",
+		);
+	});
+
+	it("keeps the rank when a source is picked", async () => {
+		render(<App loadDay={neverLoadDay} save={noSave} load={load} />);
+		await ready();
+		fireEvent.click(inGroup("Responses", "Rank by"));
+		fireEvent.click(await screen.findByRole("button", { name: "Codex" }));
+		await ready();
+		expect(rankPressed("Responses")).toBe("true");
+		expect(window.location.search).toContain("rank=responses");
+		expect(window.location.search).toContain("source=codex");
+	});
+
+	it("a toggle replaces the history entry, so a window pick then Back returns to the entry that holds the rank", async () => {
+		render(<App loadDay={neverLoadDay} save={noSave} load={load} />);
+		await ready();
+		const entries = window.history.length;
+		fireEvent.click(inGroup("Tokens", "Rank by"));
+		fireEvent.click(inGroup("Tokens", "Distribution measure"));
+		expect(window.history.length).toBe(entries);
+		fireEvent.click(screen.getByRole("button", { name: "7 days" }));
+		await ready();
+		expect(window.history.length).toBe(entries + 1);
+		await act(async () => {
+			window.history.back();
+		});
+		await waitFor(() => expect(pressed("30 days")).toBe("true"));
+		await ready();
+		expect(rankPressed("Tokens")).toBe("true");
+		expect(distPressed("Tokens")).toBe("true");
+		expect(window.location.search).toBe("?rank=tokens&dist=tokens");
+		await act(async () => {
+			window.history.forward();
+		});
+		await waitFor(() => expect(pressed("7 days")).toBe("true"));
+		await ready();
+		expect(rankPressed("Tokens")).toBe("true");
+		expect(window.location.search).toBe("?rank=tokens&dist=tokens&window=7d");
+	});
+
+	it("keeps both choices through a live refresh, whose new payload arrives ranked by the choice", async () => {
+		const fake = fakePollEnv();
+		let generation = 1;
+		let version: UsageVersion = {
+			newest: { claude: "t1" },
+			skipped: 0,
+			total: 1,
+		};
+		// The refreshed payload holds a third model: the most tokens, the least cost.
+		const refreshing = async (
+			window: WindowSelection,
+			source: string | null,
+		) => {
+			const base = twoModels(window, source);
+			if (generation === 1) return base;
+			const [first] = base.days as [DayBucket];
+			return {
+				...base,
+				days: [
+					{
+						...first,
+						byModel: {
+							...first.byModel,
+							"p/gamma": {
+								provider: "p",
+								model: "gamma",
+								notionalCost: 0.5,
+								tokens: 900,
+								unpricedTokens: 0,
+								responses: 1,
+							},
+						},
+					},
+				],
+			};
+		};
+		render(
+			<App
+				loadDay={neverLoadDay}
+				save={noSave}
+				load={refreshing}
+				live={{ loadVersion: async () => ({ ...version }), env: fake.env }}
+			/>,
+		);
+		await ready();
+		fireEvent.click(inGroup("Tokens", "Rank by"));
+		fireEvent.click(inGroup("Tokens", "Distribution measure"));
+		expect(ranked()).toEqual(["beta", "alpha"]);
+		await act(async () => {});
+		generation = 2;
+		version = { newest: { claude: "t2" }, skipped: 0, total: 1 };
+		await act(async () => {
+			fake.tick();
+		});
+		await waitFor(() => expect(ranked()).toEqual(["gamma", "beta", "alpha"]));
+		expect(rankPressed("Tokens")).toBe("true");
+		expect(distPressed("Tokens")).toBe("true");
+	});
+});
+
 describe("App: the source filter", () => {
 	it("offers All and each source present, in the page's order, with All selected by default", async () => {
 		const { requested, load } = sourceLoad();

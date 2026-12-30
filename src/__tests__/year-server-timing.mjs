@@ -31,6 +31,8 @@ await runCli([], {
 	nodeVersion: "26.13.0",
 	readPackageJson: async () => "{}",
 	discover: async () => [{ source: "opencode", path: "memory" }],
+	// Never asked: an opencode database is read at every look.
+	stat: async () => ({ size: 0, mtimeMs: 0 }),
 	// The same rows from every look, as the scan of an unchanged database gives them.
 	read: async () => [...rows],
 	price: async (read) => read,

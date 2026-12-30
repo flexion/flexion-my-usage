@@ -83,6 +83,15 @@ export interface SourceHandle {
 	path: string;
 }
 
+/**
+ * A session file's size in bytes and modification time in milliseconds: what a live-refresh look
+ * compares with the last look's to tell whether the file is worth reading again (myusage-gow.62).
+ */
+export interface FileStamp {
+	size: number;
+	mtimeMs: number;
+}
+
 /** A pluggable usage source (one per agent/tool). */
 export interface UsageSource {
 	readonly name: string;

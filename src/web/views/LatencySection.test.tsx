@@ -4,6 +4,7 @@ import {
 	fireEvent,
 	render,
 	screen,
+	waitFor,
 	within,
 } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
@@ -19,6 +20,7 @@ import {
 	SORTABLE_MODELS,
 	sortableLabel,
 } from "../lib/latency.fixtures.js";
+import { LATENCY_BUCKET_LABELS } from "../lib/latencyBuckets";
 import {
 	DESKTOP,
 	PHONE,
@@ -53,12 +55,24 @@ const source = (
 // The tiles are the subject of their own tests; the rest leave `overall` out, and get the one a
 // real payload carries: none when no model is listed, otherwise a pooled figure over their responses.
 const renderSection = (
-	latency: Omit<LatencyUsage, "overall"> & { overall?: OverallLatency | null },
+	latency: Omit<LatencyUsage, "overall" | "buckets"> & {
+		overall?: OverallLatency | null;
+		buckets?: number[];
+	},
 	labelFor: (key: string) => string = bareId,
 ) =>
 	render(
 		<LatencySection
 			latency={{
+				buckets: [
+					latency.byModel.reduce((n, m) => n + m.responses, 0),
+					0,
+					0,
+					0,
+					0,
+					0,
+					0,
+				],
 				overall:
 					latency.byModel.length === 0
 						? null
@@ -202,6 +216,8 @@ describe("LatencySection", () => {
 		expect(section().textContent).toContain("other: not reported");
 		expect(section().textContent).not.toContain("0 of 4");
 		expect(screen.queryByRole("table")).toBeNull();
+		expect(screen.queryByRole("img")).toBeNull();
+		expect(section().textContent).not.toContain("Response time distribution");
 		expect(section().textContent).not.toMatch(/\b0 (ms|s)\b|NaN|%/);
 	});
 
@@ -215,6 +231,107 @@ describe("LatencySection", () => {
 		expect(section().textContent).not.toContain("not reported");
 		expect(screen.queryByRole("table")).toBeNull();
 		expect(screen.queryByRole("region", { name: /^Overall p/ })).toBeNull();
+		expect(screen.queryByRole("img")).toBeNull();
+		expect(section().textContent).not.toContain("Response time distribution");
+	});
+
+	describe("response time distribution", () => {
+		const TITLE = "Response time distribution";
+		// The six edge durations 1,999 ms .. 80,000 ms, and two untimed responses.
+		const BUCKETS = [1, 2, 1, 0, 0, 1, 1];
+		const timedWindow = (buckets = BUCKETS) => ({
+			sources: [source("opencode", 8, 6), source("claude", 2, 0)],
+			byModel: [model({ model: "m", responses: 6 })],
+			buckets,
+		});
+		const chart = () =>
+			screen.getByRole("img", { name: new RegExp(`^${TITLE}`) });
+		const openTable = async () => {
+			const summary = screen.getByText(`${TITLE} data table`);
+			const details = summary.closest("details") as HTMLDetailsElement;
+			if (!details.open) fireEvent.click(summary);
+			await waitFor(() =>
+				expect(details.querySelector("table")).not.toBeNull(),
+			);
+			return [...details.querySelectorAll("tr")].map((row) =>
+				[...row.querySelectorAll("th, td")].map((cell) => cell.textContent),
+			);
+		};
+
+		it("is titled, with a summary of the timed responses and the fullest bucket as its accessible name", () => {
+			renderSection(timedWindow());
+			expect(within(section()).getByText(TITLE)).toBeTruthy();
+			expect(chart().getAttribute("aria-label")).toBe(
+				"Response time distribution: 6 timed responses, most in 2 to 5 s with 2 (33.3%). The data table below has every bucket.",
+			);
+		});
+
+		it("lists all seven buckets in order in the data table, with counts and shares, empty ones too", async () => {
+			renderSection(timedWindow());
+			expect(await openTable()).toEqual([
+				["Response time", "Responses", "Share"],
+				["Under 2 s", "1", "16.7%"],
+				["2 to 5 s", "2", "33.3%"],
+				["5 to 10 s", "1", "16.7%"],
+				["10 to 20 s", "0", "0.0%"],
+				["20 to 40 s", "0", "0.0%"],
+				["40 to 80 s", "1", "16.7%"],
+				["80 s and over", "1", "16.7%"],
+			]);
+		});
+
+		it("counts the timed responses, not the 8 responses of the window, and not equal-width bins", async () => {
+			renderSection(timedWindow());
+			const rows = (await openTable()).slice(1);
+			const counts = rows.map((row) => Number(row[1]));
+			expect(counts.reduce((a, b) => a + b, 0)).toBe(6);
+			// Equal-width bins from zero to the slowest response would put four of the six in one.
+			expect(Math.max(...counts)).toBe(2);
+			expect(chart().getAttribute("aria-label")).toContain("6 timed responses");
+		});
+
+		it("draws a bar for each bucket that has a response, labelled with its count, and a place for every bucket on the axis", () => {
+			const { container } = renderSection(timedWindow());
+			expect(
+				container.querySelectorAll(".recharts-bar-rectangle"),
+			).toHaveLength(5);
+			expect(
+				[
+					...container.querySelectorAll(
+						".recharts-xAxis-tick-labels .recharts-cartesian-axis-tick-value",
+					),
+				].map((tick) => tick.textContent),
+			).toEqual(LATENCY_BUCKET_LABELS);
+			expect(
+				[...container.querySelectorAll(".recharts-label-list text")].map(
+					(label) => label.textContent,
+				),
+			).toEqual(["1", "2", "1", "1", "1"]);
+		});
+
+		it("says 'response' for one timed response", () => {
+			renderSection(timedWindow([0, 0, 0, 0, 0, 0, 1]));
+			expect(chart().getAttribute("aria-label")).toContain(
+				"1 timed response, most in 80 s and over",
+			);
+		});
+
+		it("is not a keyboard stop of its own: nothing inside the drawing takes focus", () => {
+			renderSection(timedWindow());
+			const stops = [
+				...chart().querySelectorAll(
+					"a[href], button, input, select, textarea, [tabindex], [contenteditable]",
+				),
+			].filter((el) => Number(el.getAttribute("tabindex") ?? 0) >= 0);
+			expect(stops).toEqual([]);
+			expect(chart().getAttribute("tabindex")).toBeNull();
+		});
+
+		it("passes axe with its data table open", async () => {
+			const { container } = renderSection(timedWindow());
+			await openTable();
+			await expectNoAxeViolations(container);
+		});
 	});
 
 	describe("overall tiles", () => {
@@ -289,6 +406,7 @@ const SORTABLE: LatencyUsage = {
 	sources: [source("opencode", 210, 210)],
 	byModel: SORTABLE_MODELS,
 	overall: { responses: 210, p50: 500, p95: 2_000, p99: 9_000 },
+	buckets: [200, 10, 0, 0, 0, 0, 0],
 };
 const nameOf = sortableLabel;
 // The model id behind each label the table shows.

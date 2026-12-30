@@ -340,6 +340,27 @@ export interface OverallLatency {
 	p99: number;
 }
 
+/**
+ * The upper edges, in milliseconds, of the response time buckets (the hosted dashboard's): under
+ * 2 s, 2 to 5 s, 5 to 10 s, 10 to 20 s, 20 to 40 s and 40 to 80 s, then 80 s and over. Defined here
+ * so the server that counts and the page that labels share it.
+ */
+export const LATENCY_BUCKET_BOUNDS_MS = [
+	2_000, 5_000, 10_000, 20_000, 40_000, 80_000,
+];
+
+/** The bucket a response of `ms` milliseconds falls in: an edge belongs to the higher bucket. */
+export function latencyBucketIndex(ms: number): number {
+	let index = 0;
+	while (
+		index < LATENCY_BUCKET_BOUNDS_MS.length &&
+		ms >= (LATENCY_BUCKET_BOUNDS_MS[index] as number)
+	) {
+		index++;
+	}
+	return index;
+}
+
 /** The Response latency section's data for a window. */
 export interface LatencyUsage {
 	/** Every source with a response in the window, by name. */
@@ -348,6 +369,12 @@ export interface LatencyUsage {
 	byModel: ModelLatency[];
 	/** Over every timed response in the window; null when none has a recorded time. */
 	overall: OverallLatency | null;
+	/**
+	 * How many timed responses fall in each of the seven buckets of LATENCY_BUCKET_BOUNDS_MS, all
+	 * models and sources together, shortest first (myusage-gow.49). Always seven; a response with
+	 * no recorded time is in none.
+	 */
+	buckets: number[];
 }
 
 /** The project a response with no known folder is filed under. */

@@ -133,6 +133,7 @@ const PAYLOAD: UsagePayload = {
 			},
 		],
 		overall: { responses: 2, p50: 2_500, p95: 3_800, p99: 3_970 },
+		buckets: [0, 2, 0, 0, 0, 0, 0],
 	},
 	projects: [
 		{
@@ -1413,7 +1414,12 @@ function payloadFor(window: WindowSelection, cost: number): UsagePayload {
 		projects: [],
 		sessions: [],
 		breakdown: [],
-		latency: { sources: [], byModel: [], overall: null },
+		latency: {
+			sources: [],
+			byModel: [],
+			overall: null,
+			buckets: [0, 0, 0, 0, 0, 0, 0],
+		},
 		sources: [],
 		planMonthlyPrice: null,
 		skipped: { skipped: 0, total: 1 },

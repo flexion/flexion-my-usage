@@ -2,6 +2,8 @@ import { describe, expect, it } from "vitest";
 import {
 	type DayBucket,
 	efficiencyOf,
+	LATENCY_BUCKET_BOUNDS_MS,
+	latencyBucketIndex,
 	periodTotals,
 	skillCoverage,
 	type TokenMix,
@@ -93,6 +95,7 @@ describe("usagePayloadJson", () => {
 					},
 				],
 				overall: { responses: 2, p50: 1_500, p95: 1_950, p99: 1_990 },
+				buckets: [0, 2, 0, 0, 0, 0, 0],
 			},
 			projects: [
 				{ project: "/work/a", responses: 2, tokens: 30, notionalCost: 0.5 },
@@ -376,5 +379,26 @@ describe("skillCoverage", () => {
 
 	it("is null when no source recorded skills, so there is nothing to divide by", () => {
 		expect(skillCoverage({ reportingResponses: 0, bySkill: [] })).toBeNull();
+	});
+});
+
+describe("latencyBucketIndex", () => {
+	it("puts a response on an edge in the higher bucket", () => {
+		expect(
+			[1_999, 2_000, 4_999, 5_000, 79_999, 80_000].map(latencyBucketIndex),
+		).toEqual([0, 1, 1, 2, 5, 6]);
+	});
+
+	it("puts the quickest response in the first bucket and a very slow one in the last", () => {
+		expect([0, 600_000].map(latencyBucketIndex)).toEqual([0, 6]);
+	});
+
+	it("gives every bound its own bucket, one more than there are bounds", () => {
+		expect(LATENCY_BUCKET_BOUNDS_MS).toEqual([
+			2_000, 5_000, 10_000, 20_000, 40_000, 80_000,
+		]);
+		expect(LATENCY_BUCKET_BOUNDS_MS.map(latencyBucketIndex)).toEqual([
+			1, 2, 3, 4, 5, 6,
+		]);
 	});
 });

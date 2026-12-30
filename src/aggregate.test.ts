@@ -1255,7 +1255,12 @@ describe("aggregateLatency", () => {
 		pricedRow({ durationMs, ...over });
 
 	it("has nothing to report for a window with no responses", () => {
-		expect(latency([])).toEqual({ sources: [], byModel: [], overall: null });
+		expect(latency([])).toEqual({
+			sources: [],
+			byModel: [],
+			overall: null,
+			buckets: [0, 0, 0, 0, 0, 0, 0],
+		});
 	});
 
 	it("takes p50, p95 and p99 of a model's durations by linear interpolation between ranks", () => {
@@ -1378,6 +1383,7 @@ describe("aggregateLatency", () => {
 			sources: [{ source: "other", responses: 1, timed: 0 }],
 			byModel: [],
 			overall: null,
+			buckets: [0, 0, 0, 0, 0, 0, 0],
 		});
 	});
 
@@ -1395,6 +1401,74 @@ describe("aggregateLatency", () => {
 			{ source: "opencode", responses: 2, timed: 2 },
 		]);
 		expect(out.byModel.map((m) => [m.responses, m.p50])).toEqual([[2, 3_000]]);
+	});
+
+	describe("buckets (timed responses counted by how long they took)", () => {
+		const EDGES = [1_999, 2_000, 4_999, 5_000, 79_999, 80_000];
+
+		it("counts each timed response in its bucket, an edge in the higher one, and leaves untimed ones out", () => {
+			const { buckets } = latency([
+				...EDGES.map((ms) => timed(ms)),
+				pricedRow(),
+				pricedRow({ source: "other" }),
+			]);
+			expect(buckets).toEqual([1, 2, 1, 0, 0, 1, 1]);
+			expect(buckets.reduce((a, b) => a + b, 0)).toBe(6);
+		});
+
+		it("adds up to the sources' timed responses", () => {
+			const out = latency([
+				timed(100, { source: "opencode" }),
+				timed(3_000, { source: "claude" }),
+				timed(90_000, { source: "claude", model: "other" }),
+				pricedRow({ source: "opencode" }),
+			]);
+			expect(out.buckets.reduce((a, b) => a + b, 0)).toBe(
+				out.sources.reduce((n, s) => n + s.timed, 0),
+			);
+			expect(out.buckets).toEqual([1, 1, 0, 0, 0, 0, 1]);
+		});
+
+		it("pools every model and source", () => {
+			expect(
+				latency([
+					timed(1_000, { model: "a", source: "claude" }),
+					timed(1_500, { model: "b", source: "opencode" }),
+					timed(1_700, { provider: "gateway", model: "a" }),
+				]).buckets,
+			).toEqual([3, 0, 0, 0, 0, 0, 0]);
+		});
+
+		it("follows the rows it is given, so a source filter applies", () => {
+			const rows = [
+				timed(1_000, { source: "claude" }),
+				timed(3_000, { source: "opencode" }),
+				timed(3_500, { source: "opencode" }),
+			];
+			expect(latency(rows).buckets).toEqual([1, 2, 0, 0, 0, 0, 0]);
+			expect(
+				latency(rows.filter((r) => r.source === "opencode")).buckets,
+			).toEqual([0, 2, 0, 0, 0, 0, 0]);
+		});
+
+		it("is seven zeros when no response has a duration", () => {
+			expect(latency([pricedRow(), pricedRow()]).buckets).toEqual([
+				0, 0, 0, 0, 0, 0, 0,
+			]);
+		});
+
+		it("covers the same window as the daily buckets", () => {
+			expect(
+				latency(
+					[
+						timed(1_000, { timestamp: at(2026, 9, 16, 23) }),
+						timed(3_000, { timestamp: at(2026, 9, 17, 0) }),
+						timed(9_000, { timestamp: at(2026, 9, 20, 0) }),
+					],
+					3,
+				).buckets,
+			).toEqual([0, 1, 0, 0, 0, 0, 0]);
+		});
 	});
 
 	describe("overall (every timed response in the window, all models pooled)", () => {

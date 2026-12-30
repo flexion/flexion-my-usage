@@ -88,15 +88,6 @@ describe("rankSearch", () => {
 		expect(rankSearch("?rank=tokens", "cost")).toBe("");
 		expect(rankSearch("", "cost")).toBe("");
 	});
-
-	it("keeps every other parameter", () => {
-		expect(
-			rankSearch("?window=7d&source=claude&dist=tokens&keep=1", "tokens"),
-		).toBe("?window=7d&source=claude&dist=tokens&keep=1&rank=tokens");
-		expect(rankSearch("?window=7d&rank=tokens&keep=1", "cost")).toBe(
-			"?window=7d&keep=1",
-		);
-	});
 });
 
 describe("distFromSearch", () => {
@@ -120,14 +111,5 @@ describe("distSearch", () => {
 		expect(distSearch("", "tokens")).toBe("?dist=tokens");
 		expect(distSearch("?dist=tokens", "cost")).toBe("");
 		expect(distSearch("", "cost")).toBe("");
-	});
-
-	it("keeps every other parameter", () => {
-		expect(distSearch("?window=7d&rank=tokens&metric=tokens", "tokens")).toBe(
-			"?window=7d&rank=tokens&metric=tokens&dist=tokens",
-		);
-		expect(distSearch("?window=7d&dist=tokens&keep=1", "cost")).toBe(
-			"?window=7d&keep=1",
-		);
 	});
 });

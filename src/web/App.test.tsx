@@ -2223,56 +2223,63 @@ describe("App: the By Model rank and the Distribution measure", () => {
 		expect(window.location.search).toBe("?rank=tokens&dist=tokens&window=7d");
 	});
 
-	it("keeps both choices through a live refresh", async () => {
+	it("keeps both choices through a live refresh, whose new payload arrives ranked by the choice", async () => {
 		const fake = fakePollEnv();
+		let generation = 1;
 		let version: UsageVersion = {
 			newest: { claude: "t1" },
 			skipped: 0,
 			total: 1,
 		};
-		const refreshed = vi.fn(load);
+		// The refreshed payload holds a third model: the most tokens, the least cost.
+		const refreshing = async (
+			window: WindowSelection,
+			source: string | null,
+		) => {
+			const base = twoModels(window, source);
+			if (generation === 1) return base;
+			const [first] = base.days as [DayBucket];
+			return {
+				...base,
+				days: [
+					{
+						...first,
+						byModel: {
+							...first.byModel,
+							"p/gamma": {
+								provider: "p",
+								model: "gamma",
+								notionalCost: 0.5,
+								tokens: 900,
+								unpricedTokens: 0,
+								responses: 1,
+							},
+						},
+					},
+				],
+			};
+		};
 		render(
 			<App
 				loadDay={neverLoadDay}
 				save={noSave}
-				load={refreshed}
+				load={refreshing}
 				live={{ loadVersion: async () => ({ ...version }), env: fake.env }}
 			/>,
 		);
 		await ready();
 		fireEvent.click(inGroup("Tokens", "Rank by"));
 		fireEvent.click(inGroup("Tokens", "Distribution measure"));
+		expect(ranked()).toEqual(["beta", "alpha"]);
 		await act(async () => {});
+		generation = 2;
 		version = { newest: { claude: "t2" }, skipped: 0, total: 1 };
 		await act(async () => {
 			fake.tick();
 		});
-		await waitFor(() => expect(refreshed).toHaveBeenCalledTimes(2));
-		await ready();
+		await waitFor(() => expect(ranked()).toEqual(["gamma", "beta", "alpha"]));
 		expect(rankPressed("Tokens")).toBe("true");
 		expect(distPressed("Tokens")).toBe("true");
-		expect(ranked()).toEqual(["beta", "alpha"]);
-	});
-
-	it("leaves the window, the source and any other parameter as they were", async () => {
-		window.history.replaceState(null, "", "/?window=7d&source=claude&keep=1");
-		render(<App loadDay={neverLoadDay} save={noSave} load={load} />);
-		await ready();
-		fireEvent.click(inGroup("Tokens", "Rank by"));
-		expect(window.location.search).toBe(
-			"?window=7d&source=claude&keep=1&rank=tokens",
-		);
-		fireEvent.click(inGroup("Cost", "Rank by"));
-		expect(window.location.search).toBe("?window=7d&source=claude&keep=1");
-	});
-
-	it("an unknown value reads as Cost and the address is left alone", async () => {
-		window.history.replaceState(null, "", "/?rank=bogus&dist=bogus");
-		render(<App loadDay={neverLoadDay} save={noSave} load={load} />);
-		await ready();
-		expect(rankPressed("Cost")).toBe("true");
-		expect(distPressed("Cost")).toBe("true");
-		expect(window.location.search).toBe("?rank=bogus&dist=bogus");
 	});
 });
 

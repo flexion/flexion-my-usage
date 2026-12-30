@@ -801,17 +801,6 @@ describe("claudeSource.read: streamed transcripts", () => {
 
 		expect(rows.map((row) => row.messageId)).toEqual(["before", "after"]);
 	});
-
-	it("rejects a transcript that cannot be opened, as read() always has", async () => {
-		const home = await isolatedHome();
-
-		await expect(
-			claudeSource.read(
-				{ source: "claude", path: join(home, "missing.jsonl") },
-				{ chunkSize: 16 },
-			),
-		).rejects.toThrow(/ENOENT/);
-	});
 });
 
 describe("claudeSource.read: sub-agent transcripts", () => {

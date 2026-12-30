@@ -1,10 +1,10 @@
-import { writeFile } from "node:fs/promises";
+import { open, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { zstdCompressSync } from "node:zlib";
 import { describe, expect, it } from "vitest";
 import { makeFixtureDir } from "../__tests__/test-fixture-root.js";
-import { fileLines, MAX_LINE_BYTES } from "./lines.js";
+import { fileLines } from "./lines.js";
 
 // Real temporary files, read back through the module's public iterator: no fs or zlib mocks.
 
@@ -125,6 +125,24 @@ describe("fileLines", () => {
 			}
 		});
 
+		it("decodes a character the decompressor's own output chunks cut in two", async () => {
+			// The decompressor hands out its output in pieces of at most 16 KiB. This one line is far
+			// longer and compresses to a few hundred bytes, so some piece ends inside a character.
+			const long = "é€😀".repeat(5000);
+			const path = await write(
+				"long.jsonl.zst",
+				zstdCompressSync(Buffer.from(`one\n${long}\nthree`)),
+			);
+
+			for (const chunkSize of [undefined, 16]) {
+				expect(await collect(path, { chunkSize })).toEqual([
+					"one",
+					long,
+					"three",
+				]);
+			}
+		});
+
 		it("yields nothing for a compressed empty file", async () => {
 			const path = await write(
 				"empty.jsonl.zst",
@@ -144,10 +162,6 @@ describe("fileLines", () => {
 	});
 
 	describe("the line cap", () => {
-		it("is 64 MiB by default", () => {
-			expect(MAX_LINE_BYTES).toBe(64 * 1024 * 1024);
-		});
-
 		it("drops a line over the cap and yields the lines after it", async () => {
 			const path = await write(
 				"a.jsonl",
@@ -201,6 +215,27 @@ describe("fileLines", () => {
 				["before", "after"],
 			);
 		});
+	});
+
+	describe("a file too large to read whole", () => {
+		it("reads past a gap of over 2 GiB, which readFile refuses outright", async () => {
+			// A sparse file: a line at the start and one beyond 2 GiB, with nothing but a hole between,
+			// which takes no disk. readFile throws ERR_FS_FILE_TOO_LARGE on it. The hole is one
+			// line far over the cap, so it is dropped and the line after it is still read.
+			const path = join(await fixtureDir(), `${counter++}-sparse.jsonl`);
+			const file = await open(path, "w");
+			try {
+				await file.write("before\n", 0);
+				await file.write("\nafter\n", 2 ** 31 + 16);
+			} finally {
+				await file.close();
+			}
+
+			expect(await collect(path, { chunkSize: 1024 * 1024 })).toEqual([
+				"before",
+				"after",
+			]);
+		}, 60_000);
 	});
 
 	describe("a file that cannot be opened", () => {

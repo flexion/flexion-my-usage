@@ -213,6 +213,29 @@ describe("outlierDays", () => {
 		expect(outlierNames(10_000, 10_000, 20_000, 40_000)).toEqual([]);
 	});
 
+	it("sorts the days by number before taking the median, whatever order and digit counts they come in", () => {
+		// Median of 9k, 9k, 30k, 40k, 100k is 30k, so only 100k is above 90k. Unsorted, or sorted as
+		// text (100000 before 30000), the middle day is another and the line moves.
+		expect(outlierNames(9_000, 9_000, 100_000, 30_000, 40_000)).toEqual([
+			"2026-09-03",
+		]);
+	});
+
+	it("counts a day with a response but no input-side tokens as a zero day, not a quiet one", () => {
+		// Three days average 0 and one 10k: the median is 0, so the 10k day is above 3 times it.
+		const days = [
+			day("2026-09-01", 1),
+			day("2026-09-02", 1),
+			day("2026-09-03", 1),
+			day("2026-09-04", 1, { input: 10_000 }),
+		];
+		const rows = efficiencyDays(
+			days,
+			days.map((d) => tools(d.day, 0, 0)),
+		);
+		expect(outlierDays(rows).map((row) => row.day)).toEqual(["2026-09-04"]);
+	});
+
 	it("names every day above the line, in day order", () => {
 		expect(
 			outlierNames(100_000, 1_000, 1_000, 1_000, 1_000, 90_000, 1_000),

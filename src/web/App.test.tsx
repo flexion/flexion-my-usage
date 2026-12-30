@@ -9,14 +9,16 @@ import {
 	within,
 } from "@testing-library/react";
 import { StrictMode } from "react";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { DayResponses } from "../usage-day";
 import type { DayBucket, SessionTotals, UsagePayload } from "../usage-payload";
+import type { UsageVersion } from "../usage-version";
 import type { UsageWindow, WindowSelection } from "../usage-window";
 import { App } from "./App";
 import { expectNoAxeViolations } from "./a11y.fixtures.js";
 import { loadDayResponses, loadUsage } from "./api";
 import { holdCaughtErrorReports } from "./caughtErrors.fixtures.js";
+import { fakePollEnv } from "./lib/livePolling.fixtures";
 import { evenCosts, monthDays } from "./lib/projection.fixtures.js";
 import { neverLoadDay } from "./loadDay.fixtures.js";
 import { SECTION_IDS } from "./sections";
@@ -1867,6 +1869,115 @@ describe("App: Efficiency over time", () => {
 				["2026-09-01", "1.0k", "0.0%", "100.0%"],
 			]),
 		);
+	});
+});
+
+describe("App: hiding outlier days on the Efficiency chart", () => {
+	/** Five days averaging 10k, 10k, 12k, 14k and `last` input: the last is the outlier at 200k. */
+	function outlierPayload(
+		window: WindowSelection,
+		source: string | null,
+		last = 200_000,
+	): UsagePayload {
+		const base = payloadForSource(window, source);
+		const [first] = base.days as [DayBucket];
+		const inputs = [10_000, 10_000, 12_000, 14_000, last];
+		return {
+			...base,
+			days: inputs.map((input, i) => ({
+				...first,
+				day: `2026-09-0${i + 1}`,
+				responses: 1,
+				tokenBuckets: { ...first.tokenBuckets, input, cacheRead: 0 },
+			})),
+			efficiency: {
+				...base.efficiency,
+				responses: 5,
+				input: inputs.reduce((sum, input) => sum + input, 0),
+				output: 0,
+				cacheRead: 0,
+				cacheWrite: 0,
+				toolReportingResponses: 0,
+				toolUsingResponses: 0,
+			},
+			toolDays: inputs.map((_, i) => ({
+				day: `2026-09-0${i + 1}`,
+				toolReportingResponses: 0,
+				toolUsingResponses: 0,
+			})),
+		};
+	}
+
+	const outlierLoad = async (window: WindowSelection, source: string | null) =>
+		outlierPayload(window, source);
+
+	/** The button, found once the Efficiency card has drawn: it reads Hide or Show. */
+	const toggle = (name: string) => screen.findByRole("button", { name });
+
+	it("keeps the choice when another window is picked, through the loading skeleton", async () => {
+		render(<App loadDay={neverLoadDay} save={noSave} load={outlierLoad} />);
+		fireEvent.click(await toggle("Hide 1 outlier day"));
+		expect(
+			(await toggle("Show 1 outlier day")).getAttribute("aria-pressed"),
+		).toBe("true");
+		fireEvent.click(screen.getByRole("button", { name: "7 days" }));
+		const button = await toggle("Show 1 outlier day");
+		expect(button.getAttribute("aria-pressed")).toBe("true");
+		expect(screen.getByText(/^Hidden: 2026-09-05/)).toBeTruthy();
+	});
+
+	it("keeps the choice when another source is picked", async () => {
+		render(<App loadDay={neverLoadDay} save={noSave} load={outlierLoad} />);
+		fireEvent.click(await toggle("Hide 1 outlier day"));
+		await toggle("Show 1 outlier day");
+		fireEvent.click(await screen.findByRole("button", { name: "Claude Code" }));
+		const button = await toggle("Show 1 outlier day");
+		expect(button.getAttribute("aria-pressed")).toBe("true");
+		expect(screen.getByText(/^Hidden: 2026-09-05/)).toBeTruthy();
+	});
+
+	it("shows the outliers again once the reader presses Show, and that holds across a window too", async () => {
+		render(<App loadDay={neverLoadDay} save={noSave} load={outlierLoad} />);
+		fireEvent.click(await toggle("Hide 1 outlier day"));
+		fireEvent.click(await toggle("Show 1 outlier day"));
+		fireEvent.click(screen.getByRole("button", { name: "7 days" }));
+		const button = await toggle("Hide 1 outlier day");
+		expect(button.getAttribute("aria-pressed")).toBe("false");
+		expect(screen.queryByText(/^Hidden: /)).toBeNull();
+	});
+
+	it("keeps the choice through a live refresh, and the refreshed days arrive hidden", async () => {
+		const fake = fakePollEnv();
+		let generation = 1;
+		let version: UsageVersion = {
+			newest: { claude: "t1" },
+			skipped: 0,
+			total: 1,
+		};
+		const load = vi.fn(async (window: WindowSelection, source: string | null) =>
+			outlierPayload(window, source, generation === 1 ? 200_000 : 250_000),
+		);
+		render(
+			<App
+				loadDay={neverLoadDay}
+				save={noSave}
+				load={load}
+				live={{ loadVersion: async () => ({ ...version }), env: fake.env }}
+			/>,
+		);
+		fireEvent.click(await toggle("Hide 1 outlier day"));
+		await screen.findByText(/^Hidden: 2026-09-05 \(200\.0k\)$/);
+		await act(async () => {});
+		generation = 2;
+		version = { newest: { claude: "t2" }, skipped: 0, total: 1 };
+		await act(async () => {
+			fake.tick();
+		});
+		await screen.findByText(/^Hidden: 2026-09-05 \(250\.0k\)$/);
+		expect(load).toHaveBeenCalledTimes(2);
+		expect(
+			(await toggle("Show 1 outlier day")).getAttribute("aria-pressed"),
+		).toBe("true");
 	});
 });
 

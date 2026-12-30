@@ -66,7 +66,6 @@ export function outlierDays(rows: EfficiencyDay[]): EfficiencyDay[] {
 	const figures = rows.flatMap((row) =>
 		row.avgInput === null ? [] : [row.avgInput],
 	);
-	if (figures.length === 0) return [];
 	const median = percentile(
 		figures.sort((a, b) => a - b),
 		0.5,

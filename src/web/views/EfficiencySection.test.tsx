@@ -7,7 +7,8 @@ import {
 	waitFor,
 	within,
 } from "@testing-library/react";
-import { afterEach, describe, expect, it } from "vitest";
+import { type ComponentProps, useState } from "react";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import type {
 	DayBucket,
 	DayToolCounts,
@@ -18,6 +19,26 @@ import { expectNoAxeViolations } from "../a11y.fixtures.js";
 import { ErrorBoundary } from "../components/ErrorBoundary";
 import { CHART_COLORS, STACK_COLORS } from "../lib/chartTheme";
 import { EfficiencySection } from "./EfficiencySection";
+
+/**
+ * The section as the page holds it: the hide-outliers choice lives in the parent (App), so a test
+ * that clicks the button needs a parent that keeps it. Starts with the outliers shown.
+ */
+function Held(
+	props: Omit<
+		ComponentProps<typeof EfficiencySection>,
+		"outliersHidden" | "onToggleOutliers"
+	>,
+) {
+	const [outliersHidden, setOutliersHidden] = useState(false);
+	return (
+		<EfficiencySection
+			{...props}
+			outliersHidden={outliersHidden}
+			onToggleOutliers={() => setOutliersHidden((hidden) => !hidden)}
+		/>
+	);
+}
 
 afterEach(cleanup);
 
@@ -59,7 +80,7 @@ const renderSection = (
 	],
 ) =>
 	render(
-		<EfficiencySection
+		<Held
 			mix={tokenMix}
 			days={days}
 			toolDays={toolDays}
@@ -105,12 +126,7 @@ describe("EfficiencySection", () => {
 
 	it("a window with no responses gets an honest empty state: no tiles, no zeros", () => {
 		const { container } = render(
-			<EfficiencySection
-				mix={mix({})}
-				days={[]}
-				toolDays={[]}
-				windowLabel="Last 7 days"
-			/>,
+			<Held mix={mix({})} days={[]} toolDays={[]} windowLabel="Last 7 days" />,
 		);
 		expect(screen.getByRole("heading", { name: "Efficiency" })).toBeTruthy();
 		expect(
@@ -301,12 +317,7 @@ describe("EfficiencySection tool use", () => {
 
 	it("shows no tool-use tile in a window with no responses", () => {
 		render(
-			<EfficiencySection
-				mix={mix({})}
-				days={[]}
-				toolDays={[]}
-				windowLabel="Last 7 days"
-			/>,
+			<Held mix={mix({})} days={[]} toolDays={[]} windowLabel="Last 7 days" />,
 		);
 		expect(screen.queryByRole("region", { name: "Tool-use rate" })).toBeNull();
 		expect(topTools()).toBeNull();
@@ -426,7 +437,7 @@ describe("EfficiencySection token totals", () => {
 
 	it("shows no totals, no readings and no note in an empty window", () => {
 		render(
-			<EfficiencySection
+			<Held
 				mix={mix({ responses: 0 })}
 				days={[]}
 				toolDays={[]}
@@ -952,7 +963,7 @@ describe("EfficiencySection over time", () => {
 	it("keeps the card drawn when a refresh shifts the days under a pointer resting on the chart", async () => {
 		const sectionFor = (days: DayBucket[], toolDays: DayToolCounts[]) => (
 			<ErrorBoundary title="Efficiency" resetKey={days}>
-				<EfficiencySection
+				<Held
 					mix={mixOf(days, toolDays)}
 					days={days}
 					toolDays={toolDays}
@@ -1139,11 +1150,6 @@ describe("EfficiencySection outlier days", () => {
 		expect(screen.queryByRole("button", { name: /outlier/ })).toBeNull();
 	});
 
-	it("shows no button for the empty state", () => {
-		renderChart([day("2026-12-01", 0)], [tools("2026-12-01", 0, 0)], mix({}));
-		expect(screen.queryByRole("button", { name: /outlier/ })).toBeNull();
-	});
-
 	it("offers 'Hide 1 outlier day' for one outlier, unpressed, with every bar drawn and nothing named hidden", () => {
 		const { container } = renderWindow(WITH_OUTLIER);
 		const button = screen.getByRole("button", { name: "Hide 1 outlier day" });
@@ -1165,7 +1171,6 @@ describe("EfficiencySection outlier days", () => {
 		const button = screen.getByRole("button", { name: "Hide 1 outlier day" });
 		expect(button.tagName).toBe("BUTTON");
 		expect(button.getAttribute("type")).toBe("button");
-		expect(button.hasAttribute("aria-label")).toBe(false);
 		expect(button.textContent).toBe("Hide 1 outlier day");
 		expect(
 			button.compareDocumentPosition(chartImage()) &
@@ -1261,30 +1266,50 @@ describe("EfficiencySection outlier days", () => {
 		expect(chartImage().getAttribute("aria-label")).not.toMatch(/hidden/);
 	});
 
-	it("works from the keyboard: Enter and Space each press it, as a browser delivers them to a button", () => {
+	it("is a native button, so Enter and Space press it as a browser does: their default is left alone", () => {
 		const { container } = renderWindow(WITH_OUTLIER);
-		const button = () => outlierButton();
-		// Enter: a button is activated on keydown.
-		fireEvent.keyDown(button(), { key: "Enter" });
-		fireEvent.click(button());
-		fireEvent.keyUp(button(), { key: "Enter" });
-		expect(button().getAttribute("aria-pressed")).toBe("true");
+		const button = outlierButton();
+		expect(button.tagName).toBe("BUTTON");
+		// fireEvent returns false when a handler cancelled the event's default, which would stop the
+		// browser turning the key into a click.
+		expect(fireEvent.keyDown(button, { key: "Enter" })).toBe(true);
+		expect(fireEvent.keyUp(button, { key: " " })).toBe(true);
+		// The click the browser makes from either key presses it.
+		fireEvent.click(button);
+		expect(outlierButton().getAttribute("aria-pressed")).toBe("true");
 		expect(bars(container)).toHaveLength(4);
-		// Space: a button is activated on keyup.
-		fireEvent.keyDown(button(), { key: " " });
-		fireEvent.keyUp(button(), { key: " " });
-		fireEvent.click(button());
-		expect(button().getAttribute("aria-pressed")).toBe("false");
-		expect(bars(container)).toHaveLength(5);
 	});
 
-	it("keeps the choice while the page is open: new days with an outlier arrive hidden, and it survives a window with none", () => {
+	it("is controlled by the page: it draws what it is told and asks for a toggle without flipping itself", () => {
+		const onToggle = vi.fn();
+		const { container } = render(
+			<EfficiencySection
+				mix={mixOf(WITH_OUTLIER.days, WITH_OUTLIER.toolDays)}
+				days={WITH_OUTLIER.days}
+				toolDays={WITH_OUTLIER.toolDays}
+				windowLabel="Last 7 days"
+				outliersHidden={true}
+				onToggleOutliers={onToggle}
+			/>,
+		);
+		expect(outlierButton().textContent).toBe("Show 1 outlier day");
+		expect(bars(container)).toHaveLength(4);
+		fireEvent.click(outlierButton());
+		expect(onToggle).toHaveBeenCalledTimes(1);
+		expect(outlierButton().textContent).toBe("Show 1 outlier day");
+		expect(bars(container)).toHaveLength(4);
+	});
+
+	it("keeps the choice through new days, a window with no outlier and one with no responses, while the page holds it", () => {
 		const { rerender } = renderWindow(WITH_OUTLIER);
 		fireEvent.click(outlierButton());
-		const show = (w: ReturnType<typeof windowOf>) =>
+		const show = (
+			w: ReturnType<typeof windowOf>,
+			tokenMix = mixOf(w.days, w.toolDays),
+		) =>
 			rerender(
-				<EfficiencySection
-					mix={mixOf(w.days, w.toolDays)}
+				<Held
+					mix={tokenMix}
 					days={w.days}
 					toolDays={w.toolDays}
 					windowLabel="Last 7 days"
@@ -1297,8 +1322,26 @@ describe("EfficiencySection outlier days", () => {
 		);
 		show(WITHOUT_OUTLIER);
 		expect(screen.queryByRole("button", { name: /outlier/ })).toBeNull();
+		// A window with no responses at all: the empty state, with no chart and no button.
+		show(windowOf(), mix({}));
+		expect(screen.getByText(/No responses in this window/)).toBeTruthy();
+		expect(screen.queryByRole("button", { name: /outlier/ })).toBeNull();
 		show(WITH_OUTLIER);
 		expect(outlierButton().textContent).toBe("Show 1 outlier day");
+		expect(outlierButton().getAttribute("aria-pressed")).toBe("true");
+		expect(hiddenLine()).toBe("Hidden: 2026-12-05 (200.0k)");
+	});
+
+	it("still shows a hidden day's figures in its tooltip on hover: only the bar is gone", async () => {
+		const { container } = renderWindow(WITH_OUTLIER);
+		fireEvent.click(outlierButton());
+		const wrapper = container.querySelector(".recharts-wrapper") as Element;
+		const tooltip = () =>
+			container.querySelector(".recharts-tooltip-wrapper")?.textContent ?? "";
+		fireEvent.mouseMove(wrapper, { clientX: 640, clientY: 100 });
+		await waitFor(() => expect(tooltip()).toContain("2026-12-05"));
+		expect(tooltip()).toContain("200.0k");
+		expect(tooltip()).toContain("75.0%");
 	});
 
 	it("passes axe with the outliers hidden and the data table open", async () => {

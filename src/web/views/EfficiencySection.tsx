@@ -3,7 +3,6 @@
 // much of what the model wrote was reasoning, and how often a response called a tool and which
 // tools (by name only, never what was sent to them). A window with no responses gets an honest empty
 // state rather than a row of zeros, which would read as "measured, and nothing happened".
-import { useState } from "react";
 import {
 	Bar,
 	CartesianGrid,
@@ -561,6 +560,8 @@ export function EfficiencySection({
 	days,
 	toolDays,
 	windowLabel,
+	outliersHidden,
+	onToggleOutliers,
 }: {
 	mix: TokenMix;
 	/** The window's days, for the Efficiency over time chart. */
@@ -568,11 +569,16 @@ export function EfficiencySection({
 	/** The window's per-day tool counts, in the order of `days`. */
 	toolDays: DayToolCounts[];
 	windowLabel: string;
+	/**
+	 * Whether the reader has asked for the outlier days' bars to be left out. Held by the page, not
+	 * here, so the choice holds while it is open: this section is unmounted while a window or
+	 * source loads, and the choice must outlive that, a window with no outlier, and one with no
+	 * responses.
+	 */
+	outliersHidden: boolean;
+	onToggleOutliers: () => void;
 }) {
 	const efficiency = efficiencyOf(mix);
-	// Kept here, above the chart that comes and goes with the window, so the choice holds while the
-	// page is open: through a refresh, a window with no outlier, or one with no responses.
-	const [outliersHidden, setOutliersHidden] = useState(false);
 	return (
 		<Card label="Efficiency" id={SECTION_IDS.efficiency}>
 			<SectionHeader title="Efficiency" />
@@ -632,7 +638,7 @@ export function EfficiencySection({
 						days={days}
 						toolDays={toolDays}
 						outliersHidden={outliersHidden}
-						onToggleOutliers={() => setOutliersHidden((hidden) => !hidden)}
+						onToggleOutliers={onToggleOutliers}
 					/>
 					<TokenTotals mix={mix} />
 					<ReadingNote />

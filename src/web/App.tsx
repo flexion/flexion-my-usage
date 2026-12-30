@@ -136,6 +136,8 @@ function Dashboard({
 	source,
 	save,
 	loadDay,
+	outliersHidden,
+	onToggleOutliers,
 }: {
 	payload: UsagePayload;
 	window: WindowSelection;
@@ -144,6 +146,9 @@ function Dashboard({
 	save: (filename: string, text: string) => void;
 	/** One day's responses for a source (null: all of them). */
 	loadDay: LoadDay;
+	/** Whether the reader has hidden the Efficiency chart's outlier days (held by App). */
+	outliersHidden: boolean;
+	onToggleOutliers: () => void;
 }) {
 	const {
 		days,
@@ -242,6 +247,8 @@ function Dashboard({
 					days={days}
 					toolDays={payload.toolDays}
 					windowLabel={selectionLabel(window)}
+					outliersHidden={outliersHidden}
+					onToggleOutliers={onToggleOutliers}
 				/>
 			))}
 			{guard("Skills", SECTION_IDS.skills, () => (
@@ -312,6 +319,8 @@ function Body({
 	source,
 	save,
 	loadDay,
+	outliersHidden,
+	onToggleOutliers,
 }: {
 	state: State;
 	/** The window or range the page is on now, which the ready payload must answer. */
@@ -319,6 +328,8 @@ function Body({
 	source: string | null;
 	save: (filename: string, text: string) => void;
 	loadDay: LoadDay;
+	outliersHidden: boolean;
+	onToggleOutliers: () => void;
 }) {
 	// An answer for a window or source the reader has just left (Back or Forward moved the URL, and
 	// the load for the new one starts only after this render) is not shown: the sections would
@@ -365,6 +376,8 @@ function Body({
 				source={source}
 				save={save}
 				loadDay={loadDay}
+				outliersHidden={outliersHidden}
+				onToggleOutliers={onToggleOutliers}
 			/>
 		</ErrorBoundary>
 	);
@@ -417,6 +430,10 @@ export function App({
 	const [{ selection, problem }, choose] = useWindowParam(now);
 	const [requestedSource, chooseSource] = useSourceParam();
 	const [state, setState] = useState<State>({ status: "loading" });
+	// Whether the Efficiency chart leaves its outlier days' bars out (myusage-gow.47). Held here,
+	// not in the section: Body swaps the whole dashboard for a loading skeleton at every window or
+	// source the reader picks, which unmounts the section and would reset the choice.
+	const [outliersHidden, setOutliersHidden] = useState(false);
 	// Custom was pressed with no range applied yet: its fields are open, the data is unchanged.
 	const [opening, setOpening] = useState(false);
 	const custom = typeof selection !== "string";
@@ -655,6 +672,8 @@ export function App({
 				source={source}
 				save={save}
 				loadDay={loadDay}
+				outliersHidden={outliersHidden}
+				onToggleOutliers={() => setOutliersHidden((hidden) => !hidden)}
 			/>
 		</main>
 	);

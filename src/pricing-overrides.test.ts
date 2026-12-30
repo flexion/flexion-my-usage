@@ -39,6 +39,37 @@ async function priceWithOverrides(
 
 const SONNET_KEY = "anthropic/claude-sonnet-4-5";
 
+describe("price overrides: the cache-write rate and 1-hour writes", () => {
+	const table = {
+		"claude-sonnet-4-5": {
+			...(LITELLM_FIXTURE["claude-sonnet-4-5"] as Record<string, unknown>),
+			cache_creation_input_token_cost_above_1hr: 6e-6,
+		},
+	};
+	const run = async (overrides: unknown) => {
+		const cacheDir = await newCacheDir();
+		await writeOverrides(cacheDir, overrides);
+		const [row] = await price(
+			[usageRow({ tokens: { cacheWrite: M, cacheWrite1h: 0.6 * M } })],
+			{ cacheDir, fetch: fakeFetch(table), warn: vi.fn() },
+		);
+		return row;
+	};
+
+	it("applies an override's cacheWrite to both kinds of write, not just the 5-minute ones", async () => {
+		const row = await run({ [SONNET_KEY]: { cacheWrite: 0.5 } });
+		expect(row?.notionalCost).toBeCloseTo(0.5, 9);
+		expect(row?.rateCard.rates?.cacheWrite).toBe(0.5);
+		expect(row?.rateCard.rates).not.toHaveProperty("cacheWrite1h");
+	});
+
+	it("keeps the table's 1-hour rate when the override gives other rates only", async () => {
+		const row = await run({ [SONNET_KEY]: { input: 1 } });
+		expect(row?.notionalCost).toBeCloseTo(5.1, 9);
+		expect(row?.rateCard.rates?.cacheWrite1h).toBe(6);
+	});
+});
+
 describe("price overrides: precedence", () => {
 	it("an override wins over the table for every rate it gives, and the row is marked", async () => {
 		const { priced, warn } = await priceWithOverrides(
@@ -526,6 +557,30 @@ describe("price overrides: the rate card a row carries (myusage-gow.51)", () => 
 			},
 			tableKey: null,
 			listPrice: false,
+			overridden: true,
+		});
+	});
+
+	it("names the table key when the only rate still coming from the table is its 1-hour cache-write rate", async () => {
+		const cacheDir = await newCacheDir();
+		await writeOverrides(cacheDir, {
+			[SONNET_KEY]: { input: 1, output: 2, cacheRead: 0.1 },
+		});
+		const [row] = await price([usageRow()], {
+			cacheDir,
+			fetch: fakeFetch({
+				"claude-sonnet-4-5": {
+					litellm_provider: "anthropic",
+					input_cost_per_token: 3e-6,
+					output_cost_per_token: 1.5e-5,
+					cache_creation_input_token_cost_above_1hr: 6e-6,
+				},
+			}),
+			warn: vi.fn(),
+		});
+		expect(row?.rateCard).toMatchObject({
+			rates: { cacheWrite: null, cacheWrite1h: 6 },
+			tableKey: "claude-sonnet-4-5",
 			overridden: true,
 		});
 	});

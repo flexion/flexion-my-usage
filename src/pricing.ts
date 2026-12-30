@@ -110,6 +110,9 @@ function rateCardOf(
 			cacheRead: perMillionOrNull(rates.cacheRead),
 			cacheWrite: perMillionOrNull(rates.cacheWrite),
 			reasoning: perMillionOrNull(rates.reasoning),
+			...(rates.cacheWrite1h === undefined
+				? {}
+				: { cacheWrite1h: perMillion(rates.cacheWrite1h) }),
 		},
 		tableKey: resolution.tableKey,
 		listPrice: resolution.fallback,
@@ -120,6 +123,17 @@ function rateCardOf(
 /** Token counts are untrusted numbers: anything non-finite or negative counts as zero. */
 function count(tokens: number): number {
 	return Number.isFinite(tokens) && tokens > 0 ? tokens : 0;
+}
+
+/**
+ * How many of a row's cache-write tokens were written to the 1-hour cache: its count, never above
+ * the cache-write total. Zero for a row that has none, which is every Codex and opencode row.
+ * The Claude Code reader already caps its count (the contract in sources/types.ts); this cap is on
+ * purpose too, the same guard `count` gives the other buckets, so that the cost here and the cost
+ * parts the page draws from the aggregated counts cannot disagree whatever a source hands over.
+ */
+export function cacheWrite1hOf(tokens: NormalizedUsageRow["tokens"]): number {
+	return Math.min(count(tokens.cacheWrite1h ?? 0), count(tokens.cacheWrite));
 }
 
 /** Cost of one bucket, or undefined when it has tokens but the table has no rate for it. */
@@ -150,12 +164,16 @@ function notionalCost(
 	tokens: NormalizedUsageRow["tokens"],
 	rates: ModelRates,
 ): number | undefined {
+	// The 1-hour writes cost the entry's 1-hour rate when it has one, and the cache-write rate
+	// when it has none; the rest of the writes cost the cache-write rate.
+	const oneHour = cacheWrite1hOf(tokens);
 	const parts = [
 		bucketCost(tokens.input, rates.input),
 		bucketCost(tokens.output, rates.output),
 		bucketCost(tokens.reasoning, rates.reasoning ?? rates.output),
 		bucketCost(tokens.cacheRead, rates.cacheRead),
-		bucketCost(tokens.cacheWrite, rates.cacheWrite),
+		bucketCost(count(tokens.cacheWrite) - oneHour, rates.cacheWrite),
+		bucketCost(oneHour, rates.cacheWrite1h ?? rates.cacheWrite),
 	];
 	let total = 0;
 	for (const part of parts) {
@@ -167,7 +185,8 @@ function notionalCost(
 
 /**
  * Notional cost = token buckets x published per-model rates from the LiteLLM price table,
- * with cache-read and cache-write priced at their own rates. The table is fetched once and
+ * with cache-read and cache-write priced at their own rates (a Claude Code response's 1-hour
+ * cache writes at the entry's 1-hour rate when it has one). The table is fetched once and
  * cached; with a usable cache this makes no network call. Rows whose model has no published
  * rate keep their tokens, cost 0 and are flagged `unpriced`.
  *

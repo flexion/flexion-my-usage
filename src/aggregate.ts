@@ -1,5 +1,5 @@
 import { percentile } from "./percentile.js";
-import type { PricedRow } from "./pricing.js";
+import { cacheWrite1hOf, type PricedRow } from "./pricing.js";
 import {
 	CACHE_BEHAVIORS,
 	cacheBehavior,
@@ -141,6 +141,8 @@ export interface RowTable {
 	reasoning: Float64Array;
 	cacheRead: Float64Array;
 	cacheWrite: Float64Array;
+	/** The part of `cacheWrite` made to the 1-hour cache. */
+	cacheWrite1h: Float64Array;
 	notionalCost: Float64Array;
 	durationMs: Float64Array;
 	flags: Uint16Array;
@@ -175,6 +177,7 @@ export function tabulate(rows: readonly PricedRow[]): RowTable {
 		reasoning: new Float64Array(n),
 		cacheRead: new Float64Array(n),
 		cacheWrite: new Float64Array(n),
+		cacheWrite1h: new Float64Array(n),
 		notionalCost: new Float64Array(n),
 		durationMs: new Float64Array(n),
 		flags: new Uint16Array(n),
@@ -247,6 +250,7 @@ export function tabulate(rows: readonly PricedRow[]): RowTable {
 		table.reasoning[i] = row.tokens.reasoning;
 		table.cacheRead[i] = row.tokens.cacheRead;
 		table.cacheWrite[i] = row.tokens.cacheWrite;
+		table.cacheWrite1h[i] = cacheWrite1hOf(row.tokens);
 		table.notionalCost[i] = row.notionalCost;
 		table.durationMs[i] = row.durationMs ?? 0;
 		let flags = 0;
@@ -1002,35 +1006,38 @@ function ratesCollector(t: RowTable): Collector<RateCard[]> {
 function pricedTokensCollector(t: RowTable): Collector<PricedTokens[]> {
 	const seriesCount = t.seriesInfo.length;
 	const seen = new Uint8Array(seriesCount);
-	const sums = new Float64Array(seriesCount * 5);
+	const sums = new Float64Array(seriesCount * 6);
 	return {
 		add(i) {
 			const series = t.series[i] as number;
 			seen[series] = 1;
 			if ((t.flags[i] as number) & UNPRICED) return;
-			const at = series * 5;
+			const at = series * 6;
 			sums[at] = (sums[at] as number) + (t.input[i] as number);
 			sums[at + 1] = (sums[at + 1] as number) + (t.output[i] as number);
 			sums[at + 2] = (sums[at + 2] as number) + (t.reasoning[i] as number);
 			sums[at + 3] = (sums[at + 3] as number) + (t.cacheRead[i] as number);
 			sums[at + 4] = (sums[at + 4] as number) + (t.cacheWrite[i] as number);
+			sums[at + 5] = (sums[at + 5] as number) + (t.cacheWrite1h[i] as number);
 		},
 		finish() {
-			return t.seriesInfo.flatMap(({ provider, model }, series) =>
-				seen[series] === 1
-					? [
-							{
-								provider,
-								model,
-								input: sums[series * 5] as number,
-								output: sums[series * 5 + 1] as number,
-								reasoning: sums[series * 5 + 2] as number,
-								cacheRead: sums[series * 5 + 3] as number,
-								cacheWrite: sums[series * 5 + 4] as number,
-							},
-						]
-					: [],
-			);
+			return t.seriesInfo.flatMap(({ provider, model }, series) => {
+				if (seen[series] !== 1) return [];
+				const at = series * 6;
+				const oneHour = sums[at + 5] as number;
+				return [
+					{
+						provider,
+						model,
+						input: sums[at] as number,
+						output: sums[at + 1] as number,
+						reasoning: sums[at + 2] as number,
+						cacheRead: sums[at + 3] as number,
+						cacheWrite: sums[at + 4] as number,
+						...(oneHour > 0 ? { cacheWrite1h: oneHour } : {}),
+					},
+				];
+			});
 		},
 	};
 }

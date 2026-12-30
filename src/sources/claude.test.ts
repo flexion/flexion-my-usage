@@ -18,6 +18,7 @@ import {
 	type ListDirectory,
 } from "./claude.js";
 import { combineSources } from "./combine.js";
+import { dedupeRows } from "./dedupe.js";
 
 // Fixtures are small transcripts written into a throwaway directory. The tests point
 // CLAUDE_CONFIG_DIR / HOME at that directory, so nothing here ever reads the real ~/.claude.
@@ -688,6 +689,119 @@ describe("claudeSource.read", () => {
 			cacheRead: 0,
 			cacheWrite: 0,
 		});
+	});
+
+	it("reads how many of a response's cache-write tokens were 1-hour writes from cache_creation", async () => {
+		const [row] = await readLines([
+			assistantLine({
+				usage: {
+					input_tokens: 10,
+					output_tokens: 20,
+					cache_read_input_tokens: 30,
+					cache_creation_input_tokens: 1000,
+					cache_creation: {
+						ephemeral_5m_input_tokens: 400,
+						ephemeral_1h_input_tokens: 600,
+					},
+				},
+			}),
+		]);
+
+		expect(row?.tokens).toEqual({
+			input: 10,
+			output: 20,
+			reasoning: 0,
+			cacheRead: 30,
+			cacheWrite: 1000,
+			cacheWrite1h: 600,
+		});
+	});
+
+	it("caps the 1-hour count at the cache-write total, and reads a missing, negative or non-numeric one as 0", async () => {
+		const usage = (cacheCreation: unknown) => ({
+			input_tokens: 1,
+			cache_creation_input_tokens: 1000,
+			cache_creation: cacheCreation,
+		});
+		const rows = await readLines([
+			assistantLine({
+				id: "above",
+				usage: usage({ ephemeral_1h_input_tokens: 5000 }),
+			}),
+			assistantLine({
+				id: "negative",
+				usage: usage({ ephemeral_1h_input_tokens: -3 }),
+			}),
+			assistantLine({
+				id: "text",
+				usage: usage({ ephemeral_1h_input_tokens: "600" }),
+			}),
+			assistantLine({
+				id: "only5m",
+				usage: usage({ ephemeral_5m_input_tokens: 1000 }),
+			}),
+			assistantLine({ id: "notObject", usage: usage("oops") }),
+			assistantLine({
+				id: "noTotal",
+				usage: {
+					input_tokens: 1,
+					cache_creation: { ephemeral_1h_input_tokens: 600 },
+				},
+			}),
+			assistantLine({ id: "noObject", usage: usage(undefined) }),
+		]);
+		const ids = [
+			"above",
+			"negative",
+			"text",
+			"only5m",
+			"notObject",
+			"noTotal",
+			"noObject",
+		];
+		// A bad 1-hour count never costs the response itself: every one is read.
+		expect(rows.map((row) => row.messageId).sort()).toEqual([...ids].sort());
+		const oneHour = (id: string) =>
+			rows.find((row) => row.messageId === id)?.tokens.cacheWrite1h ?? 0;
+
+		expect(oneHour("above")).toBe(1000);
+		for (const id of ids.slice(1)) expect(oneHour(id)).toBe(0);
+		// The cache-write total itself is unchanged by any of it (noTotal reported none).
+		for (const id of ids) {
+			const expected = id === "noTotal" ? 0 : 1000;
+			expect(rows.find((row) => row.messageId === id)?.tokens.cacheWrite).toBe(
+				expected,
+			);
+		}
+	});
+
+	it("keeps the 1-hour cache-write count of the copy de-duplication keeps", async () => {
+		const home = await isolatedHome();
+		vi.stubEnv("CLAUDE_CONFIG_DIR", home);
+		const usage = (output: number, oneHour: number) => ({
+			input_tokens: 1,
+			output_tokens: output,
+			cache_creation_input_tokens: 1000,
+			cache_creation: { ephemeral_1h_input_tokens: oneHour },
+		});
+		// The copy in "resumed" has more output, so it is the one de-duplication keeps.
+		await writeTranscript(home, "-proj", "original", [
+			assistantLine({ id: "grew", usage: usage(5, 100) }),
+		]);
+		await writeTranscript(home, "-proj", "resumed", [
+			assistantLine({ id: "grew", usage: usage(50, 900) }),
+		]);
+
+		const handles = await claudeSource.discover();
+		expect(handles).toHaveLength(2);
+		const read = await Promise.all(
+			handles.map((handle) => claudeSource.read(handle)),
+		);
+		const kept = dedupeRows(read.flat());
+
+		expect(read.flat()).toHaveLength(2);
+		expect(kept).toHaveLength(1);
+		expect(kept[0]?.tokens.cacheWrite1h).toBe(900);
 	});
 
 	it("turns a bucket JSON.parse reads as infinity into 0", async () => {

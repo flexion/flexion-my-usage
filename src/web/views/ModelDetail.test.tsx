@@ -560,6 +560,39 @@ describe("ModelDetail", () => {
 			).toBeTruthy();
 		});
 
+		it("lists a 1-hour cache write row, after the cache write one, for an entry that has the rate and none for an entry that does not", () => {
+			open("claude-opus-4-1", [OPUS], WINDOW, () => {}, [
+				card("claude-opus-4-1", {
+					rates: {
+						input: 5,
+						output: 25,
+						cacheRead: 0.5,
+						cacheWrite: 6.25,
+						cacheWrite1h: 10,
+						reasoning: null,
+					},
+				}),
+			]);
+			expect(rateRows("claude-opus-4-1")).toEqual([
+				["Input", "$5.00"],
+				["Cache read", "$0.50"],
+				["Cache write", "$6.25"],
+				["Cache write (1 hour)", "$10.00"],
+				["Output", "$25.00"],
+				["Reasoning", "billed as output"],
+			]);
+			cleanup();
+			// RATES' entry for the same model has no 1-hour rate.
+			open("claude-opus-4-1", [OPUS]);
+			expect(rateRows("claude-opus-4-1").map(([name]) => name)).toEqual([
+				"Input",
+				"Cache read",
+				"Cache write",
+				"Output",
+				"Reasoning",
+			]);
+		});
+
 		it("shows a rate that needs more places than cents as it is, never rounded to one", () => {
 			open("claude-opus-4-1", [OPUS], WINDOW, () => {}, [
 				card("claude-opus-4-1", {

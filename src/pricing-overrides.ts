@@ -56,6 +56,7 @@ const TABLE_RATES = [
 	"output",
 	"cacheRead",
 	"cacheWrite",
+	"cacheWrite1h",
 	"reasoning",
 ] as const;
 type TableRate = (typeof TABLE_RATES)[number];
@@ -195,7 +196,12 @@ export function applyOverride(
 		output,
 	};
 	if (override.cacheRead !== undefined) rates.cacheRead = override.cacheRead;
-	if (override.cacheWrite !== undefined) rates.cacheWrite = override.cacheWrite;
+	if (override.cacheWrite !== undefined) {
+		// The one cache-write rate the file can give applies to both kinds of write, so the
+		// table's 1-hour rate, which would price some of them higher, no longer applies.
+		rates.cacheWrite = override.cacheWrite;
+		delete rates.cacheWrite1h;
+	}
 	// The key is named only while a rate in effect still comes from that entry.
 	const given: Partial<Record<TableRate, number>> = override;
 	const fromTable = TABLE_RATES.some(

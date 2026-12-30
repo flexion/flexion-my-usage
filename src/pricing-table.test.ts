@@ -103,6 +103,7 @@ describe("parsePriceTable: the rate ceiling", () => {
 	it.each([
 		["cache_read_input_token_cost"],
 		["cache_creation_input_token_cost"],
+		["cache_creation_input_token_cost_above_1hr"],
 		["output_cost_per_reasoning_token"],
 	])(
 		"excludes an entry whose realistic-corruption rate (3 USD/token), not just an extreme like 1e300, sits on the optional field %s, not just input or output",
@@ -116,6 +117,46 @@ describe("parsePriceTable: the rate ceiling", () => {
 				},
 			});
 			expect(table.has("ceiling/optional")).toBe(false);
+		},
+	);
+});
+
+describe("parsePriceTable: the 1-hour cache-write rate", () => {
+	const entry = (fields: Record<string, unknown>) =>
+		parsePriceTable({
+			"anthropic/model": {
+				litellm_provider: "anthropic",
+				input_cost_per_token: 0.000003,
+				output_cost_per_token: 0.000015,
+				cache_creation_input_token_cost: 0.00000375,
+				...fields,
+			},
+		}).get("anthropic/model");
+
+	it("reads cache_creation_input_token_cost_above_1hr as the entry's 1-hour cache-write rate", () => {
+		const rates = entry({
+			cache_creation_input_token_cost_above_1hr: 0.000006,
+		});
+		expect(rates?.cacheWrite).toBe(0.00000375);
+		expect(rates?.cacheWrite1h).toBe(0.000006);
+	});
+
+	it("is fine without one: the entry is kept and has no 1-hour rate", () => {
+		const rates = entry({});
+		expect(rates).toBeDefined();
+		expect(rates).not.toHaveProperty("cacheWrite1h");
+	});
+
+	it.each([
+		["a string", "6e-6"],
+		["a negative number", -0.000001],
+		["null", null],
+	])(
+		"rejects the entry when the 1-hour rate is %s, as any other invalid optional rate does",
+		(_name, bad) => {
+			expect(
+				entry({ cache_creation_input_token_cost_above_1hr: bad }),
+			).toBeUndefined();
 		},
 	);
 });

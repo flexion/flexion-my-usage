@@ -2345,6 +2345,25 @@ describe("aggregateWindow: priced tokens (myusage-gow.52)", () => {
 		]);
 	});
 
+	it("sums the 1-hour part of the cache writes per model over priced responses, capped at each response's writes, and leaves it off a model with none", () => {
+		const got = pricedOf([
+			made("a", { cacheWrite: 1000, cacheWrite1h: 600 }),
+			made("a", { cacheWrite: 100, cacheWrite1h: 900 }),
+			made("a", { cacheWrite: 50 }),
+			made(
+				"a",
+				{ cacheWrite: 7000, cacheWrite1h: 7000 },
+				{ unpriced: true, notionalCost: 0 },
+			),
+			made("b", { cacheWrite: 10 }),
+		]);
+		expect(got.find((g) => g.model === "a")).toMatchObject({
+			cacheWrite: 1150,
+			cacheWrite1h: 700,
+		});
+		expect(got.find((g) => g.model === "b")).not.toHaveProperty("cacheWrite1h");
+	});
+
 	it("adds nothing for a response left unpriced, whichever bucket had no rate", () => {
 		const unpriced = (tokens: Partial<PricedRow["tokens"]>) =>
 			made("a", tokens, { unpriced: true, notionalCost: 0 });

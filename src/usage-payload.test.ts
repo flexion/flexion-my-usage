@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
+	CACHE_BEHAVIORS,
+	cacheBehavior,
 	type DayBucket,
 	efficiencyOf,
 	latencyBucketIndex,
@@ -9,6 +11,7 @@ import {
 	type UsagePayload,
 	usagePayloadJson,
 } from "./usage-payload.js";
+import { cacheLatency } from "./web/lib/latency.fixtures.js";
 
 describe("usagePayloadJson", () => {
 	it("round-trips the payload through JSON unchanged", () => {
@@ -95,6 +98,9 @@ describe("usagePayloadJson", () => {
 				],
 				overall: { responses: 2, p50: 1_500, p95: 1_950, p99: 1_990 },
 				buckets: [0, 2, 0, 0, 0, 0, 0],
+				byCacheBehavior: cacheLatency({
+					hit: { responses: 2, p50: 1_500, p95: 1_950, p99: 1_990 },
+				}),
 			},
 			projects: [
 				{ project: "/work/a", responses: 2, tokens: 30, notionalCost: 0.5 },
@@ -396,5 +402,42 @@ describe("latencyBucketIndex", () => {
 		expect(
 			[9_999, 10_000, 19_999, 20_000, 39_999, 40_000].map(latencyBucketIndex),
 		).toEqual([2, 3, 3, 4, 4, 5]);
+	});
+});
+
+describe("cacheBehavior", () => {
+	it("classes a response that read no cache and wrote none as no cache", () => {
+		expect(cacheBehavior(0, 0)).toBe("none");
+	});
+
+	it("classes a response that only read the cache as a hit", () => {
+		expect(cacheBehavior(1_000, 0)).toBe("hit");
+	});
+
+	it("classes a response with 10% of its cache tokens written as mixed: under 10% is a hit", () => {
+		expect(cacheBehavior(900, 100)).toBe("mixed");
+		expect(cacheBehavior(901, 99)).toBe("hit");
+	});
+
+	it("classes a response with 80% of its cache tokens written as mixed: over 80% is a miss", () => {
+		expect(cacheBehavior(200, 800)).toBe("mixed");
+		expect(cacheBehavior(199, 801)).toBe("miss");
+	});
+
+	it("classes a response that only wrote the cache as a miss", () => {
+		expect(cacheBehavior(0, 500)).toBe("miss");
+	});
+
+	it("classes by the share of writes, not by their size: a few tokens act like a lot", () => {
+		expect(cacheBehavior(1, 0)).toBe("hit");
+		expect(cacheBehavior(0, 1)).toBe("miss");
+		expect(cacheBehavior(1, 1)).toBe("mixed");
+		expect(cacheBehavior(5_000_000, 400_000)).toBe("hit");
+	});
+});
+
+describe("CACHE_BEHAVIORS", () => {
+	it("lists the four behaviours in the order the table shows them", () => {
+		expect(CACHE_BEHAVIORS).toEqual(["none", "hit", "mixed", "miss"]);
 	});
 });

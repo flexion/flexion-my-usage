@@ -1,6 +1,11 @@
 // Test support for the Response latency ordering (myusage-gow.54): the one set of models the lib
 // and the section tests both sort, so the two cannot drift apart.
-import type { ModelLatency } from "../../usage-payload";
+import {
+	CACHE_BEHAVIORS,
+	type CacheBehavior,
+	type CacheLatency,
+	type ModelLatency,
+} from "../../usage-payload.js";
 
 export const latencyModel = (
 	name: string,
@@ -39,3 +44,19 @@ export const LABELS: Record<string, string> = {
 
 /** The page's labeler for SORTABLE_MODELS. */
 export const sortableLabel = (key: string): string => LABELS[key] as string;
+
+/**
+ * The four cache behaviour entries of a payload (myusage-gow.50), in the order the server sends
+ * them. A behaviour left out has no timed response: 0 responses, 0 for each percentile.
+ */
+export const cacheLatency = (
+	given: Partial<Record<CacheBehavior, Omit<CacheLatency, "behavior">>> = {},
+): CacheLatency[] =>
+	CACHE_BEHAVIORS.map((behavior) => ({
+		behavior,
+		responses: 0,
+		p50: 0,
+		p95: 0,
+		p99: 0,
+		...given[behavior],
+	}));

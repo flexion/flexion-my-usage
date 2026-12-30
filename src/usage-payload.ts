@@ -361,6 +361,40 @@ export function latencyBucketIndex(ms: number): number {
 	return index;
 }
 
+/**
+ * How a timed response used the prompt cache (myusage-gow.50), by its own cache tokens: `none`
+ * read none and wrote none; otherwise by the share of its cache tokens that were writes, a `hit`
+ * under 10%, a `miss` over 80% and anything else `mixed`.
+ */
+export type CacheBehavior = "none" | "hit" | "mixed" | "miss";
+
+/** The four behaviours in the order the Response latency table lists them. */
+export const CACHE_BEHAVIORS: readonly CacheBehavior[] = [
+	"none",
+	"hit",
+	"mixed",
+	"miss",
+];
+
+/** The behaviour of a response that read `cacheRead` and wrote `cacheWrite` cache tokens. */
+export function cacheBehavior(
+	_cacheRead: number,
+	_cacheWrite: number,
+): CacheBehavior {
+	throw new Error("not implemented");
+}
+
+/** The timed responses of one cache behaviour: how many, and their response times in ms. */
+export interface CacheLatency {
+	behavior: CacheBehavior;
+	/** Timed responses of this behaviour; 0 when there are none, and then so are the percentiles. */
+	responses: number;
+	/** Milliseconds. */
+	p50: number;
+	p95: number;
+	p99: number;
+}
+
 /** The Response latency section's data for a window. */
 export interface LatencyUsage {
 	/** Every source with a response in the window, by name. */
@@ -375,6 +409,11 @@ export interface LatencyUsage {
 	 * no recorded time is in none.
 	 */
 	buckets: number[];
+	/**
+	 * The timed responses by cache behaviour, all models and sources together (myusage-gow.50).
+	 * Always four, in CACHE_BEHAVIORS order; a behaviour with no timed response has 0 responses.
+	 */
+	byCacheBehavior: CacheLatency[];
 }
 
 /** The project a response with no known folder is filed under. */

@@ -14,6 +14,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { UsagePayload } from "../usage-payload";
 import { App, announcement } from "./App";
 import { expectNoAxeViolations, FULL_PAYLOAD } from "./a11y.fixtures.js";
+import { cacheLatency } from "./lib/latency.fixtures.js";
 import { neverLoadDay } from "./loadDay.fixtures.js";
 
 // Each case renders the whole page and runs axe over every node of it; under a parallel coverage
@@ -51,6 +52,7 @@ const EMPTY: UsagePayload = {
 		byModel: [],
 		overall: null,
 		buckets: [0, 0, 0, 0, 0, 0, 0],
+		byCacheBehavior: cacheLatency(),
 	},
 	projects: [],
 	sessions: [],

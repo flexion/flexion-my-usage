@@ -753,6 +753,7 @@ function latencyCollector(t: RowTable): Collector<LatencyUsage> {
 			return {
 				overall,
 				buckets,
+				byCacheBehavior: [],
 				sources: sources.sort((a, b) => a.source.localeCompare(b.source)),
 				byModel: byModel.sort(
 					(a, b) =>

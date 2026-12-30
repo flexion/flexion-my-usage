@@ -17,6 +17,7 @@ import { percentile } from "./percentile.js";
 import { FIRST_PARTY_FALLBACK_LABEL, type PricedRow } from "./pricing.js";
 import { periodTotals, TOP_SESSIONS, unpricedModels } from "./usage-payload.js";
 import { previousWindowEnd, windowSpan } from "./usage-window.js";
+import { cacheLatency } from "./web/lib/latency.fixtures.js";
 
 // Every test runs in one fixed zone that observes daylight saving, never the machine's own. On a
 // UTC runner local days and UTC days coincide, so a bucketing that wrongly used UTC days would
@@ -1260,6 +1261,7 @@ describe("aggregateLatency", () => {
 			byModel: [],
 			overall: null,
 			buckets: [0, 0, 0, 0, 0, 0, 0],
+			byCacheBehavior: cacheLatency(),
 		});
 	});
 
@@ -1384,6 +1386,7 @@ describe("aggregateLatency", () => {
 			byModel: [],
 			overall: null,
 			buckets: [0, 0, 0, 0, 0, 0, 0],
+			byCacheBehavior: cacheLatency(),
 		});
 	});
 
@@ -1450,6 +1453,172 @@ describe("aggregateLatency", () => {
 					3,
 				).buckets,
 			).toEqual([0, 1, 0, 0, 0, 0, 0]);
+		});
+	});
+
+	describe("byCacheBehavior (timed responses classed by their own cache tokens)", () => {
+		// One response a class, 1 s to 4 s apart, all the same model and source.
+		const cached = (
+			durationMs: number,
+			cacheRead: number,
+			cacheWrite: number,
+			over: Partial<PricedRow> = {},
+		) =>
+			pricedRow({
+				...over,
+				durationMs,
+				tokens: { cacheRead, cacheWrite },
+			});
+		const NONE = (ms: number, over: Partial<PricedRow> = {}) =>
+			cached(ms, 0, 0, over);
+		const HIT = (ms: number, over: Partial<PricedRow> = {}) =>
+			cached(ms, 1_000, 0, over);
+		const MIXED = (ms: number, over: Partial<PricedRow> = {}) =>
+			cached(ms, 900, 100, over);
+		const MISS = (ms: number, over: Partial<PricedRow> = {}) =>
+			cached(ms, 0, 500, over);
+
+		it("has four entries in order, with no responses and zeros, for a window with none", () => {
+			expect(latency([]).byCacheBehavior).toEqual(cacheLatency());
+			expect(latency([]).byCacheBehavior.map((e) => e.behavior)).toEqual([
+				"none",
+				"hit",
+				"mixed",
+				"miss",
+			]);
+		});
+
+		it("gives each class its own response and p50, p95 and p99, whichever order the responses come in", () => {
+			// Hit: 1s 2s 3s 4s (ranks 1.5, 2.85, 2.97 of 0..3); miss: one response; the others empty.
+			const out = latency([
+				MISS(7_000),
+				HIT(3_000),
+				HIT(1_000),
+				HIT(4_000),
+				HIT(2_000),
+			]).byCacheBehavior;
+			expect(out.map((e) => [e.behavior, e.responses])).toEqual([
+				["none", 0],
+				["hit", 4],
+				["mixed", 0],
+				["miss", 1],
+			]);
+			const hit = out[1];
+			expect(hit?.p50).toBeCloseTo(2_500, 6);
+			expect(hit?.p95).toBeCloseTo(3_850, 6);
+			expect(hit?.p99).toBeCloseTo(3_970, 6);
+			expect(out[3]).toEqual({
+				behavior: "miss",
+				responses: 1,
+				p50: 7_000,
+				p95: 7_000,
+				p99: 7_000,
+			});
+			expect(out[0]).toEqual(cacheLatency()[0]);
+			expect(out[2]).toEqual(cacheLatency()[2]);
+		});
+
+		it("would fail if faked: one response a class, 1 s to 4 s, is 1 response and its own duration in every column of its row", () => {
+			// All the same model and source, so a table by model, or one that gives every row the
+			// window's pooled figures (p50 2.5 s), cannot pass.
+			const out = latency([NONE(1_000), HIT(2_000), MIXED(3_000), MISS(4_000)]);
+			expect(out.byModel).toHaveLength(1);
+			expect(out.overall?.p50).toBeCloseTo(2_500, 6);
+			expect(out.byCacheBehavior).toEqual([
+				{ behavior: "none", responses: 1, p50: 1_000, p95: 1_000, p99: 1_000 },
+				{ behavior: "hit", responses: 1, p50: 2_000, p95: 2_000, p99: 2_000 },
+				{ behavior: "mixed", responses: 1, p50: 3_000, p95: 3_000, p99: 3_000 },
+				{ behavior: "miss", responses: 1, p50: 4_000, p95: 4_000, p99: 4_000 },
+			]);
+		});
+
+		it("classes on the edges of the rule: 10% written is mixed, 80% mixed, just past either a hit or a miss", () => {
+			const out = latency([
+				cached(1_000, 901, 99),
+				cached(2_000, 900, 100),
+				cached(3_000, 200, 800),
+				cached(4_000, 199, 801),
+			]).byCacheBehavior;
+			expect(out.map((e) => [e.behavior, e.responses, e.p50])).toEqual([
+				["none", 0, 0],
+				["hit", 1, 1_000],
+				["mixed", 2, 2_500],
+				["miss", 1, 4_000],
+			]);
+		});
+
+		it("classes each response by its own tokens, pooling every model and source in a class", () => {
+			const out = latency([
+				HIT(1_000, { model: "a", source: "claude" }),
+				HIT(3_000, { model: "b", source: "opencode" }),
+				HIT(5_000, { provider: "gateway", model: "a" }),
+				MISS(9_000, { model: "a" }),
+			]).byCacheBehavior;
+			expect(out.map((e) => [e.behavior, e.responses, e.p50])).toEqual([
+				["none", 0, 0],
+				["hit", 3, 3_000],
+				["mixed", 0, 0],
+				["miss", 1, 9_000],
+			]);
+		});
+
+		it("leaves a response with no recorded time in no class, whatever its cache tokens", () => {
+			const out = latency([
+				HIT(1_000),
+				pricedRow({ tokens: { cacheRead: 1_000, cacheWrite: 0 } }),
+				pricedRow({ tokens: { cacheRead: 0, cacheWrite: 900 } }),
+				pricedRow({ source: "other" }),
+			]).byCacheBehavior;
+			expect(out.map((e) => e.responses)).toEqual([0, 1, 0, 0]);
+		});
+
+		it("adds up to the sources' timed responses", () => {
+			const out = latency([
+				NONE(100, { source: "opencode" }),
+				HIT(3_000, { source: "claude" }),
+				MIXED(5_000, { source: "claude", model: "other" }),
+				MISS(90_000, { source: "claude" }),
+				pricedRow({ source: "opencode" }),
+			]);
+			expect(out.byCacheBehavior.reduce((n, e) => n + e.responses, 0)).toBe(
+				out.sources.reduce((n, s) => n + s.timed, 0),
+			);
+			expect(out.byCacheBehavior.map((e) => e.responses)).toEqual([1, 1, 1, 1]);
+		});
+
+		it("does not depend on the order of the rows", () => {
+			const rows = [
+				NONE(250, { model: "a" }),
+				HIT(1_000),
+				HIT(2_500, { source: "claude" }),
+				MIXED(4_000, { model: "b" }),
+				MISS(8_000),
+				MISS(500, { source: "claude" }),
+				HIT(1_800, { model: "b" }),
+			];
+			const expected = latency(rows).byCacheBehavior;
+			expect(expected.map((e) => e.responses)).toEqual([1, 3, 1, 2]);
+			expect(latency([...rows].reverse()).byCacheBehavior).toEqual(expected);
+			expect(
+				latency([...rows.slice(3), ...rows.slice(0, 3)]).byCacheBehavior,
+			).toEqual(expected);
+		});
+
+		it("covers the same window as the daily buckets", () => {
+			const out = latency(
+				[
+					HIT(1_000, { timestamp: at(2026, 9, 16, 23) }),
+					HIT(3_000, { timestamp: at(2026, 9, 17, 0) }),
+					MISS(9_000, { timestamp: at(2026, 9, 20, 0) }),
+				],
+				3,
+			).byCacheBehavior;
+			expect(out.map((e) => [e.responses, e.p50])).toEqual([
+				[0, 0],
+				[1, 3_000],
+				[0, 0],
+				[0, 0],
+			]);
 		});
 	});
 
@@ -2335,6 +2504,47 @@ describe("aggregateWindow", () => {
 		expect(buckets(null)).toEqual([1, 2, 0, 0, 0, 0, 0]);
 		expect(buckets("opencode")).toEqual([0, 2, 0, 0, 0, 0, 0]);
 		expect(buckets("claude")).toEqual([1, 0, 0, 0, 0, 0, 0]);
+	});
+
+	it("with a source, classes only that source's timed responses by cache behaviour", () => {
+		const row = (source: string, ms: number, read: number, written: number) =>
+			pricedRow({
+				source,
+				durationMs: ms,
+				tokens: { cacheRead: read, cacheWrite: written },
+			});
+		const rows = [
+			row("claude", 1_000, 1_000, 0),
+			row("opencode", 3_000, 1_000, 0),
+			row("opencode", 5_000, 0, 700),
+			row("opencode", 7_000, 0, 0),
+			pricedRow({ source: "opencode", tokens: { cacheRead: 1_000 } }),
+		];
+		const byCache = (source: string | null) =>
+			aggregateWindow(
+				tabulate(rows),
+				WINDOW,
+				NOW(),
+				source,
+			).latency.byCacheBehavior.map((e) => [e.behavior, e.responses, e.p50]);
+		expect(byCache(null)).toEqual([
+			["none", 1, 7_000],
+			["hit", 2, 2_000],
+			["mixed", 0, 0],
+			["miss", 1, 5_000],
+		]);
+		expect(byCache("opencode")).toEqual([
+			["none", 1, 7_000],
+			["hit", 1, 3_000],
+			["mixed", 0, 0],
+			["miss", 1, 5_000],
+		]);
+		expect(byCache("claude")).toEqual([
+			["none", 0, 0],
+			["hit", 1, 1_000],
+			["mixed", 0, 0],
+			["miss", 0, 0],
+		]);
 	});
 
 	it("a source no row carries is all of them, as the data route answers an edited link", () => {

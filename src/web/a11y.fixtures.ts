@@ -7,6 +7,7 @@
 import axe from "axe-core";
 import { expect } from "vitest";
 import type { DayBucket, UsagePayload } from "../usage-payload";
+import { cacheLatency } from "./lib/latency.fixtures.js";
 
 /**
  * What jsdom lacks that an axe rule needs. Without `elementFromPoint`, `aria-hidden-focus` (a
@@ -191,6 +192,11 @@ export const FULL_PAYLOAD: UsagePayload = {
 		],
 		overall: { responses: 8, p50: 2_500, p95: 3_800, p99: 3_970 },
 		buckets: [0, 5, 3, 0, 0, 0, 0],
+		byCacheBehavior: cacheLatency({
+			none: { responses: 2, p50: 2_000, p95: 2_900, p99: 2_980 },
+			hit: { responses: 4, p50: 2_500, p95: 3_700, p99: 3_940 },
+			miss: { responses: 2, p50: 3_000, p95: 3_800, p99: 3_960 },
+		}),
 	},
 	projects: [
 		{

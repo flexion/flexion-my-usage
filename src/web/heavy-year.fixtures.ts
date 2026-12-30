@@ -10,6 +10,7 @@ import type {
 	UsagePayload,
 	UsageRow,
 } from "../usage-payload";
+import { cacheLatency } from "./lib/latency.fixtures.js";
 
 export const HEAVY_FIRST_DAY = new Date(2025, 5, 16);
 export const HEAVY_DAY_COUNT = 365;
@@ -222,6 +223,15 @@ export function heavyYearPayload(): UsagePayload {
 				latencySources.reduce((n, entry) => n + entry.timed, 0),
 				0,
 			],
+			// Every timed response is a cache hit.
+			byCacheBehavior: cacheLatency({
+				hit: {
+					responses: latencySources.reduce((n, entry) => n + entry.timed, 0),
+					p50: 30_500,
+					p95: 57_000,
+					p99: 59_500,
+				},
+			}),
 		},
 		projects,
 		sessions: Array.from({ length: 10 }, (_, i) => ({

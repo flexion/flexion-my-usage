@@ -1,9 +1,15 @@
 import type { Dirent } from "node:fs";
-import { readdir, readFile } from "node:fs/promises";
+import { readdir } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, join } from "node:path";
+import { fileLines } from "./lines.js";
 import { handleDiscoverError } from "./opencode.js";
-import type { NormalizedUsageRow, SourceHandle, UsageSource } from "./types.js";
+import type {
+	NormalizedUsageRow,
+	SourceHandle,
+	SourceReadOptions,
+	UsageSource,
+} from "./types.js";
 
 // Claude Code adapter: reads the session transcripts Claude Code writes as JSON Lines, one file
 // per session at <config dir>/projects/<project>/<session>.jsonl. The config dir is
@@ -26,6 +32,9 @@ import type { NormalizedUsageRow, SourceHandle, UsageSource } from "./types.js";
 // (see below). Skills read only the shape of user lines and the name of a Skill tool call; tools
 // read only the name of each tool_use block; duration reads only the timestamp of user lines; the
 // project is the assistant line's `cwd`, a folder path, read as written and never looked inside.
+//
+// A transcript is read as a stream of lines (see lines.ts), one parsed and dropped before the next,
+// so a file of any size is read in a fixed amount of memory.
 //
 // The provider is read off the model id (see providerFor): Bedrock and Vertex ids are priced under
 // their own cloud's rule, anything else as Anthropic API usage.
@@ -321,6 +330,12 @@ export async function discoverTranscripts(
 	return perProject.flat();
 }
 
+// read() takes the chunk size a transcript is read in, so a test can force many chunks on a small
+// file. Lives on this source's own type, like opencode's, not on the shared SourceReadOptions.
+export interface ReadOptions extends SourceReadOptions {
+	chunkSize?: number;
+}
+
 export const claudeSource = {
 	name: SOURCE,
 
@@ -328,7 +343,10 @@ export const claudeSource = {
 		return discoverTranscripts(join(configDir(), "projects"), listDirectory);
 	},
 
-	async read(handle: SourceHandle): Promise<NormalizedUsageRow[]> {
+	async read(
+		handle: SourceHandle,
+		options: ReadOptions = {},
+	): Promise<NormalizedUsageRow[]> {
 		const fileSession = basename(handle.path).replace(TRANSCRIPT, "");
 		// A sub-agent's file is named for the agent; the session it belongs to is on its lines.
 		const parentSession = SUBAGENT_PATH.exec(handle.path)?.[1];
@@ -337,7 +355,7 @@ export const claudeSource = {
 		const seenToolCalls = new Set<string>();
 		let activeSkill: string | undefined;
 		let lastUserAt: number | undefined;
-		for (const line of (await readFile(handle.path, "utf8")).split("\n")) {
+		for await (const line of fileLines(handle.path, options)) {
 			const record = parseRecord(line);
 			if (!record) continue;
 			if (record.type === "user") {

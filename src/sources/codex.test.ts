@@ -1621,6 +1621,134 @@ describe("codexSource.read: compressed rollouts", () => {
 	});
 });
 
+describe("codexSource.read: streamed rollouts", () => {
+	// A rollout is read a chunk at a time, one line parsed and dropped before the next, so a line
+	// or a character can be cut by a chunk boundary, and a line too long to hold is passed over like
+	// one that is not JSON. The chunk size is the second argument of read().
+	const MAX_LINE_BYTES = 64 * 1024 * 1024;
+
+	// A token_usage_record with a field the reader never looks at.
+	function recordNoting(notes: string, options: RecordOptions = {}): string {
+		return JSON.stringify({
+			...JSON.parse(record(options)),
+			ignored: { notes },
+		});
+	}
+
+	// A folder name of about 72 KB of 2-, 3- and 4-byte characters: a line far longer than any one
+	// piece the decompressor hands out, with a multi-byte run in a field the reader keeps.
+	const CWD = `/work/${"é€😀".repeat(8000)}`;
+
+	// About 80 KB of emoji at four byte offsets, in a field the reader ignores.
+	const NOTES = [0, 1, 2, 3]
+		.map((n) => `${"a".repeat(n)}${"😀".repeat(5000)}é€`)
+		.join(" ");
+
+	const twoResponses = () => [
+		sessionMeta(),
+		line("turn_context", {
+			turn_id: "turn-1",
+			cwd: CWD,
+			model: "gpt-5",
+		}),
+		record({ id: "resp_1" }),
+		recordNoting(NOTES, {
+			id: "resp_2",
+			usage: usage({ output_tokens: 60 }),
+			thread: usage({ output_tokens: 110, total_tokens: 1110 }),
+		}),
+	];
+
+	it("gives a zstd-compressed rollout read in 16-byte chunks the rows of the plain one read whole", async () => {
+		const home = await isolatedHome();
+		vi.stubEnv("CODEX_HOME", home);
+		const plain = await writeRollout(home, "plain", twoResponses());
+		const compressed = await writeArchived(
+			home,
+			"packed",
+			twoResponses(),
+			true,
+		);
+
+		const expected = await codexSource.read({ source: "codex", path: plain });
+		const chunked = await codexSource.read(
+			{ source: "codex", path: compressed },
+			{ chunkSize: 16 },
+		);
+
+		expect(expected.map((row) => row.messageId)).toEqual(["resp_1", "resp_2"]);
+		expect(expected[1]?.tokens.output).toBe(53);
+		expect(expected.map((row) => row.project)).toEqual([CWD, CWD]);
+		expect(chunked).toEqual(expected);
+	});
+
+	it("reads a rollout whose session_meta comes after its first token_usage_record as it always has, in 16-byte chunks", async () => {
+		const home = await isolatedHome();
+		vi.stubEnv("CODEX_HOME", home);
+		const path = await writeRollout(home, "late-meta", [
+			turnContext(),
+			record({ id: "resp_1" }),
+			sessionMeta({ id: "late-thread", model_provider: "azure", cwd: "/late" }),
+			record({ id: "resp_2" }),
+		]);
+
+		const rows = await codexSource.read(
+			{ source: "codex", path },
+			{ chunkSize: 16 },
+		);
+
+		expect(
+			rows.map((row) => [row.messageId, row.sessionId, row.provider]),
+		).toEqual([
+			["resp_1", "late-thread", "azure"],
+			["resp_2", "late-thread", "azure"],
+		]);
+		// The session and provider come from the first session_meta wherever it sits; the folder is
+		// the latest one seen so far, so the first response keeps its turn_context's.
+		expect(rows.map((row) => row.project)).toEqual(["/work", "/late"]);
+	});
+
+	it("keeps an older-format token_count's id in its thread's scope when the session_meta comes after it", async () => {
+		const only = usage();
+		const meta = () =>
+			sessionMeta({ id: "late-thread", model_provider: "azure" });
+
+		const first = await readLines([meta(), turnContext(), tokenCount(only)]);
+		const late = await readLines(
+			[turnContext(), tokenCount(only), meta()],
+			"late",
+		);
+
+		expect(first[0]?.messageId).toMatch(/^legacy:late-thread:/);
+		expect(late.map((row) => row.messageId)).toEqual(
+			first.map((row) => row.messageId),
+		);
+		expect(late.map((row) => row.sessionId)).toEqual(["late-thread"]);
+		expect(late.map((row) => row.provider)).toEqual(["azure"]);
+	});
+
+	it("passes over a line longer than 64 MiB like one that is not JSON, and reads the rest", async () => {
+		const home = await isolatedHome();
+		vi.stubEnv("CODEX_HOME", home);
+		const path = await writeRollout(home, "huge", [
+			sessionMeta(),
+			turnContext(),
+			record({ id: "before" }),
+			recordNoting("x".repeat(MAX_LINE_BYTES + 1), { id: "huge" }),
+			"not json",
+			record({
+				id: "after",
+				usage: usage({ output_tokens: 70 }),
+				thread: usage({ output_tokens: 120, total_tokens: 1120 }),
+			}),
+		]);
+
+		const rows = await codexSource.read({ source: "codex", path });
+
+		expect(rows.map((row) => row.messageId)).toEqual(["before", "after"]);
+	});
+});
+
 describe("codexSource.read: pricing", () => {
 	it("prices a row at the model's own rates, input net of the cached tokens", async () => {
 		const M = 1_000_000;

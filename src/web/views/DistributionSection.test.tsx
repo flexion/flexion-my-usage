@@ -2,17 +2,23 @@
 // Renders the real histogram - recharts included - in jsdom (ResponsiveContainer's
 // initialDimension gives it a size to lay out against) and reads what it draws.
 import {
+	act,
 	cleanup,
 	fireEvent,
 	render,
 	screen,
 	within,
 } from "@testing-library/react";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { DayBucket } from "../../usage-payload";
 import { REFERENCE_COLOR } from "../lib/chartTheme";
 import { DistributionSection } from "./DistributionSection";
 
+// The measure is kept in the address (myusage-gow.73): every test starts from a bare one, on a
+// fresh history entry, so a count of entries can see a push.
+beforeEach(() => {
+	window.history.pushState(null, "", "/");
+});
 afterEach(cleanup);
 
 function day(date: string, notionalCost: number, tokens: number): DayBucket {
@@ -427,5 +433,70 @@ describe("DistributionSection", () => {
 		fireEvent.click(screen.getByRole("button", { name: "Tokens" }));
 		expect(screen.queryByText("No cost recorded in this window.")).toBeNull();
 		expect(screen.queryByRole("list", { name: "Day figures" })).toBeTruthy();
+	});
+});
+
+describe("DistributionSection: the measure kept in the address", () => {
+	const at = (search: string) =>
+		window.history.replaceState(null, "", `/${search}`);
+
+	it("opens on the measure the address names", () => {
+		at("?rank=tokens&dist=tokens");
+		renderSection();
+		expect(pressed("Tokens")).toBe("true");
+		expect(pressed("Cost")).toBe("false");
+		expect(
+			screen.getByRole("heading", { name: "Tokens distribution by day" }),
+		).toBeTruthy();
+	});
+
+	it("a click writes dist to the address on the same history entry, and every other parameter stays", () => {
+		at("?window=7d&source=claude&rank=tokens&metric=tokens#distribution");
+		renderSection();
+		const entries = window.history.length;
+		fireEvent.click(screen.getByRole("button", { name: "Tokens" }));
+		expect(window.location.search).toBe(
+			"?window=7d&source=claude&rank=tokens&metric=tokens&dist=tokens",
+		);
+		expect(window.location.hash).toBe("#distribution");
+		expect(window.history.length).toBe(entries);
+		expect(pressed("Tokens")).toBe("true");
+		fireEvent.click(screen.getByRole("button", { name: "Cost" }));
+		expect(window.location.search).toBe(
+			"?window=7d&source=claude&rank=tokens&metric=tokens",
+		);
+		expect(window.history.length).toBe(entries);
+	});
+
+	it("a popstate alone moves the pressed toggle", () => {
+		renderSection();
+		expect(pressed("Cost")).toBe("true");
+		at("?dist=tokens");
+		act(() => {
+			window.dispatchEvent(new PopStateEvent("popstate"));
+		});
+		expect(pressed("Tokens")).toBe("true");
+		at("");
+		act(() => {
+			window.dispatchEvent(new PopStateEvent("popstate"));
+		});
+		expect(pressed("Cost")).toBe("true");
+	});
+
+	it("a value it does not know opens on Cost and leaves the address alone", () => {
+		at("?dist=bogus&window=7d");
+		const entries = window.history.length;
+		renderSection();
+		expect(pressed("Cost")).toBe("true");
+		expect(window.location.search).toBe("?dist=bogus&window=7d");
+		expect(window.history.length).toBe(entries);
+	});
+
+	it("a section mounted afresh (as the dashboard is at every window pick) opens on the measure chosen", () => {
+		const first = renderSection();
+		fireEvent.click(screen.getByRole("button", { name: "Tokens" }));
+		first.unmount();
+		renderSection();
+		expect(pressed("Tokens")).toBe("true");
 	});
 });

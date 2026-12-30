@@ -79,6 +79,11 @@ export interface RatesPerMillion {
 	cacheRead: number | null;
 	/** Null when the entry has no cache-write rate: responses that wrote the cache are unpriced. */
 	cacheWrite: number | null;
+	/**
+	 * Present only when the entry has a 1-hour cache-write rate (and no override of the cache-write
+	 * rate replaced it): the rate of the part of the cache writes made to the 1-hour cache.
+	 */
+	cacheWrite1h?: number;
 	/** Null when the entry has no reasoning rate of its own: reasoning is then billed as output. */
 	reasoning: number | null;
 }
@@ -114,6 +119,11 @@ export interface RateCard {
 export interface PricedTokens extends TokenBuckets {
 	provider: string;
 	model: string;
+	/**
+	 * The part of `cacheWrite` made to the 1-hour cache, billed at the model's 1-hour rate when it
+	 * has one. Present only when it is above zero.
+	 */
+	cacheWrite1h?: number;
 }
 
 /** A model with usage no published rate covered, its unpriced tokens summed over the window. */

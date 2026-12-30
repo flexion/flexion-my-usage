@@ -40,6 +40,14 @@ function rateRows(rates: RatesPerMillion): [string, string][] {
 		["Input", formatRate(rates.input)],
 		["Cache read", shown(rates.cacheRead, NONE)],
 		["Cache write", shown(rates.cacheWrite, NONE)],
+		...(rates.cacheWrite1h === undefined
+			? []
+			: [
+					["Cache write (1 hour)", formatRate(rates.cacheWrite1h)] as [
+						string,
+						string,
+					],
+				]),
 		["Output", formatRate(rates.output)],
 		["Reasoning", shown(rates.reasoning, BILLED_AS_OUTPUT)],
 	];

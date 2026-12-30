@@ -54,6 +54,8 @@ export interface ModelRates {
 	cacheRead?: number;
 	/** `cache_creation_input_token_cost`, when published. */
 	cacheWrite?: number;
+	/** `cache_creation_input_token_cost_above_1hr`, the 1-hour cache-write rate, when published. */
+	cacheWrite1h?: number;
 	/** `output_cost_per_reasoning_token`, when billed separately. */
 	reasoning?: number;
 }
@@ -148,13 +150,22 @@ function parseEntry(value: unknown): ModelRates | undefined {
 	}
 	const cacheRead = optionalRate(value.cache_read_input_token_cost);
 	const cacheWrite = optionalRate(value.cache_creation_input_token_cost);
+	const cacheWrite1h = optionalRate(
+		value.cache_creation_input_token_cost_above_1hr,
+	);
 	const reasoning = optionalRate(value.output_cost_per_reasoning_token);
-	if (cacheRead === null || cacheWrite === null || reasoning === null) {
+	if (
+		cacheRead === null ||
+		cacheWrite === null ||
+		cacheWrite1h === null ||
+		reasoning === null
+	) {
 		return undefined;
 	}
 	const rates: ModelRates = { provider, input, output };
 	if (cacheRead !== undefined) rates.cacheRead = cacheRead;
 	if (cacheWrite !== undefined) rates.cacheWrite = cacheWrite;
+	if (cacheWrite1h !== undefined) rates.cacheWrite1h = cacheWrite1h;
 	if (reasoning !== undefined) rates.reasoning = reasoning;
 	return rates;
 }

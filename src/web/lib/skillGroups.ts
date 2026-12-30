@@ -2,7 +2,7 @@
 // the text before the first colon, when two or more do, collapse into one `ns:*` row. A name with
 // no colon, one that starts with a colon, and a prefix with a single skill stay ordinary rows.
 import type { SkillTotals } from "../../usage-payload";
-import { nextSort, sortedBy, type TableSort } from "./tableSort";
+import { nextSort, sortedBy, sortParam, type TableSort } from "./tableSort";
 
 /** A skill inside a group: its full name, and the name without the prefix. */
 export interface GroupMember extends SkillTotals {
@@ -68,10 +68,19 @@ export function skillRows(bySkill: readonly SkillTotals[]): SkillRow[] {
 }
 
 /** A column of the Skills table that can be sorted. */
-export type SkillSortKey =
-	"skill" | "invocations" | "responses" | "notionalCost";
+export const SKILL_SORT_KEYS = [
+	"skill",
+	"invocations",
+	"responses",
+	"notionalCost",
+] as const;
+
+export type SkillSortKey = (typeof SKILL_SORT_KEYS)[number];
 
 export type SkillSort = TableSort<SkillSortKey>;
+
+/** The table's sort in the address: `skills=<column>.<asc|desc>`. */
+export const SKILL_SORT_PARAM = sortParam("skills", SKILL_SORT_KEYS);
 
 /** The sort a press of a header gives: Skill A to Z, figures largest first. */
 export function nextSkillSort(

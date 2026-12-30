@@ -5,7 +5,7 @@
 // ones that do, never as a zero, and a window where none does says so instead of drawing an
 // empty table. Sources time a response differently (see the caption), so the figures pool them
 // and say that they do.
-import { type CSSProperties, useState } from "react";
+import type { CSSProperties } from "react";
 import {
 	Bar,
 	BarChart,
@@ -26,7 +26,7 @@ import { TableScroller } from "../components/TableScroller";
 import { AXIS_STYLE, CHART_COLORS, GRID_STYLE } from "../lib/chartTheme";
 import { formatDuration, formatInt } from "../lib/formatters";
 import {
-	type LatencySort,
+	LATENCY_SORT_PARAM,
 	type LatencySortKey,
 	nextLatencySort,
 	sortModelLatency,
@@ -38,6 +38,8 @@ import {
 	latencyBucketTable,
 } from "../lib/latencyBuckets";
 import { modelKey } from "../lib/modelStacks";
+import { sameSort } from "../lib/tableSort";
+import { useUrlParam } from "../lib/useUrlParam";
 import { SECTION_IDS } from "../sections";
 
 const COLUMNS: { key: LatencySortKey; title: string; left?: boolean }[] = [
@@ -157,7 +159,14 @@ export function LatencySection({
 	windowLabel: string;
 }) {
 	const { sources, byModel, overall, buckets, byCacheBehavior } = latency;
-	const [sort, setSort] = useState<LatencySort | null>(null);
+	// The sort is in the address (myusage-gow.74), not state here: the dashboard is swapped for a
+	// loading skeleton at every window or source pick, which unmounts this section. A press is the
+	// same place drawn differently, so it rewrites the current history entry.
+	const [sort, chooseSort] = useUrlParam(
+		LATENCY_SORT_PARAM.read,
+		LATENCY_SORT_PARAM.write,
+		sameSort,
+	);
 	const sourceList = (
 		<ul style={SOURCES}>
 			{sources.map((entry) => (
@@ -236,7 +245,9 @@ export function LatencySection({
 											title={title}
 											left={left}
 											direction={sort?.key === key ? sort.direction : null}
-											onSort={() => setSort(nextLatencySort(sort, key))}
+											onSort={() =>
+												chooseSort(nextLatencySort(sort, key), "replace")
+											}
 										/>
 									))}
 								</tr>

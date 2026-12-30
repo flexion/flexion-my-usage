@@ -2,6 +2,7 @@
 // newest first, picked from the rows the server already holds in memory (the same columns every
 // other section sweeps, see aggregate.ts). Pure: a table and a day in, plain data out.
 import type { RowTable } from "./aggregate.js";
+import { stopReasonOf } from "./sources/stop-reason.js";
 import {
 	DAY_PARAM,
 	type DayResponse,
@@ -84,6 +85,7 @@ function responseAt(table: RowTable, i: number): DayResponse {
 		cost: row.unpriced ? null : row.notionalCost,
 		// A source that reads tool calls and saw none called none; one that does not read them says nothing.
 		tools: row.toolsReported ? (row.toolCalls?.length ?? 0) : null,
+		stopReason: stopReasonOf(row.stopReason) ?? null,
 		responseMs: row.durationMs ?? null,
 	};
 }

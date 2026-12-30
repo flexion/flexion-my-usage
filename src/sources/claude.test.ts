@@ -63,6 +63,8 @@ interface LineOptions {
 	content?: unknown;
 	/** Extra top-level fields on the line, e.g. isSidechain. */
 	top?: Record<string, unknown>;
+	/** The message's `stop_reason`, as written (null, a string, or anything); left off when not given. */
+	stopReason?: unknown;
 }
 
 function assistantLine(options: LineOptions = {}): string {
@@ -85,6 +87,7 @@ function assistantLine(options: LineOptions = {}): string {
 				cache_read_input_tokens: 30,
 				cache_creation_input_tokens: 40,
 			},
+			...("stopReason" in options ? { stop_reason: options.stopReason } : {}),
 		},
 	});
 }
@@ -1158,6 +1161,149 @@ describe("claudeSource.read: tools", () => {
 		]);
 		expect(rows[0]?.toolCalls).toEqual(["Bash"]);
 		expect(JSON.stringify(rows)).not.toContain("SECRET");
+	});
+});
+
+describe("claudeSource.read: stop reason", () => {
+	// A read of `lines`, as [messageId, stop reason].
+	async function stopsOf(lines: string[]) {
+		const rows = await readLines(lines);
+		return rows.map((row) => [row.messageId, row.stopReason]);
+	}
+
+	it("takes the reason from the line that has one: null on the first two lines of a response, tool_use on the last", async () => {
+		expect(
+			await stopsOf([
+				assistantLine({
+					id: "a",
+					usage: { output_tokens: 5 },
+					stopReason: null,
+				}),
+				assistantLine({
+					id: "a",
+					usage: { output_tokens: 9 },
+					stopReason: null,
+				}),
+				assistantLine({
+					id: "a",
+					usage: { output_tokens: 12 },
+					stopReason: "tool_use",
+				}),
+			]),
+		).toEqual([["a", "tool_use"]]);
+	});
+
+	it("keeps the reason when the line that has it is not the line with the most output", async () => {
+		expect(
+			await stopsOf([
+				assistantLine({
+					id: "a",
+					usage: { output_tokens: 50 },
+					stopReason: null,
+				}),
+				assistantLine({
+					id: "a",
+					usage: { output_tokens: 5 },
+					stopReason: "end_turn",
+				}),
+			]),
+		).toEqual([["a", "end_turn"]]);
+	});
+
+	it("gives none to a response whose lines carry no reason, or a null one", async () => {
+		expect(
+			await stopsOf([
+				assistantLine({ id: "a" }),
+				assistantLine({ id: "b", stopReason: null }),
+			]),
+		).toEqual([
+			["a", undefined],
+			["b", undefined],
+		]);
+	});
+
+	it.each([
+		["a 200-character value", "a".repeat(200)],
+		["a value with a space", "tool use"],
+		["a value with an upper-case letter", "Tool_use"],
+		["a value with a digit", "tool2"],
+		["an empty string", ""],
+		["a number", 7],
+		["an object", { reason: "end_turn" }],
+		["a list", ["end_turn"]],
+		["true", true],
+	])("drops %s", async (_name, value) => {
+		const rows = await readLines([assistantLine({ stopReason: value })]);
+		expect(rows).toHaveLength(1);
+		expect(rows[0]?.stopReason).toBeUndefined();
+	});
+
+	it("keeps a reason of 32 characters and drops one of 33", async () => {
+		const edge = `${"a".repeat(15)}_${"b".repeat(16)}`;
+		expect(edge).toHaveLength(32);
+		expect(
+			await stopsOf([assistantLine({ id: "a", stopReason: edge })]),
+		).toEqual([["a", edge]]);
+		expect(
+			await stopsOf([assistantLine({ id: "b", stopReason: `${edge}c` })]),
+		).toEqual([["b", undefined]]);
+	});
+
+	it("ignores an unusable reason on a later line of a response that had a good one", async () => {
+		expect(
+			await stopsOf([
+				assistantLine({ id: "a", stopReason: "max_tokens" }),
+				assistantLine({ id: "a", stopReason: "Not A Word" }),
+			]),
+		).toEqual([["a", "max_tokens"]]);
+	});
+
+	it("reads nothing else new from the line: the row has the reason and no other new field", async () => {
+		const [row] = await readLines([assistantLine({ stopReason: "end_turn" })]);
+		expect(Object.keys(row ?? {}).sort()).toEqual(
+			[
+				"messageId",
+				"model",
+				"provider",
+				"reasoningUnreported",
+				"sessionId",
+				"skillsReported",
+				"source",
+				"stopReason",
+				"timestamp",
+				"toolsReported",
+				"tokens",
+			].sort(),
+		);
+	});
+
+	it("keeps, of two copies of a response in two transcripts, the reason of the copy de-duplication keeps", async () => {
+		const home = await isolatedHome();
+		vi.stubEnv("CLAUDE_CONFIG_DIR", home);
+		// The copy in "resumed" has more output, so it is the one kept, and its reason comes with it.
+		await writeTranscript(home, "-proj", "original", [
+			assistantLine({
+				id: "grew",
+				usage: { output_tokens: 5 },
+				stopReason: "tool_use",
+			}),
+		]);
+		await writeTranscript(home, "-proj", "resumed", [
+			assistantLine({
+				id: "grew",
+				usage: { output_tokens: 50 },
+				stopReason: "end_turn",
+			}),
+		]);
+		const handles = await claudeSource.discover();
+		const read = await Promise.all(
+			handles.map((handle) => claudeSource.read(handle)),
+		);
+		const kept = dedupeRows(read.flat());
+		expect(read.flat()).toHaveLength(2);
+		expect(kept).toHaveLength(1);
+		expect(kept[0]?.tokens.output).toBe(50);
+		expect(kept[0]?.stopReason).toBe("end_turn");
 	});
 });
 

@@ -233,6 +233,29 @@ describe("selectDayResponses", () => {
 		).toEqual([2, 0, null]);
 	});
 
+	it("sends each response's stop reason, null for a source that reports none and for a value that is not a lowercase word", () => {
+		const rows = [
+			row(at(6, 10, 9), { stopReason: "tool_use" }),
+			row(at(6, 10, 10), { source: "codex" }),
+			row(at(6, 10, 11), { source: "opencode" }),
+			row(at(6, 10, 12), { stopReason: "Not A Word" }),
+			row(at(6, 10, 13), { stopReason: "a".repeat(33) }),
+			row(at(6, 10, 14), { stopReason: "max_tokens" }),
+		];
+		expect(
+			selectDayResponses(tabulate(rows), "2026-06-10", null).responses.map(
+				(r) => [r.source, r.stopReason],
+			),
+		).toEqual([
+			["claude", "max_tokens"],
+			["claude", null],
+			["claude", null],
+			["opencode", null],
+			["codex", null],
+			["claude", "tool_use"],
+		]);
+	});
+
 	it("leaves the response time null when the source reports none", () => {
 		const rows = [row(at(6, 10, 9)), row(at(6, 10, 10), { durationMs: 2_500 })];
 		expect(
@@ -276,6 +299,7 @@ describe("selectDayResponses", () => {
 			cacheWrite: 5,
 			cost: 1.25,
 			tools: null,
+			stopReason: null,
 			responseMs: 900,
 		});
 	});

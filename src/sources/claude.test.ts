@@ -1,4 +1,4 @@
-import { mkdir, readdir, writeFile } from "node:fs/promises";
+import { mkdir, readdir, stat, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -713,6 +713,93 @@ describe("claudeSource.read", () => {
 				path: join(home, "missing.jsonl"),
 			}),
 		).rejects.toThrow(/ENOENT/);
+	});
+});
+
+describe("claudeSource.read: streamed transcripts", () => {
+	// A transcript is read a chunk at a time, so a line or a character can be cut by a chunk
+	// boundary, and a line too long to hold is passed over like one that is not JSON. The chunk
+	// size is the second argument of read(), so a test can force many chunks on a small file.
+	const at = (time: string) => `2026-03-04T10:${time}Z`;
+	const MAX_LINE_BYTES = 64 * 1024 * 1024;
+
+	async function pathOf(lines: string[]): Promise<string> {
+		const home = await isolatedHome();
+		return writeTranscript(home, "-proj", "sess-1", lines);
+	}
+
+	it("gives the one row of a response written on three lines, read in 16-byte chunks", async () => {
+		const lines = [
+			userLine("go", { timestamp: at("00:00.000") }),
+			assistantLine({
+				id: "a",
+				timestamp: at("00:01.000"),
+				usage: { input_tokens: 10, output_tokens: 5 },
+				content: [toolUse("Read", "toolu_1")],
+			}),
+			assistantLine({
+				id: "a",
+				timestamp: at("00:02.500"),
+				usage: { input_tokens: 10, output_tokens: 12 },
+				content: [toolUse("Bash", "toolu_2")],
+			}),
+			assistantLine({
+				id: "a",
+				timestamp: at("00:04.000"),
+				usage: { input_tokens: 10, output_tokens: 20 },
+			}),
+		];
+		const path = await pathOf(lines);
+		const handle = { source: "claude", path };
+
+		const chunked = await claudeSource.read(handle, { chunkSize: 16 });
+
+		expect(chunked).toHaveLength(1);
+		expect(chunked[0]).toMatchObject({
+			messageId: "a",
+			tokens: { input: 10, output: 20 },
+			toolCalls: ["Read", "Bash"],
+			durationMs: 4_000,
+		});
+		expect(chunked).toEqual(await claudeSource.read(handle));
+	});
+
+	it("reads a multi-byte character cut by a chunk boundary", async () => {
+		// About 72 KB of 2-, 3- and 4-byte characters in each of three fields, so the transcript
+		// spans several 64 KiB reads and one of them ends inside a character.
+		const text = "é€😀".repeat(8000);
+		const lines = [
+			userLine(text, { timestamp: at("00:00.000") }),
+			assistantLine({
+				id: "a",
+				timestamp: at("00:01.000"),
+				content: [{ type: "text", text }],
+				top: { cwd: `/work/${text}` },
+			}),
+		];
+		const path = await pathOf(lines);
+
+		const rows = await claudeSource.read({ source: "claude", path });
+
+		expect(rows).toHaveLength(1);
+		expect(rows[0]?.project).toBe(`/work/${text}`);
+	});
+
+	it("passes over a line longer than 64 MiB like one that is not JSON, and reads the rest", async () => {
+		const path = await pathOf([
+			assistantLine({ id: "before", timestamp: at("00:01.000") }),
+			assistantLine({
+				id: "huge",
+				timestamp: at("00:02.000"),
+				content: [{ type: "text", text: "x".repeat(MAX_LINE_BYTES + 1) }],
+			}),
+			"not json",
+			assistantLine({ id: "after", timestamp: at("00:03.000") }),
+		]);
+
+		const rows = await claudeSource.read({ source: "claude", path });
+
+		expect(rows.map((row) => row.messageId)).toEqual(["before", "after"]);
 	});
 });
 
@@ -1433,6 +1520,10 @@ describe("claudeSource through runCli: one response in two transcripts", () => {
 			loadAssets: async () => FILES,
 			discover: combined.discover,
 			read: combined.read,
+			stat: async (handle) => {
+				const { size, mtimeMs } = await stat(handle.path);
+				return { size, mtimeMs };
+			},
 			now: () => new Date(),
 			price: async (rows) => {
 				scanned = rows.length;

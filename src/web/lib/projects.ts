@@ -1,6 +1,6 @@
 // The Projects section's rows: the payload's per-folder totals, labelled by the folder's last two
-// segments, merged where two folders share a label, and cut to the top few with the tail folded
-// into one Other row. Plain data in, plain data out, like the other lib modules.
+// segments (a Claude Code worktree by its repository's), merged where two folders share a label,
+// and cut to the top few with the tail folded into one Other row. Plain data in, plain data out, like the other lib modules.
 import type { ProjectTotals } from "../../usage-payload";
 import { nextSort, type TableSort } from "./tableSort";
 
@@ -11,15 +11,33 @@ export const PROJECT_TOP_N = 8;
 const LABEL_SEGMENTS = 2;
 
 /**
+ * Where a Claude Code worktree's repository ends: the index of the first `.claude` segment that
+ * has a repository segment before it and is followed by `worktrees` and a `<name>`, or -1.
+ * Whole segments only, so "my.claude" or "worktrees-old" do not count.
+ */
+function worktreeStart(segments: string[]): number {
+	return segments.findIndex(
+		(segment, i) =>
+			i > 0 &&
+			segment === ".claude" &&
+			segments[i + 1] === "worktrees" &&
+			i + 2 < segments.length,
+	);
+}
+
+/**
  * A folder's short name: its last two path segments joined by "/", e.g. "code/app" for
  * "/home/me/code/app". Reads both "/" and "\" as separators and ignores empty segments (a trailing
- * or doubled separator). A path with no segment, such as "/", is shown as it is.
+ * or doubled separator). A path with no segment, such as "/", is shown as it is. A Claude Code
+ * worktree, at or below `<repo>/.claude/worktrees/<name>`, is named by its repository instead, so
+ * a repository and its worktrees share one label.
  */
 export function projectLabel(path: string): string {
 	const segments = path.split(/[\\/]+/).filter((segment) => segment !== "");
-	return segments.length === 0
-		? path
-		: segments.slice(-LABEL_SEGMENTS).join("/");
+	if (segments.length === 0) return path;
+	const start = worktreeStart(segments);
+	const named = start === -1 ? segments : segments.slice(0, start);
+	return named.slice(-LABEL_SEGMENTS).join("/");
 }
 
 // Labels are plain strings on purpose, so the namespace is shared: a folder at the filesystem root

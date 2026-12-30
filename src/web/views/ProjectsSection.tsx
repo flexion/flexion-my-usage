@@ -1,10 +1,10 @@
 // Projects for the window: which folders the usage came from, as the forked dashboard split cost
 // by team. A project is the folder a response was made in, as Claude Code, Codex and opencode
 // record it; only that path is read, never anything inside the folder. Each is shown by its last
-// two path segments (the full path on hover), the biggest few by notional cost, with the tail in
-// one Other row that a button opens into every project. The Project, Responses, Tokens and Notional
-// cost headers are buttons that sort the rows. Usage from a source that records no folder reads as
-// "unknown".
+// two path segments (the full path on hover; a Claude Code worktree is shown under its repository),
+// the biggest few by notional cost, with the tail in one Other row that a button opens into every
+// project. The Project, Responses, Tokens and Notional cost headers are buttons that sort the
+// rows. Usage from a source that records no folder reads as "unknown".
 import { type CSSProperties, useState } from "react";
 import type { ProjectTotals } from "../../usage-payload";
 import { Card } from "../components/Card";
@@ -92,9 +92,10 @@ export function ProjectsSection({
 				<>
 					<p style={NOTE}>
 						{windowLabel}: usage by the folder it was made in, shown by the last
-						two segments of its path. Only the folder's path is read, never file
-						contents. A model with no published price counts as $0 (see Needs
-						pricing); usage from a source that records no folder is "unknown".
+						two segments of its path (a Claude Code worktree is shown under its
+						repository). Only the folder's path is read, never file contents. A
+						model with no published price counts as $0 (see Needs pricing);
+						usage from a source that records no folder is "unknown".
 					</p>
 					<TableScroller name="Usage by project">
 						<table

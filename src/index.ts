@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-import { readFile } from "node:fs/promises";
+import { readFile, stat } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import { openBrowser, spawnDetached } from "./browser.js";
 import { runCli } from "./cli.js";
@@ -31,6 +31,11 @@ process.exitCode = await runCli(process.argv.slice(2), {
 		readFile(new URL("../package.json", import.meta.url), "utf8"),
 	discover: () => sources.discover(),
 	read: (handle, options) => sources.read(handle, options),
+	// The size and modification time a live-refresh look compares to skip unchanged files.
+	stat: async (handle) => {
+		const { size, mtimeMs } = await stat(handle.path);
+		return { size, mtimeMs };
+	},
 	price: (rows, options) => pricer.price(rows, options),
 	priceAgain: (rows) => pricer.priceAgain(rows),
 	// dist/web/, next to this file once built (see vite.web.config.ts). Run from source (tsx on

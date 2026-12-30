@@ -1,9 +1,15 @@
-import { readdir, readFile } from "node:fs/promises";
+import { readdir } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, join } from "node:path";
 import type { ListDirectory } from "./claude.js";
+import { fileLines } from "./lines.js";
 import { handleDiscoverError } from "./opencode.js";
-import type { NormalizedUsageRow, SourceHandle, UsageSource } from "./types.js";
+import type {
+	NormalizedUsageRow,
+	SourceHandle,
+	SourceReadOptions,
+	UsageSource,
+} from "./types.js";
 
 // Codex CLI adapter: reads the session rollouts Codex writes as JSON Lines, one file per thread at
 // <codex home>/sessions/YYYY/MM/DD/rollout-<local time>-<thread id>.jsonl. The codex home is
@@ -13,6 +19,10 @@ import type { NormalizedUsageRow, SourceHandle, UsageSource } from "./types.js";
 // <codex home>/archived_sessions, which is read the same way. The folder is absent until a session
 // is archived, which says nothing. A rollout present in both places is counted once, because a
 // response is de-duplicated by its id across files (dedupeRows).
+//
+// A rollout is read as a stream of lines (see lines.ts), decompressed as it goes when it is a
+// .jsonl.zst, one line parsed and dropped before the next, so a file of any size is read in a
+// fixed amount of memory.
 //
 // The format was read from rollouts that codex-cli 0.175.0 wrote against a loopback stub provider
 // and checked against openai/codex tag rust-v0.175.0 (codex-rs/protocol/src/protocol.rs and
@@ -64,7 +74,6 @@ const SOURCE = "codex";
 const ROLLOUT_FOLDERS = ["sessions", "archived_sessions"];
 const DEFAULT_PROVIDER = "openai";
 const ROLLOUT = /^rollout-.+\.jsonl(?:\.zst)?$/;
-const COMPRESSED = /\.zst$/;
 const ROLLOUT_SUFFIX = /\.jsonl(?:\.zst)?$/;
 // response_item types that are a tool call named by `payload.name`, and those with a fixed name.
 const NAMED_CALLS = new Set(["function_call", "custom_tool_call"]);
@@ -221,17 +230,24 @@ export async function discoverRollouts(
 	}
 }
 
-// node:zlib's zstd functions only exist from Node 22.15 (and not in 23.0-23.7). A static named
-// import of one would fail to link on an older Node, with a SyntaxError that lands before the
-// Node-version preflight in cli.ts can print its upgrade message, so node:zlib loads on the
-// first compressed rollout, like node:sqlite in opencode.ts. This keeps only this file out of
-// that failure: other modules that touch zstd at load time (undici, see pricing-table.ts) need
-// the same treatment, and src/index.integration.test.ts checks the entry point as a whole.
-async function readRollout(path: string): Promise<string> {
-	const raw = await readFile(path);
-	if (!COMPRESSED.test(path)) return raw.toString("utf8");
-	const { zstdDecompressSync } = await import("node:zlib");
-	return zstdDecompressSync(raw).toString("utf8");
+// read() takes the chunk size a rollout is read in, so a test can force many chunks on a small
+// file. Lives on this source's own type, like opencode's, not on the shared SourceReadOptions.
+export interface ReadOptions extends SourceReadOptions {
+	chunkSize?: number;
+}
+
+// The first session_meta's payload wherever it sits in the rollout: an older rollout can have
+// token_counts before it, and they still belong to its thread. It is looked for in a first pass
+// that stops at the line, which is the first line of any rollout Codex writes now.
+async function firstSessionMeta(
+	path: string,
+	options: ReadOptions,
+): Promise<Record<string, unknown> | undefined> {
+	for await (const line of fileLines(path, options)) {
+		const record = parseRecord(line);
+		if (record?.type === "session_meta") return asRecord(record.payload);
+	}
+	return undefined;
 }
 
 export const codexSource = {
@@ -247,14 +263,11 @@ export const codexSource = {
 		return found.flat();
 	},
 
-	async read(handle: SourceHandle): Promise<NormalizedUsageRow[]> {
-		const records = (await readRollout(handle.path))
-			.split("\n")
-			.map(parseRecord)
-			.filter((record) => record !== undefined);
-		const meta = asRecord(
-			records.find((record) => record.type === "session_meta")?.payload,
-		);
+	async read(
+		handle: SourceHandle,
+		options: ReadOptions = {},
+	): Promise<NormalizedUsageRow[]> {
+		const meta = await firstSessionMeta(handle.path, options);
 		const context: Context = {
 			sessionId:
 				text(meta?.id) ?? basename(handle.path).replace(ROLLOUT_SUFFIX, ""),
@@ -287,9 +300,10 @@ export const codexSource = {
 		// The calls a token_usage_record that made no row took, for the legacy token_count that
 		// reads as that response. The next record, the legacy row, a session_meta or a turn_context drops them.
 		let held: string[] = [];
-		for (const record of records) {
-			const payload = asRecord(record.payload);
-			if (!payload) continue;
+		for await (const line of fileLines(handle.path, options)) {
+			const record = parseRecord(line);
+			const payload = asRecord(record?.payload);
+			if (!record || !payload) continue;
 			if (record.type === "session_meta") {
 				// Calls with no usage record after them belong to an interrupted turn, not the next.
 				calls = [];

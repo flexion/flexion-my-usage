@@ -22,6 +22,7 @@ import type { PricedRow } from "./pricing.js";
 import type { RunningServer, Site, StaticFile } from "./server.js";
 import { dedupeRows } from "./sources/dedupe.js";
 import type {
+	FileStamp,
 	NormalizedUsageRow,
 	SourceHandle,
 	SourceReadOptions,
@@ -42,6 +43,12 @@ export interface CliDeps {
 	/** The text of the package.json that ships with this program (see src/index.ts). */
 	readPackageJson(): Promise<string>;
 	discover(): Promise<SourceHandle[]>;
+	/**
+	 * The size and modification time of a handle's file, which a live-refresh look compares with
+	 * the last look's to skip files that have not changed (myusage-gow.62); rejects when it cannot
+	 * be taken.
+	 */
+	stat(handle: SourceHandle): Promise<FileStamp>;
 	read(
 		handle: SourceHandle,
 		options?: SourceReadOptions,
@@ -141,35 +148,92 @@ interface Scan {
 	rows: NormalizedUsageRow[];
 }
 
-/**
- * Discovers the sources and reads each handle, one result per handle (a rejection never leaves
- * its own entry, see ReadResult). The one scan, used for the first look at startup and for every
- * look after it (myusage-gow.28), so there is a single path from sources to rows.
- */
-async function scanSources(
+/** A source whose store is read at every look, whatever its size and time say (see `scanner`). */
+const ALWAYS_READ_SOURCE = "opencode";
+
+/** What one look kept of a file that read: the size and time it had when the read began, and its rows. */
+interface KeptRead {
+	stamp: FileStamp;
+	result: Extract<ReadResult, { ok: true }>;
+}
+
+/** The size and time `deps.stat` reports, or none when it cannot say. */
+async function stampOf(
 	deps: CliDeps,
-	readOptions?: SourceReadOptions,
-): Promise<Scan> {
-	const handles = await deps.discover();
-	// Each handle's read is caught right here, not left to reject out of this pool: a promise that
-	// always resolves (to an ok/error result) can never abort the run its sibling reads are part
-	// of.
-	const reads = await mapBounded(
-		handles,
-		READ_CONCURRENCY,
-		async (handle): Promise<ReadResult> => {
-			try {
-				return { ok: true, rows: await deps.read(handle, readOptions) };
-			} catch (error) {
-				return { ok: false, handle, error };
-			}
-		},
-	);
-	// A response copied into a second transcript (resume, fork) is counted once (myusage-gow.9).
-	const rows = dedupeRows(
-		reads.flatMap((result) => (result.ok ? result.rows : [])),
-	);
-	return { handles, reads, rows };
+	handle: SourceHandle,
+): Promise<FileStamp | undefined> {
+	try {
+		return await deps.stat(handle);
+	} catch {
+		// The read that follows will report whatever is wrong with the file, with its own error.
+		return undefined;
+	}
+}
+
+function sameStamp(a: FileStamp, b: FileStamp): boolean {
+	return a.size === b.size && a.mtimeMs === b.mtimeMs;
+}
+
+/**
+ * The one scan, used for the first look at startup and for every look after it (myusage-gow.28),
+ * so there is a single path from sources to rows. It discovers the sources and reads each handle,
+ * one result per handle (a rejection never leaves its own entry, see ReadResult).
+ *
+ * A file is read again only when its size or modification time differs from the look before, or
+ * when its last read failed (myusage-gow.62): the page polls every minute, and reading every
+ * session file each time took over a minute on a machine with 23,000 of them. An unchanged file
+ * keeps its rows from the read that found them, and a file no longer discovered loses them. The
+ * opencode database is read every look: new rows can sit in its -wal file while the main file's
+ * size and time stand still. The stamp is taken before the read, so a file that grows while it is
+ * read looks changed at the next look; a file whose read failed keeps no stamp, so it is read
+ * again; a file whose stamp cannot be taken is read, and its read reports what is wrong.
+ *
+ * What is kept is each file's own rows, and the de-duplication runs over all of them at every
+ * look: a response copied into a second transcript (resume, fork) is counted once (myusage-gow.9)
+ * whichever of the two files is read again, or goes away.
+ */
+function scanner(
+	deps: CliDeps,
+): (options?: SourceReadOptions) => Promise<Scan> {
+	let kept = new Map<string, KeptRead>();
+	return async (readOptions) => {
+		const handles = await deps.discover();
+		const next = new Map<string, KeptRead>();
+		// Each handle's read is caught right here, not left to reject out of this pool: a promise
+		// that always resolves (to an ok/error result) can never abort the run its sibling reads
+		// are part of.
+		const reads = await mapBounded(
+			handles,
+			READ_CONCURRENCY,
+			async (handle): Promise<ReadResult> => {
+				const key = `${handle.source}\0${handle.path}`;
+				const stamp =
+					handle.source === ALWAYS_READ_SOURCE
+						? undefined
+						: await stampOf(deps, handle);
+				const before = kept.get(key);
+				if (stamp !== undefined && before && sameStamp(before.stamp, stamp)) {
+					next.set(key, before);
+					return before.result;
+				}
+				try {
+					const result: ReadResult = {
+						ok: true,
+						rows: await deps.read(handle, readOptions),
+					};
+					if (stamp !== undefined) next.set(key, { stamp, result });
+					return result;
+				} catch (error) {
+					return { ok: false, handle, error };
+				}
+			},
+		);
+		kept = next;
+		const rows = dedupeRows(
+			reads.flatMap((result) => (result.ok ? result.rows : [])),
+		);
+		return { handles, reads, rows };
+	};
 }
 
 type ReadFailure = Extract<ReadResult, { ok: false }>;
@@ -293,7 +357,8 @@ export async function runCli(
 		// missing build (a source checkout that skipped `yarn build`) should fail in milliseconds,
 		// not after a full scan and price-table fetch.
 		const files = await deps.loadAssets();
-		const scan = await scanSources(deps);
+		const scanSources = scanner(deps);
+		const scan = await scanSources();
 		if (scan.handles.length === 0) deps.stderr(NO_DATA_HINT);
 		// Computed before the per-database warnings below so their wording can say the true thing:
 		// "continuing with what's left" is only accurate when something actually is left
@@ -352,7 +417,8 @@ export async function runCli(
 
 		// Live refresh (myusage-gow.28): nothing is watched and nothing runs on a timer here. The
 		// page polls the version route; each poll looks at the sources again (every poll in flight
-		// at once shares the one scan) and answers with what that found, and by then `data` already
+		// at once shares the one scan), reading only the files that changed since the last look
+		// (myusage-gow.62), and answers with what that found, and by then `data` already
 		// holds the same rows, so a page that sees the version move and refetches gets them. A look
 		// that fails - every source unreadable, or discovery itself failing - leaves the last good
 		// snapshot in place. A look where only some databases fail keeps what the others returned.
@@ -367,7 +433,7 @@ export async function runCli(
 		);
 		const rescan = async (): Promise<void> => {
 			try {
-				const again = await scanSources(deps, SAY_NOTHING);
+				const again = await scanSources(SAY_NOTHING);
 				const lines = failedReads(again).map((f) => readFailureLine(f, false));
 				const allFailedAgain = everyReadFailed(again);
 				// What the failed databases said before is not said again, and one that read in

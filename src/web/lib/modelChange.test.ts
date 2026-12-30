@@ -48,6 +48,9 @@ describe("previousOfFamily", () => {
 		),
 		usedBefore("anthropic", "claude-opus-4-5", 100, 1000, 10),
 		usedBefore("openai", "gpt-5", 9, 90, 3),
+		usedBefore("openai", "gpt-5-2025-08-07", 4, 40, 2),
+		usedBefore("openai", "gpt-5-codex", 50, 500, 5),
+		usedBefore("google", "gemini-2.5-pro", 6, 60, 1),
 	];
 
 	it("sums every version of the family the previous window used, whichever provider", () => {
@@ -58,11 +61,21 @@ describe("previousOfFamily", () => {
 		});
 	});
 
-	it("sums the models no family claims under Other", () => {
-		expect(previousOfFamily(previous, "Other")).toEqual({
-			notionalCost: 9,
-			tokens: 90,
-			responses: 3,
+	it("sums a non-Claude family's versions, the dated ones included (even one the window no longer lists under the family's name), and no other model", () => {
+		expect(previousOfFamily(previous, "gpt-5")).toEqual({
+			notionalCost: 13,
+			tokens: 130,
+			responses: 5,
+		});
+		expect(previousOfFamily(previous, "gpt-5-codex")).toEqual({
+			notionalCost: 50,
+			tokens: 500,
+			responses: 5,
+		});
+		expect(previousOfFamily(previous, "gemini-2.5-pro")).toEqual({
+			notionalCost: 6,
+			tokens: 60,
+			responses: 1,
 		});
 	});
 

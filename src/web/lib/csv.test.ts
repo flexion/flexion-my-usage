@@ -197,6 +197,13 @@ describe("usageCsv", () => {
 		expect(cell(12)).toBe("12.000000");
 	});
 
+	it("writes a cost of a thousand or more with no thousands separator", () => {
+		const cell = (notionalCost: number) =>
+			parseCsv(usageCsv([usageRow({ notionalCost })]))[1]?.at(-1);
+		expect(cell(12345.678)).toBe("12345.678000");
+		expect(cell(1234567.5)).toBe("1234567.500000");
+	});
+
 	it("adds up to the totals of the rows it was given", () => {
 		const rows = [
 			usageRow({ responses: 2, input: 5, output: 7, notionalCost: 0.125 }),

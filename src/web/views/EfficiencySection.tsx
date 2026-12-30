@@ -3,6 +3,7 @@
 // much of what the model wrote was reasoning, and how often a response called a tool and which
 // tools (by name only, never what was sent to them). A window with no responses gets an honest empty
 // state rather than a row of zeros, which would read as "measured, and nothing happened".
+import { useState } from "react";
 import {
 	Bar,
 	CartesianGrid,
@@ -29,6 +30,7 @@ import {
 	AXIS_STYLE,
 	CHART_COLORS,
 	GRID_STYLE,
+	ON_ACCENT,
 	STACK_COLORS,
 	TOOLTIP_CURSOR,
 } from "../lib/chartTheme";
@@ -42,6 +44,8 @@ import {
 	type EfficiencyDay,
 	efficiencyDays,
 	efficiencySummary,
+	outlierCount,
+	outlierDays,
 } from "../lib/efficiencySeries";
 import { formatInt, formatPercent, formatTokens } from "../lib/formatters";
 import { tokenTotalsOf } from "../lib/tokenTotals";
@@ -362,6 +366,43 @@ function EfficiencyTooltip({
 }
 
 /**
+ * The button above the chart that leaves the outlier days' bars out (myusage-gow.47). Its label
+ * says what pressing it does, so the visible text is the accessible name; aria-pressed says whether
+ * the days are hidden now.
+ */
+function OutlierToggle({
+	count,
+	pressed,
+	onToggle,
+}: {
+	count: number;
+	pressed: boolean;
+	onToggle: () => void;
+}) {
+	return (
+		<button
+			type="button"
+			aria-pressed={pressed}
+			onClick={onToggle}
+			style={{
+				marginBottom: "0.5rem",
+				padding: "0.25rem 0.6rem",
+				fontSize: "0.7rem",
+				fontWeight: 500,
+				fontFamily: "var(--font-sans)",
+				background: pressed ? "var(--color-accent)" : "var(--color-surface-2)",
+				color: pressed ? ON_ACCENT : "var(--color-text-muted)",
+				border: "none",
+				borderRadius: "var(--radius-sm)",
+				cursor: "pointer",
+			}}
+		>
+			{pressed ? "Show" : "Hide"} {outlierCount(count)}
+		</button>
+	);
+}
+
+/**
  * Efficiency over time (myusage-gow.46): each day's average input per response as bars, its cache
  * hit rate and its tool-use rate as two lines on a 0 to 100% axis. A day with no figure has no
  * mark, and a window where no source records tool calls draws no tool line and names none. Drawn
@@ -370,11 +411,25 @@ function EfficiencyTooltip({
 function EfficiencyOverTime({
 	days,
 	toolDays,
+	outliersHidden,
+	onToggleOutliers,
 }: {
 	days: DayBucket[];
 	toolDays: DayToolCounts[];
+	/** Whether the reader has asked for the outlier days' bars to be left out. */
+	outliersHidden: boolean;
+	onToggleOutliers: () => void;
 }) {
 	const rows = efficiencyDays(days, toolDays);
+	const outliers = outlierDays(rows);
+	const hidden = outliersHidden ? outliers : [];
+	const hiddenDays = new Set(hidden.map((row) => row.day));
+	// The bars read their own field, so a hidden day keeps its figures for the tooltip and the table
+	// while its bar is gone and the token axis fits the days that remain.
+	const plotted = rows.map((row) => ({
+		...row,
+		barInput: hiddenDays.has(row.day) ? null : row.avgInput,
+	}));
 	const withTools = rows.some((row) => row.toolUseRate !== null);
 	const shown: SeriesKey[] = withTools
 		? ["avgInput", "cacheHitRate", "toolUseRate"]
@@ -391,7 +446,17 @@ function EfficiencyOverTime({
 			>
 				{TITLE}
 			</p>
-			<div role="img" aria-label={efficiencySummary(TITLE, rows, withTools)}>
+			{outliers.length > 0 && (
+				<OutlierToggle
+					count={outliers.length}
+					pressed={outliersHidden}
+					onToggle={onToggleOutliers}
+				/>
+			)}
+			<div
+				role="img"
+				aria-label={efficiencySummary(TITLE, rows, withTools, hidden.length)}
+			>
 				<ResponsiveContainer
 					width="100%"
 					height={CHART_HEIGHT}
@@ -399,7 +464,7 @@ function EfficiencyOverTime({
 				>
 					<ComposedChart
 						accessibilityLayer={false}
-						data={rows}
+						data={plotted}
 						margin={CHART_MARGIN}
 					>
 						<CartesianGrid {...GRID_STYLE} vertical={false} />
@@ -431,7 +496,7 @@ function EfficiencyOverTime({
 						/>
 						<Bar
 							yAxisId={TOKEN_AXIS}
-							dataKey="avgInput"
+							dataKey="barInput"
 							fill={SERIES.avgInput.color}
 							radius={[3, 3, 0, 0]}
 							isAnimationActive={false}
@@ -460,13 +525,30 @@ function EfficiencyOverTime({
 				</ResponsiveContainer>
 			</div>
 			<EfficiencyLegend shown={shown} />
+			{hidden.length > 0 && (
+				<p
+					style={{
+						margin: "0.5rem 0 0",
+						fontSize: "0.75rem",
+						color: "var(--color-text-muted)",
+					}}
+				>
+					Hidden:{" "}
+					{hidden
+						.map((row) => `${row.day} (${figuresOf(row).avgInput})`)
+						.join(", ")}
+				</p>
+			)}
 			<ChartTable
 				title={`${TITLE} data table`}
 				table={() => ({
 					head: ["Day", ...shown.map((series) => SERIES[series].name)],
 					rows: rows.map((row) => {
 						const figures = figuresOf(row);
-						return [row.day, ...shown.map((series) => figures[series])];
+						const name = hiddenDays.has(row.day)
+							? `${row.day} (bar hidden)`
+							: row.day;
+						return [name, ...shown.map((series) => figures[series])];
 					}),
 				})}
 			/>
@@ -488,6 +570,9 @@ export function EfficiencySection({
 	windowLabel: string;
 }) {
 	const efficiency = efficiencyOf(mix);
+	// Kept here, above the chart that comes and goes with the window, so the choice holds while the
+	// page is open: through a refresh, a window with no outlier, or one with no responses.
+	const [outliersHidden, setOutliersHidden] = useState(false);
 	return (
 		<Card label="Efficiency" id={SECTION_IDS.efficiency}>
 			<SectionHeader title="Efficiency" />
@@ -543,7 +628,12 @@ export function EfficiencySection({
 							sub={`${windowLabel} · ${toolNote(efficiency)}`}
 						/>
 					</div>
-					<EfficiencyOverTime days={days} toolDays={toolDays} />
+					<EfficiencyOverTime
+						days={days}
+						toolDays={toolDays}
+						outliersHidden={outliersHidden}
+						onToggleOutliers={() => setOutliersHidden((hidden) => !hidden)}
+					/>
 					<TokenTotals mix={mix} />
 					<ReadingNote />
 					{efficiency.toolsReported && <TopTools tools={efficiency.topTools} />}

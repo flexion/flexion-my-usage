@@ -151,6 +151,19 @@ describe("SessionsSection", () => {
 		expect(section().textContent).not.toContain("/home/me");
 	});
 
+	it("shows a worktree session under its repository's label in the table, and its full path in the drawer", () => {
+		const worktree = "/home/me/code/app/.claude/worktrees/fix-1";
+		renderSection([session("ses_wt", { project: worktree })]);
+		const row = bodyRows()[0] as HTMLElement;
+		expect(cells(row)[2]).toBe("code/app");
+		expect(section().textContent).not.toContain("worktrees");
+		const button = within(row).getByRole("button");
+		fireEvent.click(button);
+		expect(screen.getByRole("dialog").textContent).toContain(
+			`Claude Code session ses_wt in ${worktree}`,
+		);
+	});
+
 	it("says there is nothing to show when the window has no sessions", () => {
 		renderSection([]);
 		expect(screen.queryByRole("table")).toBeNull();

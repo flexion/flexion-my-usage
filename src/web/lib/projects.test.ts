@@ -29,6 +29,41 @@ describe("projectLabel", () => {
 	])("shows the last two segments of %s as %s", (path, label) => {
 		expect(projectLabel(path)).toBe(label);
 	});
+
+	it.each([
+		["/home/me/code/app/.claude/worktrees/fix-1", "code/app"],
+		["/home/me/code/app/.claude/worktrees/fix-2/packages/web", "code/app"],
+		["/home/me/code/app/.claude/worktrees/fix-1/", "code/app"],
+		["C:\\code\\app\\.claude\\worktrees\\fix-1", "code/app"],
+		["C:\\code\\app\\.claude\\worktrees\\fix-1\\src", "code/app"],
+		["/app/.claude/worktrees/x", "app"],
+		["/home/me/code/app/.claude/worktrees/a/.claude/worktrees/b", "code/app"],
+		["C:\\code\\app\\.claude/worktrees/x", "code/app"],
+		["C:\\code/app/.claude\\worktrees\\x", "code/app"],
+		["/home/me/.claude/skills/x/.claude/worktrees/w", "skills/x"],
+	])(
+		"labels the Claude Code worktree folder %s as its repository, %s",
+		(path, label) => {
+			expect(projectLabel(path)).toBe(label);
+		},
+	);
+
+	it.each([
+		["/home/me/notes/worktrees/x", "worktrees/x"],
+		["/home/me/code/app/worktrees/x", "worktrees/x"],
+		["/home/me/.claude/notes/worktrees/x", "worktrees/x"],
+		["/.claude/worktrees/x", "worktrees/x"],
+		["/.claude/worktrees/x/.claude/worktrees/y", "worktrees/x"],
+		["/home/me/code/app/my.claude/worktrees/x", "worktrees/x"],
+		["/home/me/code/app/.claude/worktrees-old/x", "worktrees-old/x"],
+		["/home/me/code/app/.claude/worktrees", ".claude/worktrees"],
+		["/home/me/code/app/.claude/worktrees/", ".claude/worktrees"],
+	])(
+		"labels %s as before, since it is no worktree under a repository: %s",
+		(path, label) => {
+			expect(projectLabel(path)).toBe(label);
+		},
+	);
 });
 
 const total = (
@@ -219,6 +254,48 @@ describe("projectRows, everything shown", () => {
 			tokens: 4_000,
 			other: false,
 		});
+	});
+});
+
+describe("projectRows, worktrees", () => {
+	const withWorktrees = () => [
+		total("/home/me/code/app", 1, { responses: 2, tokens: 10 }),
+		total("/home/me/code/app/.claude/worktrees/a", 2, {
+			responses: 3,
+			tokens: 20,
+		}),
+		total("/home/me/code/app/.claude/worktrees/b", 4, {
+			responses: 5,
+			tokens: 40,
+		}),
+		total("/home/me/other/thing", 3),
+	];
+
+	it("merges a repository and its worktrees into one row with summed figures and every folder listed", () => {
+		const rows = projectRows(withWorktrees());
+		expect(rows.map((row) => row.label)).toEqual(["code/app", "other/thing"]);
+		expect(rows[0]).toEqual({
+			label: "code/app",
+			paths: [
+				"/home/me/code/app",
+				"/home/me/code/app/.claude/worktrees/a",
+				"/home/me/code/app/.claude/worktrees/b",
+			],
+			responses: 10,
+			tokens: 70,
+			notionalCost: 7,
+			share: 0.7,
+			other: false,
+		});
+		expect(rows[1]).toMatchObject({
+			label: "other/thing",
+			notionalCost: 3,
+			share: 0.3,
+		});
+	});
+
+	it("counts the merged rows", () => {
+		expect(projectCount(withWorktrees())).toBe(2);
 	});
 });
 

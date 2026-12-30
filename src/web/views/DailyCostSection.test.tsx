@@ -927,25 +927,33 @@ describe("DailyCostSection: a window too long for bars", () => {
 		const { container } = draw(LONG);
 		const wrapper = () =>
 			container.querySelector(".recharts-wrapper") as Element;
-		const click = async (clientX: number, day: string) => {
+		// The day under the cursor is read from the tooltip, so the test does not depend on how wide
+		// the y axis is.
+		const hovered = () =>
+			container
+				.querySelector(".recharts-tooltip-wrapper")
+				?.textContent?.match(/\d{4}-\d{2}-\d{2}/)?.[0];
+		const click = async (clientX: number, before?: string) => {
 			fireEvent.mouseMove(wrapper(), { clientX, clientY: 100 });
-			await waitFor(() =>
-				expect(
-					container.querySelector(".recharts-tooltip-wrapper")?.textContent,
-				).toContain(day),
-			);
+			await waitFor(() => {
+				expect(hovered()).toBeTruthy();
+				expect(hovered()).not.toBe(before);
+			});
+			const shown = hovered() as string;
 			fireEvent.click(wrapper(), { clientX, clientY: 100 });
+			return shown;
 		};
-		await click(150, "2026-01-17");
+		const first = await click(150);
 		expect(
-			screen.getByRole("dialog", { name: "Usage on 2026-01-17" }),
+			screen.getByRole("dialog", { name: `Usage on ${first}` }),
 		).toBeTruthy();
 		// Another day replaces it; the same day again closes it.
-		await click(400, "2026-03-04");
+		const second = await click(400, first);
+		expect(second).not.toBe(first);
 		expect(
-			screen.getByRole("dialog", { name: "Usage on 2026-03-04" }),
+			screen.getByRole("dialog", { name: `Usage on ${second}` }),
 		).toBeTruthy();
-		await click(400, "2026-03-04");
+		await click(400);
 		expect(screen.queryByRole("dialog")).toBeNull();
 	});
 
@@ -1560,28 +1568,24 @@ describe("DailyCostSection: large dollar amounts on the cost axis", () => {
 				.querySelector(".recharts-yAxis .recharts-cartesian-axis-line")
 				?.getAttribute("width"),
 		);
-	const tickTexts = (container: HTMLElement) =>
+	const ticks = (container: HTMLElement) =>
 		[
 			...container.querySelectorAll(
 				".recharts-yAxis-tick-labels .recharts-cartesian-axis-tick-value",
 			),
 		].map((t) => t.textContent ?? "");
 
-	it.each([
-		["By model", "By model"],
-		["By source", "By source"],
-		["Total", "Total"],
-	])(
+	it.each([["By model"], ["By source"], ["Total"]])(
 		"%s: the axis prints dollars with thousands separators",
-		(_name, stack) => {
+		(stack) => {
 			const { container } = draw();
 			click(stack);
-			const ticks = tickTexts(container);
-			expect(ticks.length).toBeGreaterThan(2);
-			for (const tick of ticks) {
+			const texts = ticks(container);
+			expect(texts.length).toBeGreaterThan(2);
+			for (const tick of texts) {
 				expect(tick).toMatch(/^\$\d{1,3}(,\d{3})*\.\d{2}$/);
 			}
-			expect(ticks.some((tick) => tick.includes(","))).toBe(true);
+			expect(texts.some((tick) => tick.includes(","))).toBe(true);
 		},
 	);
 

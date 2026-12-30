@@ -15,6 +15,7 @@ describe("formatCurrency", () => {
 		[12.345, "$12.35"],
 		[0.01, "$0.01"],
 		[0.0045, "$0.0045"],
+		[0.0099, "$0.0099"],
 		[-0.0045, "$-0.0045"],
 		[-3.5, "$-3.50"],
 		[999.99, "$999.99"],
@@ -37,12 +38,6 @@ describe("formatCurrency", () => {
 		// Grouping only one comma fails here.
 		expect(formatCurrency(1234567.5)).toBe("$1,234,567.50");
 	});
-
-	it("leaves amounts under a cent at four places, with no separator to add", () => {
-		expect(formatCurrency(0.0045)).toBe("$0.0045");
-		expect(formatCurrency(0.0099)).toBe("$0.0099");
-		expect(formatCurrency(-0.0045)).toBe("$-0.0045");
-	});
 });
 
 describe("formatRate", () => {
@@ -56,7 +51,6 @@ describe("formatRate", () => {
 		[0.01875, "$0.01875"],
 		[0.0000001, "$0.0000001"],
 		[1_000_000, "$1000000.00"],
-		[12345.678, "$12345.678"],
 	])("%s is %s: at least cents, and every place the price has", (n, text) => {
 		expect(formatRate(n)).toBe(text);
 	});

@@ -19,6 +19,9 @@ export const AXIS_STYLE = {
 	tickLine: { stroke: CHART_COLORS.axis },
 };
 
+/** The width of a y axis in dollars: wide enough for "$123,456.78", which a narrower axis cuts off. */
+export const MONEY_AXIS_WIDTH = 84;
+
 export const GRID_STYLE = {
 	stroke: CHART_COLORS.grid,
 	strokeDasharray: "3 3",

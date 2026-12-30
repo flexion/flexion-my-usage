@@ -239,6 +239,8 @@ function Dashboard({
 			{guard("Efficiency", SECTION_IDS.efficiency, () => (
 				<EfficiencySection
 					mix={efficiency}
+					days={days}
+					toolDays={payload.toolDays}
 					windowLabel={selectionLabel(window)}
 				/>
 			))}

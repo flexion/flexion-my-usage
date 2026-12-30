@@ -157,6 +157,12 @@ export function heavyYearPayload(): UsagePayload {
 	}));
 	return {
 		days,
+		// 60% of each day's responses come from sources that record tools, and 40% of all call one.
+		toolDays: days.map((d) => ({
+			day: d.day,
+			toolReportingResponses: Math.round(d.responses * 0.6),
+			toolUsingResponses: Math.round(d.responses * 0.4),
+		})),
 		previous: { notionalCost: 0, tokens: 0, responses: 0 },
 		previousByModel: [],
 		rates: [],

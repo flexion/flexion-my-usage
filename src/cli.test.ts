@@ -740,6 +740,48 @@ describe("runCli: the happy path", () => {
 		});
 	});
 
+	it("serves each day's tool counts beside the days: the responses from sources that record tools, and those that called one, for the window and source asked for", async () => {
+		const at = (
+			name: string,
+			day: number,
+			extra: Partial<NormalizedUsageRow>,
+		): NormalizedUsageRow => ({
+			...row(name, 1),
+			timestamp: new Date(2026, 2, day, 12),
+			toolsReported: true,
+			...extra,
+		});
+		const r = record({
+			now: () => new Date(2026, 2, 15, 13),
+			discover: async () => [HANDLE_A],
+			read: async () => [
+				at("two", 15, { source: "claude", toolCalls: ["Read", "Read"] }),
+				at("one", 14, { source: "claude", toolCalls: ["Bash"] }),
+				at("none", 14, { source: "claude" }),
+				// A source that records no tools: in the day, but not in either count.
+				{ ...row("opencode-one", 1), timestamp: new Date(2026, 2, 14, 12) },
+			],
+		});
+		expect(await runCli([], r.deps)).toBe(EXIT_OK);
+		const seven = servedPayload(r, "7d");
+		expect(seven.toolDays.map((d) => d.day)).toEqual(
+			seven.days.map((d) => d.day),
+		);
+		expect(seven.toolDays.slice(-3)).toEqual([
+			{ day: "2026-03-13", toolReportingResponses: 0, toolUsingResponses: 0 },
+			{ day: "2026-03-14", toolReportingResponses: 2, toolUsingResponses: 1 },
+			{ day: "2026-03-15", toolReportingResponses: 1, toolUsingResponses: 1 },
+		]);
+		// The other source's responses are counted when it is asked for: with none that record tools.
+		const opencode = servedPayload(r, "7d", "opencode");
+		expect(
+			opencode.toolDays.every(
+				(d) => d.toolReportingResponses === 0 && d.toolUsingResponses === 0,
+			),
+		).toBe(true);
+		expect(opencode.toolDays).toHaveLength(7);
+	});
+
 	it("serves each window's response latency: percentiles per model and what each source contributed", async () => {
 		const at = (
 			name: string,

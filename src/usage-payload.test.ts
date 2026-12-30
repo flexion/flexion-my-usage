@@ -40,6 +40,13 @@ describe("usagePayloadJson", () => {
 					},
 				},
 			],
+			toolDays: [
+				{
+					day: "2026-09-23",
+					toolReportingResponses: 2,
+					toolUsingResponses: 1,
+				},
+			],
 			previous: { notionalCost: 0.5, tokens: 400, responses: 1 },
 			previousByModel: [
 				{

@@ -1,8 +1,22 @@
 // @vitest-environment jsdom
-import { cleanup, render, screen, within } from "@testing-library/react";
+import {
+	cleanup,
+	fireEvent,
+	render,
+	screen,
+	waitFor,
+	within,
+} from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
-import type { TokenMix } from "../../usage-payload";
+import type {
+	DayBucket,
+	DayToolCounts,
+	TokenBuckets,
+	TokenMix,
+} from "../../usage-payload";
 import { expectNoAxeViolations } from "../a11y.fixtures.js";
+import { ErrorBoundary } from "../components/ErrorBoundary";
+import { CHART_COLORS, STACK_COLORS } from "../lib/chartTheme";
 import { EfficiencySection } from "./EfficiencySection";
 
 afterEach(cleanup);
@@ -22,8 +36,36 @@ const mix = (over: Partial<TokenMix>): TokenMix => ({
 	...over,
 });
 
-const renderSection = (tokenMix: TokenMix) =>
-	render(<EfficiencySection mix={tokenMix} windowLabel="Last 30 days" />);
+/**
+ * Renders the section for `tokenMix` over `days` and `toolDays`: by default one day holding all of
+ * the mix, as a window of one day would have, so the chart's figures follow from the mix.
+ */
+const renderSection = (
+	tokenMix: TokenMix,
+	days: DayBucket[] = [
+		day("2026-09-01", tokenMix.responses, {
+			input: tokenMix.input,
+			output: tokenMix.output,
+			cacheRead: tokenMix.cacheRead,
+			cacheWrite: tokenMix.cacheWrite,
+		}),
+	],
+	toolDays: DayToolCounts[] = [
+		tools(
+			"2026-09-01",
+			tokenMix.toolReportingResponses,
+			tokenMix.toolUsingResponses,
+		),
+	],
+) =>
+	render(
+		<EfficiencySection
+			mix={tokenMix}
+			days={days}
+			toolDays={toolDays}
+			windowLabel="Last 30 days"
+		/>,
+	);
 
 const tile = (name: string) => screen.getByRole("region", { name });
 
@@ -63,7 +105,12 @@ describe("EfficiencySection", () => {
 
 	it("a window with no responses gets an honest empty state: no tiles, no zeros", () => {
 		const { container } = render(
-			<EfficiencySection mix={mix({})} windowLabel="Last 7 days" />,
+			<EfficiencySection
+				mix={mix({})}
+				days={[]}
+				toolDays={[]}
+				windowLabel="Last 7 days"
+			/>,
 		);
 		expect(screen.getByRole("heading", { name: "Efficiency" })).toBeTruthy();
 		expect(
@@ -253,7 +300,14 @@ describe("EfficiencySection tool use", () => {
 	});
 
 	it("shows no tool-use tile in a window with no responses", () => {
-		render(<EfficiencySection mix={mix({})} windowLabel="Last 7 days" />);
+		render(
+			<EfficiencySection
+				mix={mix({})}
+				days={[]}
+				toolDays={[]}
+				windowLabel="Last 7 days"
+			/>,
+		);
 		expect(screen.queryByRole("region", { name: "Tool-use rate" })).toBeNull();
 		expect(topTools()).toBeNull();
 	});
@@ -371,7 +425,14 @@ describe("EfficiencySection token totals", () => {
 	});
 
 	it("shows no totals, no readings and no note in an empty window", () => {
-		render(<EfficiencySection mix={mix({ responses: 0 })} windowLabel="x" />);
+		render(
+			<EfficiencySection
+				mix={mix({ responses: 0 })}
+				days={[]}
+				toolDays={[]}
+				windowLabel="x"
+			/>,
+		);
 		expect(screen.queryByRole("region", { name: "Token totals" })).toBeNull();
 		expect(screen.queryByText(/Reading these numbers/)).toBeNull();
 	});
@@ -437,5 +498,564 @@ describe("EfficiencySection readings", () => {
 		expect(
 			screen.getByRole("region", { name: "Reading these numbers" }).textContent,
 		).toContain("full input price on every turn");
+	});
+});
+
+// Efficiency over time (myusage-gow.46): a daily chart of average input per response (bars), cache
+// hit rate and tool-use rate (lines), drawn in the real recharts under jsdom like the other charts.
+
+/** A day with `responses` responses and the given token buckets (the rest zero). */
+function day(
+	date: string,
+	responses: number,
+	buckets: Partial<TokenBuckets> = {},
+): DayBucket {
+	const tokenBuckets = {
+		input: 0,
+		output: 0,
+		reasoning: 0,
+		cacheRead: 0,
+		cacheWrite: 0,
+		...buckets,
+	};
+	return {
+		day: date,
+		byModel: {},
+		bySource: {},
+		notionalCost: 0,
+		tokens: Object.values(tokenBuckets).reduce((a, b) => a + b, 0),
+		responses,
+		tokenBuckets,
+	};
+}
+
+function tools(
+	date: string,
+	toolReportingResponses: number,
+	toolUsingResponses: number,
+): DayToolCounts {
+	return { day: date, toolReportingResponses, toolUsingResponses };
+}
+
+/** The window's token mix as the data route sums it from these days. */
+function mixOf(days: DayBucket[], toolDays: DayToolCounts[]): TokenMix {
+	const sum = (pick: (d: DayBucket) => number) =>
+		days.reduce((n, d) => n + pick(d), 0);
+	return mix({
+		responses: sum((d) => d.responses),
+		input: sum((d) => d.tokenBuckets.input),
+		output: sum((d) => d.tokenBuckets.output),
+		cacheRead: sum((d) => d.tokenBuckets.cacheRead),
+		cacheWrite: sum((d) => d.tokenBuckets.cacheWrite),
+		toolReportingResponses: toolDays.reduce(
+			(n, d) => n + d.toolReportingResponses,
+			0,
+		),
+		toolUsingResponses: toolDays.reduce((n, d) => n + d.toolUsingResponses, 0),
+	});
+}
+
+// Two days. The first: 10 responses from a source that records tool calls, 100,000 input-side
+// tokens of which 90,000 are cache reads, and 4 of the 10 called a tool. The second: 2 responses
+// and 80,000 input-side tokens, no cache reads, from a source that records no tool calls. The
+// window's average input is 15.0k, neither day's figure.
+const TWO_DAYS = [
+	day("2026-09-01", 10, { input: 10_000, cacheRead: 90_000 }),
+	day("2026-09-02", 2, { input: 80_000 }),
+];
+const TWO_DAYS_TOOLS = [tools("2026-09-01", 10, 4), tools("2026-09-02", 0, 0)];
+
+// Four days: the two above, a quiet day, and a day of 5 responses whose tool-recording source
+// answered without calling one (a real 0%).
+const FOUR_DAYS = [
+	...TWO_DAYS,
+	day("2026-09-03", 0),
+	day("2026-09-04", 5, { input: 5_000, cacheRead: 5_000 }),
+];
+const FOUR_DAYS_TOOLS = [
+	...TWO_DAYS_TOOLS,
+	tools("2026-09-03", 0, 0),
+	tools("2026-09-04", 5, 0),
+];
+
+const TITLE = "Efficiency over time";
+
+function renderChart(
+	days: DayBucket[],
+	toolDays: DayToolCounts[],
+	tokenMix: TokenMix = mixOf(days, toolDays),
+) {
+	return renderSection(tokenMix, days, toolDays);
+}
+
+/** The chart's drawing, named by its one-sentence summary. */
+const chartImage = () =>
+	screen.getByRole("img", { name: new RegExp(`^${TITLE}`) });
+
+const bars = (container: HTMLElement) => [
+	...container.querySelectorAll(".recharts-bar-rectangle"),
+];
+
+const lines = (container: HTMLElement) => [
+	...container.querySelectorAll(".recharts-line"),
+];
+
+/**
+ * How many points each line draws, by the legend's name for it. Recharts keeps a line's dots in a
+ * layer of their own, so a line's dots are found by the stroke its legend swatch shows: a line drawn
+ * in another colour than its swatch has no points here.
+ */
+const pointCounts = (container: HTMLElement) =>
+	Object.fromEntries(
+		[...legend().querySelectorAll("li")]
+			.filter((item) => item.querySelector("line") !== null)
+			.map((item) => {
+				const stroke = item.querySelector("line")?.getAttribute("stroke");
+				const points = [
+					...container.querySelectorAll(".recharts-line-dot"),
+				].filter((dot) => dot.getAttribute("stroke") === stroke);
+				return [item.textContent, points.length];
+			}),
+	);
+
+/** What a drawn line looks like, and how many points it has (found by its stroke, as `pointCounts`). */
+const drawnLines = (container: HTMLElement) =>
+	lines(container).map((line) => {
+		const curve = line.querySelector("path.recharts-line-curve") as Element;
+		const stroke = curve.getAttribute("stroke");
+		return {
+			stroke,
+			dash: curve.getAttribute("stroke-dasharray"),
+			points: [...container.querySelectorAll(".recharts-line-dot")].filter(
+				(dot) => dot.getAttribute("stroke") === stroke,
+			).length,
+		};
+	});
+
+/** The mark a legend entry shows for a series: its line, or its square for the bars. */
+const swatch = (name: string) =>
+	(within(legend()).getByText(name).closest("li") as HTMLElement).querySelector(
+		"line, rect",
+	) as Element;
+
+/** The labels an axis draws (`yAxis` has the token axis and the rate axis), in the order drawn. */
+const tickLabels = (container: HTMLElement, axis: "xAxis" | "yAxis") =>
+	[
+		...container.querySelectorAll(
+			`.recharts-${axis}-tick-labels .recharts-cartesian-axis-tick-value`,
+		),
+	].map((t) => t.textContent ?? "");
+
+const legend = () => screen.getByRole("list", { name: "Legend" });
+
+const legendNames = () =>
+	within(legend())
+		.getAllByRole("listitem")
+		.map((li) => li.textContent);
+
+/**
+ * Opens the data table disclosure the way a reader does and waits for the table, which is built
+ * only while it is open; returns its rows as cell text, header first.
+ */
+async function openTable(): Promise<string[][]> {
+	const summary = screen.getByText(`${TITLE} data table`);
+	const details = summary.closest("details") as HTMLDetailsElement;
+	if (!details.open) fireEvent.click(summary);
+	await waitFor(() => expect(details.querySelector("table")).not.toBeNull());
+	return [...details.querySelectorAll("tr")].map((row) =>
+		[...row.querySelectorAll("th, td")].map((cell) => cell.textContent ?? ""),
+	);
+}
+
+describe("EfficiencySection over time", () => {
+	it("draws one bar for each day that has a response, and none for a day with none", () => {
+		const { container } = renderChart(FOUR_DAYS, FOUR_DAYS_TOOLS);
+		expect(screen.getByText(TITLE)).toBeTruthy();
+		expect(bars(container)).toHaveLength(3);
+	});
+
+	it("draws a cache hit rate line with a point on each day that has input-side tokens, and a tool-use line with a point only on days that have a tool-reporting response", () => {
+		const { container } = renderChart(FOUR_DAYS, FOUR_DAYS_TOOLS);
+		const drawn = lines(container);
+		expect(drawn).toHaveLength(2);
+		// Cache hit rate: the 1st, 2nd and 4th. Tool use: the 1st and the 4th (a real 0%); the
+		// 2nd's source records no tool calls and the 3rd had no responses, so neither has a point.
+		expect(pointCounts(container)).toEqual({
+			"Cache hit rate": 3,
+			"Tool-use rate": 2,
+		});
+	});
+
+	it("draws each line in the stroke and dash of its own legend swatch, and the bars in the fill of the square", () => {
+		const { container } = renderChart(FOUR_DAYS, FOUR_DAYS_TOOLS);
+		// The cache hit rate line has three points and the tool-use line two.
+		const drawn = drawnLines(container);
+		const cache = drawn.find((line) => line.points === 3);
+		const tool = drawn.find((line) => line.points === 2);
+		expect(drawn).toHaveLength(2);
+		for (const [line, name] of [
+			[cache, "Cache hit rate"],
+			[tool, "Tool-use rate"],
+		] as const) {
+			const mark = swatch(name);
+			expect(mark.tagName).toBe("line");
+			expect(line?.stroke).toBeTruthy();
+			expect(line?.dash).toBeTruthy();
+			expect(line?.stroke).toBe(mark.getAttribute("stroke"));
+			expect(line?.dash).toBe(mark.getAttribute("stroke-dasharray"));
+		}
+		const square = swatch("Avg input per response");
+		expect(square.tagName).toBe("rect");
+		const fills = new Set(
+			[...container.querySelectorAll(".recharts-bar-rectangle path")].map((p) =>
+				p.getAttribute("fill"),
+			),
+		);
+		expect(fills).toEqual(new Set([square.getAttribute("fill")]));
+	});
+
+	it("draws the one line of a window with no tool counts in the stroke and dash of the cache hit rate swatch", () => {
+		const { container } = renderChart(
+			TWO_DAYS,
+			TWO_DAYS.map((d) => tools(d.day, 0, 0)),
+		);
+		const [only] = drawnLines(container);
+		const mark = swatch("Cache hit rate");
+		expect(only?.stroke).toBe(mark.getAttribute("stroke"));
+		expect(only?.dash).toBe(mark.getAttribute("stroke-dasharray"));
+		expect(only?.dash).toBeTruthy();
+	});
+
+	it("gives the two lines a colour and a dash pattern each, apart from each other", () => {
+		const { container } = renderChart(FOUR_DAYS, FOUR_DAYS_TOOLS);
+		const [first, second] = lines(container).map((line) =>
+			line.querySelector("path.recharts-line-curve"),
+		);
+		expect(first).toBeTruthy();
+		expect(second).toBeTruthy();
+		expect(first?.getAttribute("stroke")).not.toBe(
+			second?.getAttribute("stroke"),
+		);
+		expect(first?.getAttribute("stroke-dasharray")).not.toBe(
+			second?.getAttribute("stroke-dasharray"),
+		);
+	});
+
+	it("draws the bars and each line in a colour src/web-theme.test.ts holds to 3:1 on the card, all three apart", () => {
+		const { container } = renderChart(FOUR_DAYS, FOUR_DAYS_TOOLS);
+		const allowed = new Set<string | null>([
+			CHART_COLORS.accent,
+			...STACK_COLORS,
+		]);
+		const barFills = new Set(
+			[...container.querySelectorAll(".recharts-bar-rectangle path")].map((p) =>
+				p.getAttribute("fill"),
+			),
+		);
+		const strokes = lines(container).map(
+			(line) =>
+				line
+					.querySelector("path.recharts-line-curve")
+					?.getAttribute("stroke") ?? null,
+		);
+		expect(barFills.size).toBe(1);
+		const colours = [...barFills, ...strokes];
+		expect(colours).toHaveLength(3);
+		for (const colour of colours) expect(allowed.has(colour)).toBe(true);
+		expect(new Set(colours).size).toBe(3);
+	});
+
+	it("names all three series in a legend, bars first", () => {
+		renderChart(FOUR_DAYS, FOUR_DAYS_TOOLS);
+		expect(legendNames()).toEqual([
+			"Avg input per response",
+			"Cache hit rate",
+			"Tool-use rate",
+		]);
+	});
+
+	it("puts the rates on a 0 to 100% axis, whatever the rates are", () => {
+		// The top rate (the tool-use rate) is 40%: only a fixed 0 to 100% domain reaches 100%.
+		const { container } = renderChart(
+			[
+				day("2026-09-01", 10, { input: 7_000, cacheRead: 3_000 }),
+				day("2026-09-02", 10, { input: 8_000, cacheRead: 2_000 }),
+			],
+			[tools("2026-09-01", 10, 4), tools("2026-09-02", 10, 2)],
+		);
+		const percents = tickLabels(container, "yAxis").filter((text) =>
+			text.endsWith("%"),
+		);
+		expect(percents.length).toBeGreaterThan(1);
+		const values = percents.map((text) => Number.parseFloat(text));
+		expect(Math.min(...values)).toBe(0);
+		expect(Math.max(...values)).toBe(100);
+	});
+
+	it("puts the average input on a token axis, read like the tiles", () => {
+		const { container } = renderChart(TWO_DAYS, TWO_DAYS_TOOLS);
+		const tokens = tickLabels(container, "yAxis").filter(
+			(text) => !text.endsWith("%"),
+		);
+		// The tallest bar is the second day's 40.0k.
+		expect(tokens).toContain("0");
+		expect(tokens).toContain("40.0k");
+		expect(tokens.every((text) => /^\d+(\.\d)?k?$/.test(text))).toBe(true);
+	});
+
+	it("labels the days with the calendar-aware date axis", () => {
+		const names = Array.from({ length: 40 }, (_, i) =>
+			i < 31
+				? `2026-08-${String(i + 1).padStart(2, "0")}`
+				: `2026-09-${String(i - 30).padStart(2, "0")}`,
+		);
+		const days = names.map((name) => day(name, 2, { input: 100 }));
+		const { container } = renderChart(
+			days,
+			names.map((name) => tools(name, 2, 1)),
+		);
+		// 40 days: every fourth day by its day of the month, and the months named where they begin.
+		expect(tickLabels(container, "xAxis")).toEqual([
+			"Aug",
+			"5",
+			"9",
+			"13",
+			"17",
+			"21",
+			"25",
+			"29",
+			"Sep",
+			"6",
+		]);
+	});
+
+	it("is a drawing with a one-sentence summary as its name, pointing to the data table", () => {
+		renderChart(TWO_DAYS, TWO_DAYS_TOOLS);
+		expect(chartImage().getAttribute("aria-label")).toBe(
+			"Efficiency over time, 2 days from 2026-09-01 to 2026-09-02. Bars show the average input per response; lines show the cache hit rate and the tool-use rate, on a 0 to 100% axis. The data table below has every figure.",
+		);
+	});
+
+	it("says '1 day' and its date for a one-day chart, and names no tool-use rate when none is drawn", () => {
+		renderChart(
+			[day("2026-09-01", 3, { input: 100 })],
+			[tools("2026-09-01", 0, 0)],
+		);
+		expect(chartImage().getAttribute("aria-label")).toBe(
+			"Efficiency over time, 1 day, 2026-09-01. Bars show the average input per response; a line shows the cache hit rate, on a 0 to 100% axis. The data table below has every figure.",
+		);
+	});
+
+	it("is not a keyboard stop of its own: nothing inside the drawing takes focus", () => {
+		renderChart(FOUR_DAYS, FOUR_DAYS_TOOLS);
+		const stops = [
+			...chartImage().querySelectorAll(
+				"a[href], button, input, select, textarea, [tabindex], [contenteditable]",
+			),
+		].filter((el) => Number(el.getAttribute("tabindex") ?? 0) >= 0);
+		expect(stops).toEqual([]);
+		expect(chartImage().getAttribute("tabindex")).toBeNull();
+	});
+
+	it("lists every day in the data table with its three figures, and a dash where there is none", async () => {
+		renderChart(FOUR_DAYS, FOUR_DAYS_TOOLS);
+		expect(await openTable()).toEqual([
+			["Day", "Avg input per response", "Cache hit rate", "Tool-use rate"],
+			["2026-09-01", "10.0k", "90.0%", "40.0%"],
+			["2026-09-02", "40.0k", "0.0%", "-"],
+			["2026-09-03", "-", "-", "-"],
+			["2026-09-04", "2.0k", "50.0%", "0.0%"],
+		]);
+	});
+
+	it("would fail if faked: each day reads its own figures, not the window's 15.0k average", async () => {
+		renderChart(TWO_DAYS, TWO_DAYS_TOOLS);
+		// The window's tile is the figure no day has.
+		expect(
+			within(tile("Avg input per response")).getByText("15.0k"),
+		).toBeTruthy();
+		const rows = await openTable();
+		expect(rows[1]).toEqual(["2026-09-01", "10.0k", "90.0%", "40.0%"]);
+		expect(rows[2]).toEqual(["2026-09-02", "40.0k", "0.0%", "-"]);
+		expect(rows.flat()).not.toContain("15.0k");
+	});
+
+	it("has a day with responses but no input-side tokens read 0 for input and a dash for the cache hit rate", async () => {
+		renderChart(
+			[day("2026-09-01", 3, { output: 500 })],
+			[tools("2026-09-01", 3, 3)],
+		);
+		expect((await openTable())[1]).toEqual(["2026-09-01", "0", "-", "100.0%"]);
+	});
+
+	it("draws no cache hit rate point for a day with responses but no input-side tokens, while the tool line keeps its point", () => {
+		const { container } = renderChart(
+			[
+				day("2026-09-01", 2, { input: 100, cacheRead: 100 }),
+				day("2026-09-02", 3, { output: 500 }),
+			],
+			[tools("2026-09-01", 2, 1), tools("2026-09-02", 3, 1)],
+		);
+		// One cache hit rate point (the 1st), two tool-use points (both days).
+		expect(pointCounts(container)).toEqual({
+			"Cache hit rate": 1,
+			"Tool-use rate": 2,
+		});
+	});
+
+	it("names the tool-use rate in its summary only when the chart draws one", () => {
+		renderChart(TWO_DAYS, TWO_DAYS_TOOLS);
+		expect(chartImage().getAttribute("aria-label")).toMatch(/tool-use rate/i);
+		cleanup();
+		renderChart(
+			TWO_DAYS,
+			TWO_DAYS.map((d) => tools(d.day, 0, 0)),
+		);
+		const summary = chartImage().getAttribute("aria-label") ?? "";
+		expect(summary).toMatch(/average input per response/i);
+		expect(summary).toMatch(/cache hit rate/i);
+		expect(summary).not.toMatch(/tool/i);
+		expect(summary).toMatch(/data table/);
+	});
+
+	it("shows a day's three figures in the tooltip on hover, and the other day's on the other", async () => {
+		const { container } = renderChart(TWO_DAYS, TWO_DAYS_TOOLS);
+		const wrapper = container.querySelector(".recharts-wrapper") as Element;
+		const tooltip = () =>
+			container.querySelector(".recharts-tooltip-wrapper")?.textContent ?? "";
+		fireEvent.mouseMove(wrapper, { clientX: 150, clientY: 100 });
+		await waitFor(() => expect(tooltip()).toContain("40.0%"));
+		expect(tooltip()).toContain("10.0k");
+		expect(tooltip()).toContain("90.0%");
+		fireEvent.mouseMove(wrapper, { clientX: 640, clientY: 100 });
+		await waitFor(() => expect(tooltip()).toContain("40.0k"));
+		expect(tooltip()).toContain("0.0%");
+		expect(tooltip()).not.toContain("10.0k");
+	});
+
+	it("shows a dash for the tool-use rate in the tooltip of a day that has none", async () => {
+		const { container } = renderChart(TWO_DAYS, TWO_DAYS_TOOLS);
+		const wrapper = container.querySelector(".recharts-wrapper") as Element;
+		const tooltip = () =>
+			container.querySelector(".recharts-tooltip-wrapper") as HTMLElement;
+		/** One of the tooltip's figures by its name. */
+		const figure = (name: string) =>
+			[...tooltip().querySelectorAll("[data-figure]")].find(
+				(row) => row.firstElementChild?.textContent === name,
+			)?.lastElementChild?.textContent;
+		fireEvent.mouseMove(wrapper, { clientX: 640, clientY: 100 });
+		await waitFor(() => expect(figure("Avg input per response")).toBe("40.0k"));
+		expect(figure("Cache hit rate")).toBe("0.0%");
+		expect(figure("Tool-use rate")).toBe("-");
+	});
+
+	it("keeps the card drawn when a refresh shifts the days under a pointer resting on the chart", async () => {
+		const sectionFor = (days: DayBucket[], toolDays: DayToolCounts[]) => (
+			<ErrorBoundary title="Efficiency" resetKey={days}>
+				<EfficiencySection
+					mix={mixOf(days, toolDays)}
+					days={days}
+					toolDays={toolDays}
+					windowLabel="Last 30 days"
+				/>
+			</ErrorBoundary>
+		);
+		const { container, rerender } = render(
+			sectionFor(TWO_DAYS, TWO_DAYS_TOOLS),
+		);
+		const wrapper = container.querySelector(".recharts-wrapper") as Element;
+		const tooltip = () =>
+			container.querySelector(".recharts-tooltip-wrapper")?.textContent ?? "";
+		fireEvent.mouseMove(wrapper, { clientX: 150, clientY: 100 });
+		await waitFor(() => expect(tooltip()).toContain("2026-09-01"));
+		// The window rolls a day: the first day is gone, a new one is last.
+		const shifted = [
+			TWO_DAYS[1] as DayBucket,
+			day("2026-09-03", 4, { input: 20_000, cacheRead: 20_000 }),
+		];
+		rerender(
+			sectionFor(shifted, [
+				tools("2026-09-02", 0, 0),
+				tools("2026-09-03", 4, 2),
+			]),
+		);
+		expect(screen.queryByRole("alert")).toBeNull();
+		expect(
+			screen.getByRole("img", { name: new RegExp(`^${TITLE}`) }),
+		).toBeTruthy();
+		expect(screen.getByText(TITLE)).toBeTruthy();
+	});
+
+	it("shows only the other two figures in the tooltip when no source records tool calls", async () => {
+		const toolDays = TWO_DAYS.map((d) => tools(d.day, 0, 0));
+		const { container } = renderChart(TWO_DAYS, toolDays);
+		const wrapper = container.querySelector(".recharts-wrapper") as Element;
+		const tooltip = () =>
+			container.querySelector(".recharts-tooltip-wrapper")?.textContent ?? "";
+		fireEvent.mouseMove(wrapper, { clientX: 150, clientY: 100 });
+		await waitFor(() => expect(tooltip()).toContain("90.0%"));
+		expect(tooltip()).toContain("10.0k");
+		expect(tooltip()).not.toMatch(/tool/i);
+	});
+
+	it("draws no tool line, no tool legend entry and no tool column when no source records tool calls, and the tile still reads not read", async () => {
+		const toolDays = TWO_DAYS.map((d) => tools(d.day, 0, 0));
+		const { container } = renderChart(TWO_DAYS, toolDays);
+		expect(lines(container)).toHaveLength(1);
+		expect(pointCounts(container)).toEqual({ "Cache hit rate": 2 });
+		expect(legendNames()).toEqual(["Avg input per response", "Cache hit rate"]);
+		expect(await openTable()).toEqual([
+			["Day", "Avg input per response", "Cache hit rate"],
+			["2026-09-01", "10.0k", "90.0%"],
+			["2026-09-02", "40.0k", "0.0%"],
+		]);
+		expect(tile("Tool-use rate").textContent).toContain("not read");
+	});
+
+	it("shows the existing empty state and no chart when the window has no responses", () => {
+		const days = [day("2026-09-01", 0), day("2026-09-02", 0)];
+		const toolDays = days.map((d) => tools(d.day, 0, 0));
+		const { container } = renderChart(days, toolDays, mix({}));
+		expect(
+			screen.getByText(
+				"No responses in this window, so there is no efficiency to show.",
+			),
+		).toBeTruthy();
+		expect(screen.queryByText(TITLE)).toBeNull();
+		expect(screen.queryByRole("img", { name: new RegExp(TITLE) })).toBeNull();
+		expect(screen.queryByText(`${TITLE} data table`)).toBeNull();
+		expect(container.querySelector(".recharts-wrapper")).toBeNull();
+	});
+
+	it("draws a year of days: the legend, the summary and a table row for every day", async () => {
+		const names = Array.from({ length: 365 }, (_, i) => {
+			const date = new Date(Date.UTC(2025, 9, 1 + i));
+			return date.toISOString().slice(0, 10);
+		});
+		const days = names.map((name, i) =>
+			day(
+				name,
+				i % 7 === 0 ? 0 : 3,
+				i % 7 === 0 ? {} : { input: 900, cacheRead: 2_100 },
+			),
+		);
+		const toolDays = names.map((name, i) =>
+			tools(name, i % 7 === 0 ? 0 : 3, i % 7 === 0 ? 0 : 1),
+		);
+		renderChart(days, toolDays);
+		expect(legendNames()).toHaveLength(3);
+		const summary = chartImage().getAttribute("aria-label") ?? "";
+		expect(summary).toContain("2025-10-01");
+		expect(summary).toContain("2026-09-30");
+		const rows = await openTable();
+		expect(rows).toHaveLength(366);
+		expect(rows[1]).toEqual(["2025-10-01", "-", "-", "-"]);
+		expect(rows[2]).toEqual(["2025-10-02", "1.0k", "70.0%", "33.3%"]);
+	});
+
+	it("passes axe with the chart on the page and its data table open", async () => {
+		const { container } = renderChart(FOUR_DAYS, FOUR_DAYS_TOOLS);
+		await openTable();
+		await expectNoAxeViolations(container);
 	});
 });

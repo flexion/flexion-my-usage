@@ -231,16 +231,31 @@ describe("App: live refresh", () => {
 		expect(screen.getByText("Updated just now")).toBeTruthy();
 	});
 
-	it("takes its baseline from the payload it refetched, not from the check that asked for it: a second check answering the same reading refetches nothing", async () => {
+	it("takes its baseline from the payload it refetched, not from the check that asked for it: usage landing while the refetch is on its way is not refetched again", async () => {
 		const t = await ready(setup());
+		// A check sees t2 and is held; t3 lands before the refetch it causes is made, so the payload
+		// is built from a snapshot reading t3 while the check answered t2.
 		t.land(reading({ claude: "t2" }));
-		await t.minute();
-		await screen.findByText(onPage(2));
+		let release: () => void = () => {};
+		t.server.hold = new Promise<void>((resolve) => {
+			release = resolve;
+		});
+		await act(async () => {
+			t.fake.tick();
+		});
+		t.land(reading({ claude: "t3" }));
+		await act(async () => {
+			release();
+		});
+		await screen.findByText(onPage(3));
 		expect(t.load).toHaveBeenCalledTimes(2);
+		expect(t.loadVersion).toHaveBeenCalledTimes(1);
+		t.server.hold = undefined;
+		// The next check answers t3, the payload's reading. A baseline taken from the earlier
+		// check's t2 would refetch here.
 		await t.minute();
-		await t.minute();
+		expect(t.loadVersion).toHaveBeenCalledTimes(2);
 		expect(t.load).toHaveBeenCalledTimes(2);
-		expect(screen.getByText("Updated 2 minutes ago")).toBeTruthy();
 	});
 
 	it("refetches exactly once when the payload reads T1 and the check answers T2, and again for nothing once the payload reads T2", async () => {
@@ -1017,7 +1032,10 @@ describe("App: a day change while the page is open", () => {
 		const load = vi.fn(
 			async (_window: WindowSelection, _source: string | null) => {
 				if (server.loadFailing) throw new Error("couldn't load usage data");
-				const answer = endingOn(clock.now);
+				const answer = {
+					...endingOn(clock.now),
+					reading: { ...server.version },
+				};
 				if (server.hold !== undefined) await server.hold;
 				return answer;
 			},

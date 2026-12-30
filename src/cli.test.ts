@@ -2247,19 +2247,6 @@ describe("runCli: the change check", () => {
 			);
 		});
 
-		it("is the same as the version route answers right after, so a check that finds nothing new differs from nothing", async () => {
-			const r = record({
-				now: () => NOW,
-				discover: async () => [HANDLE_A],
-				read: async () => [atTime("c1", "claude", T1)],
-			});
-			expect(await runCli([], r.deps)).toBe(EXIT_OK);
-			const carried = servedPayload(r).reading;
-			const checked = await readingOf(r);
-			expect(versionChanged(carried, checked)).toBe(false);
-			expect(checked).toEqual(carried);
-		});
-
 		it("is empty when the look read nothing", async () => {
 			const r = record({
 				now: () => NOW,

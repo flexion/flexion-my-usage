@@ -309,7 +309,8 @@ export function DailyCostSection({
 	const fmt = metricFormatters(metric);
 	const first = (days[0] as DayBucket).day;
 	const last = (days[days.length - 1] as DayBucket).day;
-	const detail = days.find((day) => day.day === selectedDay);
+	const detailIndex = days.findIndex((day) => day.day === selectedDay);
+	const detail = days[detailIndex];
 
 	const closeDetail = useCallback(() => setSelectedDay(null), [setSelectedDay]);
 
@@ -695,6 +696,9 @@ export function DailyCostSection({
 					day={detail}
 					labelFor={labelFor}
 					loadResponses={loadDay}
+					previousDay={days[detailIndex - 1]?.day ?? null}
+					nextDay={days[detailIndex + 1]?.day ?? null}
+					onStep={setSelectedDay}
 					onClose={closeDetail}
 					fallbackFocus={dayInput}
 					keepFocusOnFallback

@@ -150,3 +150,25 @@ describe("Drawer while the screen is resized", () => {
 		expect(padding()).toBe(PAGE_PADDING);
 	});
 });
+
+describe("Drawer actions", () => {
+	it("sit before Close in one row that wraps", () => {
+		render(
+			<Drawer
+				ariaLabel="Test drawer"
+				heading="Test"
+				onClose={() => {}}
+				actions={<button type="button">Step</button>}
+			>
+				<p>Body</p>
+			</Drawer>,
+		);
+		const step = screen.getByRole("button", { name: "Step" });
+		const close = screen.getByRole("button", { name: "Close" });
+		expect(step.parentElement).toBe(close.parentElement);
+		expect(step.parentElement?.style.flexWrap).toBe("wrap");
+		expect(
+			step.compareDocumentPosition(close) & Node.DOCUMENT_POSITION_FOLLOWING,
+		).toBeTruthy();
+	});
+});

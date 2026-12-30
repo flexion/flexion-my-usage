@@ -1610,7 +1610,7 @@ describe("DailyCostSection: stepping the day drawer to a neighbouring day", () =
 		expect(window.location.search).toBe("?day=2026-08-01");
 		expect(window.history.length).toBe(before);
 		expect(document.activeElement).toBe(previous);
-		expect(step("Next day").getAttribute("aria-disabled")).toBeNull();
+		expect(step("Next day").getAttribute("aria-disabled")).toBe("false");
 	});
 
 	it("on the last day Next is aria-disabled but still a tab stop, and pressing it changes nothing", () => {
@@ -1625,7 +1625,7 @@ describe("DailyCostSection: stepping the day drawer to a neighbouring day", () =
 		expect(window.location.search).toBe("?day=2026-08-07");
 		expect(window.history.length).toBe(before);
 		expect(document.activeElement).toBe(next);
-		expect(step("Previous day").getAttribute("aria-disabled")).toBeNull();
+		expect(step("Previous day").getAttribute("aria-disabled")).toBe("false");
 	});
 
 	it("steps through a day of no usage rather than over it, and stops at the window's end though the calendar goes on", () => {

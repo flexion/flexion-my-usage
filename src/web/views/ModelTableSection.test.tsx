@@ -891,6 +891,9 @@ function TableAndDay() {
 			</button>
 			{day && (
 				<DayDetail
+					previousDay={null}
+					nextDay={null}
+					onStep={() => {}}
 					day={day}
 					labelFor={modelLabeler(FIVE_DAYS)}
 					loadResponses={neverLoadDay}

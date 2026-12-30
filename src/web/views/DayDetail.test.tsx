@@ -233,6 +233,9 @@ describe("DayDetail", () => {
 		document.body.append(target);
 		const { unmount } = render(
 			<DayDetail
+				previousDay={null}
+				nextDay={null}
+				onStep={() => {}}
 				day={DAY}
 				labelFor={modelLabeler([DAY])}
 				onClose={() => {}}
@@ -253,6 +256,9 @@ describe("DayDetail", () => {
 		opener.focus();
 		const { unmount } = render(
 			<DayDetail
+				previousDay={null}
+				nextDay={null}
+				onStep={() => {}}
 				day={DAY}
 				labelFor={modelLabeler([DAY])}
 				onClose={() => {}}
@@ -277,6 +283,9 @@ describe("DayDetail", () => {
 		gone.focus();
 		const { unmount } = render(
 			<DayDetail
+				previousDay={null}
+				nextDay={null}
+				onStep={() => {}}
 				day={DAY}
 				labelFor={modelLabeler([DAY])}
 				onClose={() => {}}
@@ -296,6 +305,9 @@ describe("DayDetail", () => {
 		input.focus();
 		const { unmount } = render(
 			<DayDetail
+				previousDay={null}
+				nextDay={null}
+				onStep={() => {}}
 				day={DAY}
 				labelFor={modelLabeler([DAY])}
 				onClose={() => {}}
@@ -329,6 +341,9 @@ describe("DayDetail", () => {
 		document.body.append(fallback, other);
 		const { unmount } = render(
 			<DayDetail
+				previousDay={null}
+				nextDay={null}
+				onStep={() => {}}
 				day={DAY}
 				labelFor={modelLabeler([DAY])}
 				onClose={() => {}}

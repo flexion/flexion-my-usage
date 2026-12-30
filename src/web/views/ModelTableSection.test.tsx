@@ -435,8 +435,7 @@ describe("ModelTableSection", () => {
 			["mystery-a", "4", "7", "$2.00", "66.7%"],
 			["mystery-b", "1", "3", "$1.00", "33.3%"],
 		]);
-		expect(shows("Other")).toBe(false);
-		expect(screen.queryByRole("button", { name: /^Other$/ })).toBeNull();
+		expect(screen.queryByRole("button", { name: /^mystery-a$/ })).toBeNull();
 	});
 
 	it("dated versions of one non-Claude model fold under a family named by its id, which expands to the per-model rows", () => {
@@ -2103,7 +2102,6 @@ describe("ModelTableSection: non-Claude families", () => {
 		expect(
 			screen.queryByRole("button", { name: new RegExp(`^${GEMINI}$`) }),
 		).toBeNull();
-		expect(shows("Other")).toBe(false);
 	});
 
 	it("expanding the gpt-5 family lists its two versions, and not gpt-5-codex", () => {
@@ -2116,7 +2114,7 @@ describe("ModelTableSection: non-Claude families", () => {
 		]);
 	});
 
-	it("the family's drawer is titled by its id with the summed totals and lists the two versions, never Other", () => {
+	it("the family's drawer is titled by its id with the summed totals and lists the two versions", () => {
 		sectionOf(window());
 		openModel(GPT5);
 		expect(dialogs()).toEqual([`Model ${GPT5}`]);
@@ -2126,11 +2124,9 @@ describe("ModelTableSection: non-Claude families", () => {
 				.getAllByRole("listitem")
 				.map((item) => item.textContent),
 		).toEqual([expect.stringContaining(GPT5), expect.stringContaining(DATED)]);
-		expect(dialogs().join(" ")).not.toContain("Other");
-		expect(drawerHeading()).not.toContain("Other");
 	});
 
-	it("the drawer's search finds the family by its id, ahead of its versions, in the table's order, and nothing by 'other'", () => {
+	it("the drawer's search finds the family by its id, ahead of its versions, and nothing by 'other'", () => {
 		sectionOf(window());
 		openModel(SONNET);
 		const field = within(screen.getByRole("dialog")).getByLabelText(

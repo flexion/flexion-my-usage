@@ -17,21 +17,32 @@ export interface ModelFamily {
 	listPriced?: true;
 }
 
-const OTHER = "Other";
-
 // "claude-<tier>-..." or the older "claude-<version>-<tier>", reached after a gateway prefix
 // ("anthropic/", Bedrock's "us.anthropic.") by a "/" or ".". Any tier word counts, so a new
 // tier groups itself. A dotted version ("opus-4.7") never matters: only the tier word is read.
-const CLAUDE_TIER = /(?:^|[/.])claude-(?:\d+(?:[-.]\d+)*-)?([a-z]+)(?:-|$)/;
+// The tier ends at "-", the end, or Vertex's "@date".
+const CLAUDE_TIER = /(?:^|[/.])claude-(?:\d+(?:[-.]\d+)*-)?([a-z]+)(?:[-@]|$)/;
+
+// A trailing date or version marker that names a snapshot of a model, not another model:
+// "-2025-08-07", "-20250806", "-preview" (optionally dated "-05-06" or "-09-2025"), "-latest",
+// "@20250929" and Bedrock's "-v1:0". Markers can stack ("o1-preview-2024-09-12"), so they are
+// stripped until none is left.
+const MARKER =
+	/(?:-\d{4}-\d{2}-\d{2}|-\d{8}|-preview(?:-\d{2}-(?:\d{2}|\d{4}))?|-latest|@\d+|-v\d+:\d+)$/;
 
 /**
- * The family a model id belongs to, e.g. "claude-sonnet-4-5-20250929" -> "Claude Sonnet".
- * Only Claude ids are grouped; every other vendor's model (gpt-5, gemini-*, grok-*) lands in
- * "Other" on purpose, as a single bucket rather than a per-vendor guess.
+ * The family a model id belongs to. A Claude id is named by its tier, e.g.
+ * "claude-sonnet-4-5-20250929" -> "Claude Sonnet". Any other model is its own family: its id
+ * after the last "/" of a gateway path, with trailing date and version markers removed, so
+ * "gpt-5" and "gpt-5-2025-08-07" share a row and "gpt-5-codex" does not.
  */
 export function familyOf(model: string): string {
-	const tier = CLAUDE_TIER.exec(model.toLowerCase())?.[1];
-	return tier ? `Claude ${tier[0]?.toUpperCase()}${tier.slice(1)}` : OTHER;
+	const id = model.toLowerCase();
+	const tier = CLAUDE_TIER.exec(id)?.[1];
+	if (tier) return `Claude ${tier[0]?.toUpperCase()}${tier.slice(1)}`;
+	let family = id.slice(id.lastIndexOf("/") + 1);
+	while (MARKER.test(family)) family = family.replace(MARKER, "");
+	return family;
 }
 
 /**

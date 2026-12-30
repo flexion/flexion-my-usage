@@ -88,10 +88,6 @@ describe("previousOfFamily", () => {
 		).toEqual({ notionalCost: 4, tokens: 40, responses: 2 });
 	});
 
-	it("has no family called Other, whatever the previous window used", () => {
-		expect(previousOfFamily(previous, "Other")).toEqual(NOTHING);
-	});
-
 	it("is nothing for a family the previous window did not use", () => {
 		expect(previousOfFamily(previous, "Claude Haiku")).toEqual(NOTHING);
 	});

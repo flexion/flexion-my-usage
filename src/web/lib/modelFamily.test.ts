@@ -60,6 +60,7 @@ describe("familyOf", () => {
 		expect(familyOf("grok-code-fast-1")).toBe("grok-code-fast-1");
 		expect(familyOf("codex-auto-review")).toBe("codex-auto-review");
 		expect(familyOf("mystery-model")).toBe("mystery-model");
+		expect(familyOf("unknown")).toBe("unknown");
 	});
 
 	it("shares one family between a non-Claude model and its dated versions", () => {
@@ -73,7 +74,28 @@ describe("familyOf", () => {
 		expect(familyOf("gemini-2.5-pro-preview")).toBe("gemini-2.5-pro");
 		expect(familyOf("gemini-flash-latest")).toBe("gemini-flash");
 		expect(familyOf("mistral-large@20250929")).toBe("mistral-large");
-		expect(familyOf("amazon-nova-pro-v1:0")).toBe("amazon-nova-pro");
+		expect(familyOf("amazon.nova-pro-v1:0")).toBe("amazon.nova-pro");
+	});
+
+	it("strips stacked markers, so a dated preview shares a family with the undated one", () => {
+		expect(familyOf("o1-preview-2024-09-12")).toBe("o1");
+		expect(familyOf("o1-preview")).toBe("o1");
+		expect(familyOf("gpt-4o-realtime-preview-2024-12-17")).toBe(
+			"gpt-4o-realtime",
+		);
+		expect(familyOf("gpt-4o-realtime-preview")).toBe("gpt-4o-realtime");
+	});
+
+	it("reads Google's -preview-MM-YYYY as a marker", () => {
+		expect(familyOf("gemini-2.5-flash-preview-09-2025")).toBe(
+			"gemini-2.5-flash",
+		);
+		expect(familyOf("gemini-2.5-flash")).toBe("gemini-2.5-flash");
+	});
+
+	it("reads a Vertex-style Claude id with an @date as its tier", () => {
+		expect(familyOf("claude-3-7-sonnet@20250219")).toBe("Claude Sonnet");
+		expect(familyOf("claude-3-5-haiku@20241022")).toBe("Claude Haiku");
 	});
 
 	it("reads a non-Claude model after any gateway path", () => {
@@ -99,20 +121,6 @@ describe("familyOf", () => {
 			"codex-auto-review",
 		];
 		expect(new Set(ids.map(familyOf)).size).toBe(ids.length);
-	});
-
-	it("never names a family Other", () => {
-		for (const id of [
-			"mystery-model",
-			"gpt-5",
-			"o3",
-			"gemini-flash-latest",
-			"grok-4",
-			"openai/gpt-5",
-			"claude-sonnet-4-5",
-			"unknown",
-		])
-			expect(familyOf(id)).not.toBe("Other");
 	});
 });
 
@@ -253,7 +261,6 @@ describe("groupModelFamilies", () => {
 		]);
 		expect(gpt5?.tokens).toBe(10);
 		expect(gpt5?.unpricedTokens).toBe(7);
-		expect(families.map((f) => f.name)).not.toContain("Other");
 	});
 
 	it("keeps a lone non-Claude model a family of one, named by its id", () => {

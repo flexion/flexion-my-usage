@@ -436,10 +436,7 @@ describe("codexSource.discover: archived_sessions", () => {
 		await writeArchived(
 			home,
 			"old",
-			[
-				sessionMeta({ id: "old", session_id: "old" }),
-				record({ id: "resp_z" }),
-			],
+			[sessionMeta({ id: "old", session_id: "old" }), record({ id: "resp_z" })],
 			true,
 		);
 

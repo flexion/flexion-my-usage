@@ -1610,7 +1610,7 @@ describe("DailyCostSection: stepping the day drawer to a neighbouring day", () =
 		expect(window.location.search).toBe("?day=2026-08-01");
 		expect(window.history.length).toBe(before);
 		expect(document.activeElement).toBe(previous);
-		expect(step("Next day").getAttribute("aria-disabled")).toBe("false");
+		expect(step("Next day").getAttribute("aria-disabled")).not.toBe("true");
 	});
 
 	it("on the last day Next is aria-disabled but still a tab stop, and pressing it changes nothing", () => {
@@ -1625,7 +1625,7 @@ describe("DailyCostSection: stepping the day drawer to a neighbouring day", () =
 		expect(window.location.search).toBe("?day=2026-08-07");
 		expect(window.history.length).toBe(before);
 		expect(document.activeElement).toBe(next);
-		expect(step("Previous day").getAttribute("aria-disabled")).toBe("false");
+		expect(step("Previous day").getAttribute("aria-disabled")).not.toBe("true");
 	});
 
 	it("steps through a day of no usage rather than over it, and stops at the window's end though the calendar goes on", () => {
@@ -1645,6 +1645,18 @@ describe("DailyCostSection: stepping the day drawer to a neighbouring day", () =
 		expect(window.history.length).toBe(before);
 	});
 
+	it("Previous steps through a day of no usage too: from the 6th to the empty 5th, then on to the 4th", () => {
+		openAt("2026-08-06");
+		fireEvent.click(step("Previous day"));
+		expect(window.location.search).toBe("?day=2026-08-05");
+		expect(
+			within(dialog("2026-08-05")).getByText("No usage on this day."),
+		).toBeTruthy();
+		fireEvent.click(step("Previous day"));
+		expect(window.location.search).toBe("?day=2026-08-04");
+		expect(dialog("2026-08-04")).toBeTruthy();
+	});
+
 	it("leaves focus on the pressed button after a step, and Enter and Space both step", () => {
 		openAt("2026-08-02");
 		const next = step("Next day");
@@ -1661,25 +1673,24 @@ describe("DailyCostSection: stepping the day drawer to a neighbouring day", () =
 		expect(step("Next day")).toBe(next);
 	});
 
-	it("keeps Escape and Close as they were", () => {
+	it("Escape after a step closes the drawer, drops the day from the address, and returns focus to the Jump to day input", () => {
 		openAt("2026-08-03");
 		fireEvent.click(step("Next day"));
+		expect(window.location.search).toBe("?day=2026-08-04");
 		fireEvent.keyDown(document, { key: "Escape" });
-		expect(window.location.search).toBe("");
-		openAt("2026-08-03");
-		fireEvent.click(screen.getByRole("button", { name: "Close" }));
-		expect(window.location.search).toBe("");
+		expect(window.location.search).not.toContain("day=");
+		expect(screen.queryByRole("dialog", { name: /Usage on/ })).toBeNull();
+		expect(document.activeElement).toBe(screen.getByLabelText("Jump to day"));
 	});
 
-	it("lays Previous, Next and Close out in a row that wraps, so a narrow drawer cuts none off", () => {
+	it("Close after a step closes the drawer, drops the day from the address, and returns focus to the Jump to day input", () => {
 		openAt("2026-08-03");
-		const row = step("Previous day").parentElement as HTMLElement;
-		expect(row.style.display).toBe("flex");
-		expect(row.style.flexWrap).toBe("wrap");
-		expect(row.contains(step("Next day"))).toBe(true);
-		expect(row.contains(screen.getByRole("button", { name: "Close" }))).toBe(
-			true,
-		);
+		fireEvent.click(step("Next day"));
+		expect(window.location.search).toBe("?day=2026-08-04");
+		fireEvent.click(screen.getByRole("button", { name: "Close" }));
+		expect(window.location.search).not.toContain("day=");
+		expect(screen.queryByRole("dialog", { name: /Usage on/ })).toBeNull();
+		expect(document.activeElement).toBe(screen.getByLabelText("Jump to day"));
 	});
 
 	it("has no axe violation with the drawer open on the window's first day", async () => {

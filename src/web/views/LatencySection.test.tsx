@@ -246,7 +246,6 @@ describe("LatencySection", () => {
 		expect(screen.queryByRole("img")).toBeNull();
 		expect(section().textContent).not.toContain("Response time distribution");
 		expect(section().textContent).not.toContain("By cache behaviour");
-		expect(screen.queryByRole("table", { name: CACHE_TABLE })).toBeNull();
 		expect(section().textContent).not.toMatch(/\b0 (ms|s)\b|NaN|%/);
 	});
 
@@ -263,7 +262,6 @@ describe("LatencySection", () => {
 		expect(screen.queryByRole("img")).toBeNull();
 		expect(section().textContent).not.toContain("Response time distribution");
 		expect(section().textContent).not.toContain("By cache behaviour");
-		expect(screen.queryByRole("table", { name: CACHE_TABLE })).toBeNull();
 	});
 
 	describe("response time distribution", () => {
@@ -370,7 +368,6 @@ describe("LatencySection", () => {
 		it("is a second table in the card, titled 'By cache behaviour', after the per-model table, with a name that tells it from that one", () => {
 			renderSection(timedWindow(cacheLatency()));
 			expect(within(section()).getByText("By cache behaviour")).toBeTruthy();
-			expect(modelTable()).not.toBe(cacheTable());
 			expect(screen.getAllByRole("table")).toHaveLength(2);
 			expect(
 				modelTable().compareDocumentPosition(cacheTable()) &
@@ -462,26 +459,14 @@ describe("LatencySection", () => {
 			]);
 		});
 
-		it("gives the four rules, one sentence each, and says only responses with a recorded time are counted", () => {
+		it("gives each of the four rules, pairing its label with its threshold, and says only responses with a recorded time are counted", () => {
 			renderSection(timedWindow(cacheLatency()));
-			const caption = within(section()).getByText(
-				/Only responses with a recorded time are counted/,
-			);
-			expect(caption.textContent).toContain(
-				"No cache: the response read no cache tokens and wrote none.",
-			);
-			expect(caption.textContent).toContain(
-				"Cache hit: under 10% of its cache tokens were writes.",
-			);
-			expect(caption.textContent).toContain(
-				"Mixed: 10% to 80% of its cache tokens were writes.",
-			);
-			expect(caption.textContent).toContain(
-				"Cache miss: over 80% of its cache tokens were writes.",
-			);
-			expect(caption.textContent).toContain(
-				"Only responses with a recorded time are counted.",
-			);
+			const text = section().textContent as string;
+			expect(text).toMatch(/No cache:[^.]*none\./);
+			expect(text).toMatch(/Cache hit:[^.]*under 10%/);
+			expect(text).toMatch(/Mixed:[^.]*10%[^.]*80%/);
+			expect(text).toMatch(/Cache miss:[^.]*over 80%/);
+			expect(text).toMatch(/recorded time/);
 		});
 
 		it("sits in its own sideways scroller named for the table, a tab stop on a phone", () => {

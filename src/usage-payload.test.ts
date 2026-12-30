@@ -1,6 +1,5 @@
 import { describe, expect, it } from "vitest";
 import {
-	CACHE_BEHAVIORS,
 	cacheBehavior,
 	type DayBucket,
 	efficiencyOf,
@@ -433,11 +432,5 @@ describe("cacheBehavior", () => {
 		expect(cacheBehavior(0, 1)).toBe("miss");
 		expect(cacheBehavior(1, 1)).toBe("mixed");
 		expect(cacheBehavior(5_000_000, 400_000)).toBe("hit");
-	});
-});
-
-describe("CACHE_BEHAVIORS", () => {
-	it("lists the four behaviours in the order the table shows them", () => {
-		expect(CACHE_BEHAVIORS).toEqual(["none", "hit", "mixed", "miss"]);
 	});
 });

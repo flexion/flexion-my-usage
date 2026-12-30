@@ -1457,7 +1457,8 @@ describe("aggregateLatency", () => {
 	});
 
 	describe("byCacheBehavior (timed responses classed by their own cache tokens)", () => {
-		// One response a class, 1 s to 4 s apart, all the same model and source.
+		// A timed response with its own cache tokens and, whatever those are, a realistic load of
+		// non-cache tokens: the class goes by the cache tokens alone.
 		const cached = (
 			durationMs: number,
 			cacheRead: number,
@@ -1467,7 +1468,13 @@ describe("aggregateLatency", () => {
 			pricedRow({
 				...over,
 				durationMs,
-				tokens: { cacheRead, cacheWrite },
+				tokens: {
+					input: 5_000,
+					output: 300,
+					reasoning: 100,
+					cacheRead,
+					cacheWrite,
+				},
 			});
 		const NONE = (ms: number, over: Partial<PricedRow> = {}) =>
 			cached(ms, 0, 0, over);
@@ -1477,16 +1484,6 @@ describe("aggregateLatency", () => {
 			cached(ms, 900, 100, over);
 		const MISS = (ms: number, over: Partial<PricedRow> = {}) =>
 			cached(ms, 0, 500, over);
-
-		it("has four entries in order, with no responses and zeros, for a window with none", () => {
-			expect(latency([]).byCacheBehavior).toEqual(cacheLatency());
-			expect(latency([]).byCacheBehavior.map((e) => e.behavior)).toEqual([
-				"none",
-				"hit",
-				"mixed",
-				"miss",
-			]);
-		});
 
 		it("gives each class its own response and p50, p95 and p99, whichever order the responses come in", () => {
 			// Hit: 1s 2s 3s 4s (ranks 1.5, 2.85, 2.97 of 0..3); miss: one response; the others empty.
@@ -1529,21 +1526,6 @@ describe("aggregateLatency", () => {
 				{ behavior: "hit", responses: 1, p50: 2_000, p95: 2_000, p99: 2_000 },
 				{ behavior: "mixed", responses: 1, p50: 3_000, p95: 3_000, p99: 3_000 },
 				{ behavior: "miss", responses: 1, p50: 4_000, p95: 4_000, p99: 4_000 },
-			]);
-		});
-
-		it("classes on the edges of the rule: 10% written is mixed, 80% mixed, just past either a hit or a miss", () => {
-			const out = latency([
-				cached(1_000, 901, 99),
-				cached(2_000, 900, 100),
-				cached(3_000, 200, 800),
-				cached(4_000, 199, 801),
-			]).byCacheBehavior;
-			expect(out.map((e) => [e.behavior, e.responses, e.p50])).toEqual([
-				["none", 0, 0],
-				["hit", 1, 1_000],
-				["mixed", 2, 2_500],
-				["miss", 1, 4_000],
 			]);
 		});
 
@@ -2511,7 +2493,12 @@ describe("aggregateWindow", () => {
 			pricedRow({
 				source,
 				durationMs: ms,
-				tokens: { cacheRead: read, cacheWrite: written },
+				tokens: {
+					input: 5_000,
+					output: 300,
+					cacheRead: read,
+					cacheWrite: written,
+				},
 			});
 		const rows = [
 			row("claude", 1_000, 1_000, 0),

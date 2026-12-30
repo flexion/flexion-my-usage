@@ -630,7 +630,11 @@ describe("App", () => {
 			name: "Response latency",
 		});
 		expect(
-			within(section)
+			within(
+				within(section).getByRole("table", {
+					name: "Response latency by model",
+				}),
+			)
 				.getAllByRole("row")
 				.map((row) => row.textContent),
 		).toEqual(["ModelResponsesp50p95p99", "alpha22.5 s3.8 s4.0 s"]);

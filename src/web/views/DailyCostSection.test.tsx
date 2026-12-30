@@ -21,7 +21,7 @@ import type {
 	TokenBuckets,
 } from "../../usage-payload";
 import { expectNoAxeViolations } from "../a11y.fixtures.js";
-import { OTHER_COLOR, STACK_COLORS } from "../lib/chartTheme";
+import { MONEY_AXIS_WIDTH, OTHER_COLOR, STACK_COLORS } from "../lib/chartTheme";
 import { modelKey, modelLabeler } from "../lib/modelStacks";
 import { neverLoadDay } from "../loadDay.fixtures.js";
 import { pressMatchKey } from "../pressMatch.fixtures.js";
@@ -929,25 +929,33 @@ describe("DailyCostSection: a window too long for bars", () => {
 		const { container } = draw(LONG);
 		const wrapper = () =>
 			container.querySelector(".recharts-wrapper") as Element;
-		const click = async (clientX: number, day: string) => {
+		// The day under the cursor is read from the tooltip, so the test does not depend on how wide
+		// the y axis is.
+		const hovered = () =>
+			container
+				.querySelector(".recharts-tooltip-wrapper")
+				?.textContent?.match(/\d{4}-\d{2}-\d{2}/)?.[0];
+		const click = async (clientX: number, before?: string) => {
 			fireEvent.mouseMove(wrapper(), { clientX, clientY: 100 });
-			await waitFor(() =>
-				expect(
-					container.querySelector(".recharts-tooltip-wrapper")?.textContent,
-				).toContain(day),
-			);
+			await waitFor(() => {
+				expect(hovered()).toBeTruthy();
+				expect(hovered()).not.toBe(before);
+			});
+			const shown = hovered() as string;
 			fireEvent.click(wrapper(), { clientX, clientY: 100 });
+			return shown;
 		};
-		await click(150, "2026-01-17");
+		const first = await click(150);
 		expect(
-			screen.getByRole("dialog", { name: "Usage on 2026-01-17" }),
+			screen.getByRole("dialog", { name: `Usage on ${first}` }),
 		).toBeTruthy();
 		// Another day replaces it; the same day again closes it.
-		await click(400, "2026-03-04");
+		const second = await click(400, first);
+		expect(second).not.toBe(first);
 		expect(
-			screen.getByRole("dialog", { name: "Usage on 2026-03-04" }),
+			screen.getByRole("dialog", { name: `Usage on ${second}` }),
 		).toBeTruthy();
-		await click(400, "2026-03-04");
+		await click(400);
 		expect(screen.queryByRole("dialog")).toBeNull();
 	});
 
@@ -1540,6 +1548,66 @@ describe("DailyCostSection: the previous period's daily average", () => {
 				.getByRole("img", { name: /^Daily Cost by model/ })
 				.getAttribute("aria-label"),
 		).not.toMatch(/dashed line/);
+	});
+});
+
+describe("DailyCostSection: large dollar amounts on the cost axis", () => {
+	const BIG = [
+		day("2026-09-01", [totals("alpha", 123_456.78, 100)], undefined, {
+			claude: { notionalCost: 123_456.78, tokens: 100, responses: 1 },
+		}),
+		day("2026-09-02", [totals("alpha", 12_345.68, 50)], undefined, {
+			claude: { notionalCost: 12_345.68, tokens: 50, responses: 1 },
+		}),
+	];
+	const draw = () => renderSection(BIG, "Last 2 days", ["claude"]);
+	const click = (name: string) =>
+		fireEvent.click(screen.getByRole("button", { name }));
+	/** The y axis's drawn width: the axis line sits on the plot area's left edge. */
+	const axisWidth = (container: HTMLElement) =>
+		Number(
+			container
+				.querySelector(".recharts-yAxis .recharts-cartesian-axis-line")
+				?.getAttribute("width"),
+		);
+	const ticks = (container: HTMLElement) =>
+		[
+			...container.querySelectorAll(
+				".recharts-yAxis-tick-labels .recharts-cartesian-axis-tick-value",
+			),
+		].map((t) => t.textContent ?? "");
+
+	it.each([["By model"], ["By source"], ["Total"]])(
+		"%s: the axis prints dollars with thousands separators",
+		(stack) => {
+			const { container } = draw();
+			click(stack);
+			const texts = ticks(container);
+			expect(texts.length).toBeGreaterThan(2);
+			for (const tick of texts) {
+				expect(tick).toMatch(/^\$\d{1,3}(,\d{3})*\.\d{2}$/);
+			}
+			expect(texts.some((tick) => tick.includes(","))).toBe(true);
+		},
+	);
+
+	it.each([["By model"], ["By source"], ["Total"]])(
+		"%s: the axis is the shared money width, 84 px or more",
+		(stack) => {
+			const { container } = draw();
+			click(stack);
+			expect(axisWidth(container)).toBe(MONEY_AXIS_WIDTH);
+			expect(axisWidth(container)).toBeGreaterThanOrEqual(84);
+		},
+	);
+
+	it("writes the chart's text alternative with separators too", () => {
+		draw();
+		const name = screen
+			.getByRole("img", { name: /^Daily Cost by model/ })
+			.getAttribute("aria-label");
+		expect(name).toContain("$123,456.78");
+		expect(name).not.toMatch(/\$\d{4,}/);
 	});
 });
 

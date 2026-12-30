@@ -15,10 +15,28 @@ describe("formatCurrency", () => {
 		[12.345, "$12.35"],
 		[0.01, "$0.01"],
 		[0.0045, "$0.0045"],
+		[0.0099, "$0.0099"],
 		[-0.0045, "$-0.0045"],
 		[-3.5, "$-3.50"],
+		[999.99, "$999.99"],
+		[1000, "$1,000.00"],
+		[12345.678, "$12,345.68"],
+		[123456.78, "$123,456.78"],
+		[1234567.5, "$1,234,567.50"],
+		[1_000_000_000, "$1,000,000,000.00"],
+		[-1234.5, "$-1,234.50"],
+		[-1000, "$-1,000.00"],
+		[-123456.78, "$-123,456.78"],
 	])("%s -> %s", (n, expected) => {
 		expect(formatCurrency(n)).toBe(expected);
+	});
+
+	it("would fail if faked: rounding that carries into a new group is grouped after the carry, not before", () => {
+		// Grouping the number first and rounding after prints "$1000.00" here.
+		expect(formatCurrency(999.999)).toBe("$1,000.00");
+		expect(formatCurrency(-999.999)).toBe("$-1,000.00");
+		// Grouping only one comma fails here.
+		expect(formatCurrency(1234567.5)).toBe("$1,234,567.50");
 	});
 });
 

@@ -16,6 +16,7 @@ import {
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { DayBucket, PricedTokens, RateCard } from "../../usage-payload";
 import { expectNoAxeViolations } from "../a11y.fixtures.js";
+import { MONEY_AXIS_WIDTH } from "../lib/chartTheme";
 import { groupModelFamilies } from "../lib/modelFamily";
 import { bucket, totals, WINDOW } from "../lib/modelSeries.fixtures.js";
 import { type ModelRow, modelLabeler, rankModels } from "../lib/modelStacks";
@@ -1382,5 +1383,46 @@ describe("ModelDetail: where the cost goes", () => {
 		cleanup();
 		open("claude-haiku-4-5", [HAIKU]);
 		await expectNoAxeViolations(dialog());
+	});
+});
+
+describe("ModelDetail: large dollar amounts in the chart", () => {
+	const BIG: DayBucket[] = [
+		bucket("2026-09-01", [totals("claude-opus-4-1", [123_456.78, 100, 1])]),
+		bucket("2026-09-02", [totals("claude-opus-4-1", [12_345.68, 50, 1])]),
+	];
+	const axisWidth = (container: HTMLElement) =>
+		Number(
+			container
+				.querySelector(".recharts-yAxis .recharts-cartesian-axis-line")
+				?.getAttribute("width"),
+		);
+	const ticks = (container: HTMLElement) =>
+		[
+			...container.querySelectorAll(
+				".recharts-yAxis-tick-labels .recharts-cartesian-axis-tick-value",
+			),
+		].map((t) => t.textContent ?? "");
+
+	it("in Cost mode, the axis is the shared money width, 84 px or more", () => {
+		const { container } = open("claude-opus-4-1", [OPUS], BIG);
+		expect(axisWidth(container)).toBe(MONEY_AXIS_WIDTH);
+		expect(axisWidth(container)).toBeGreaterThanOrEqual(84);
+	});
+
+	it("in Cost mode, the axis prints dollars with thousands separators", () => {
+		const { container } = open("claude-opus-4-1", [OPUS], BIG);
+		const texts = ticks(container);
+		expect(texts.length).toBeGreaterThan(2);
+		for (const text of texts) {
+			expect(text).toMatch(/^\$\d{1,3}(,\d{3})*\.\d{2}$/);
+		}
+		expect(texts.some((text) => text.includes(","))).toBe(true);
+	});
+
+	it("names the large figures with separators in the chart's text alternative", () => {
+		open("claude-opus-4-1", [OPUS], BIG);
+		expect(chart().getAttribute("aria-label")).toContain("$135,802.46");
+		expect(chart().getAttribute("aria-label")).toContain("$123,456.78");
 	});
 });

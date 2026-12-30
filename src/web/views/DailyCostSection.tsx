@@ -65,6 +65,7 @@ import {
 	AXIS_STYLE,
 	CHART_COLORS,
 	GRID_STYLE,
+	MONEY_AXIS_WIDTH,
 	REFERENCE_COLOR,
 	TOOLTIP_CURSOR,
 } from "../lib/chartTheme";
@@ -447,7 +448,11 @@ export function DailyCostSection({
 				tickFormatter={axis.format}
 				interval={0}
 			/>
-			<YAxis tickFormatter={fmt.axis} {...AXIS_STYLE} width={62} />
+			<YAxis
+				tickFormatter={fmt.axis}
+				{...AXIS_STYLE}
+				width={MONEY_AXIS_WIDTH}
+			/>
 			<Tooltip cursor={cursor} content={tooltip} />
 			{previousAverage !== null && (
 				<ReferenceLine

@@ -2286,6 +2286,175 @@ describe("aggregateWindow: rate cards (myusage-gow.51)", () => {
 	});
 });
 
+// What each model's tokens were, over its priced responses only (myusage-gow.52): the By Model
+// table multiplies them by the model's rates to say what its cost went on.
+describe("aggregateWindow: priced tokens (myusage-gow.52)", () => {
+	const NOW_ = at(2026, 9, 19, 13);
+	const made = (
+		model: string,
+		tokens: Partial<PricedRow["tokens"]>,
+		over: Partial<PricedRow> = {},
+	) =>
+		pricedRow({
+			model,
+			tokens,
+			notionalCost: 1,
+			timestamp: at(2026, 9, 19, 12),
+			...over,
+		});
+	const pricedOf = (rows: PricedRow[], source: string | null = null) =>
+		aggregateWindow(tabulate(rows), 7, NOW_, source).pricedTokens;
+
+	it("sums each of the five buckets per model, over the window's priced responses", () => {
+		const got = pricedOf([
+			made("a", {
+				input: 1,
+				output: 2,
+				reasoning: 3,
+				cacheRead: 4,
+				cacheWrite: 5,
+			}),
+			made(
+				"a",
+				{ input: 10, output: 20, reasoning: 30, cacheRead: 40, cacheWrite: 50 },
+				{
+					timestamp: at(2026, 9, 15, 8),
+				},
+			),
+			made("b", { cacheRead: 7 }),
+		]);
+		expect(got).toEqual([
+			{
+				provider: "anthropic",
+				model: "a",
+				input: 11,
+				output: 22,
+				reasoning: 33,
+				cacheRead: 44,
+				cacheWrite: 55,
+			},
+			{
+				provider: "anthropic",
+				model: "b",
+				input: 0,
+				output: 0,
+				reasoning: 0,
+				cacheRead: 7,
+				cacheWrite: 0,
+			},
+		]);
+	});
+
+	it("adds nothing for a response left unpriced, whichever bucket had no rate", () => {
+		const unpriced = (tokens: Partial<PricedRow["tokens"]>) =>
+			made("a", tokens, { unpriced: true, notionalCost: 0 });
+		const got = pricedOf([
+			made("a", { input: 1, output: 2 }),
+			// Has input tokens the model has a rate for, but its cache-write tokens have none: the
+			// whole response is unpriced, so its input counts for nothing here either.
+			unpriced({ input: 100, cacheWrite: 900 }),
+			unpriced({ output: 1000, reasoning: 5, cacheRead: 6 }),
+		]);
+		expect(got).toEqual([
+			{
+				provider: "anthropic",
+				model: "a",
+				input: 1,
+				output: 2,
+				reasoning: 0,
+				cacheRead: 0,
+				cacheWrite: 0,
+			},
+		]);
+	});
+
+	it("lists a model whose responses are all unpriced, with every bucket zero", () => {
+		expect(
+			pricedOf([
+				made("a", { input: 100 }, { unpriced: true, notionalCost: 0 }),
+			]),
+		).toEqual([
+			{
+				provider: "anthropic",
+				model: "a",
+				input: 0,
+				output: 0,
+				reasoning: 0,
+				cacheRead: 0,
+				cacheWrite: 0,
+			},
+		]);
+	});
+
+	it("keeps one model under two providers apart", () => {
+		const got = pricedOf([
+			made("m", { input: 1 }, { provider: "p" }),
+			made("m", { input: 2 }, { provider: "q" }),
+		]);
+		expect(got.map((g) => [g.provider, g.input])).toEqual([
+			["p", 1],
+			["q", 2],
+		]);
+	});
+
+	it("counts the source asked for and no other", () => {
+		const rows = [
+			made("a", { input: 1 }, { source: "claude" }),
+			made("a", { input: 20 }, { source: "codex" }),
+			made("b", { input: 300 }, { source: "codex" }),
+		];
+		expect(pricedOf(rows, "codex").map((g) => [g.model, g.input])).toEqual([
+			["a", 20],
+			["b", 300],
+		]);
+		expect(pricedOf(rows, "claude").map((g) => [g.model, g.input])).toEqual([
+			["a", 1],
+		]);
+		expect(pricedOf(rows).map((g) => [g.model, g.input])).toEqual([
+			["a", 21],
+			["b", 300],
+		]);
+	});
+
+	it("leaves out a model with no response in the window, and holds nothing for an empty window", () => {
+		expect(
+			pricedOf([
+				made("old", { input: 1 }, { timestamp: at(2026, 8, 1, 12) }),
+				made("new", { input: 2 }),
+			]).map((g) => g.model),
+		).toEqual(["new"]);
+		expect(pricedOf([])).toEqual([]);
+	});
+
+	it("multiplied by the model's rates, adds up to the cost the rows were priced at", () => {
+		const rates = { input: 3, output: 15, cacheRead: 0.3, cacheWrite: 3.75 };
+		const tokens = {
+			input: 1_234,
+			output: 5_678,
+			reasoning: 90,
+			cacheRead: 2_000_000,
+			cacheWrite: 31_415,
+		};
+		const cost =
+			(tokens.input * rates.input +
+				(tokens.output + tokens.reasoning) * rates.output +
+				tokens.cacheRead * rates.cacheRead +
+				tokens.cacheWrite * rates.cacheWrite) /
+			1_000_000;
+		const rows = [made("a", tokens, { notionalCost: cost })];
+		const [got] = pricedOf(rows);
+		const sum =
+			((got?.input ?? 0) * rates.input +
+				((got?.output ?? 0) + (got?.reasoning ?? 0)) * rates.output +
+				(got?.cacheRead ?? 0) * rates.cacheRead +
+				(got?.cacheWrite ?? 0) * rates.cacheWrite) /
+			1_000_000;
+		const { days } = aggregateWindow(tabulate(rows), 7, NOW_, null);
+		const dayCost = days.reduce((acc, d) => acc + d.notionalCost, 0);
+		expect(Math.abs(sum - dayCost)).toBeLessThan(0.0001);
+	});
+});
+
 // aggregateWindow is what the data route calls: every section from one pass over the rows
 // (myusage-gow.29). Each of its figures must be the one the section's own function gives, and the
 // previous window's totals what summing that window's own daily buckets gives.

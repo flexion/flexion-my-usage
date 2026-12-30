@@ -6,6 +6,8 @@
 import type {
 	DayBucket,
 	ModelTotals,
+	PricedTokens,
+	RateCard,
 	SourceTotals,
 	UsagePayload,
 	UsageRow,
@@ -53,9 +55,18 @@ function wobble(day: number, model: number): number {
 	return 0.5 + ((day * 31 + model * 17) % 100) / 100;
 }
 
-function buildDays(): { days: DayBucket[]; breakdown: UsageRow[] } {
+function buildDays(): {
+	days: DayBucket[];
+	breakdown: UsageRow[];
+	pricedTokens: PricedTokens[];
+	rates: RateCard[];
+} {
 	const days: DayBucket[] = [];
 	const breakdown: UsageRow[] = [];
+	// Each priced model's tokens over the year, and the rate card they were priced at (every
+	// bucket at (m + 1) / 2 dollars a million, as the model cost below is made).
+	const priced = new Map<number, PricedTokens>();
+	const rates: RateCard[] = [];
 	for (let d = 0; d < HEAVY_DAY_COUNT; d++) {
 		const date = new Date(
 			HEAVY_FIRST_DAY.getFullYear(),
@@ -93,6 +104,23 @@ function buildDays(): { days: DayBucket[]; breakdown: UsageRow[] } {
 				const modelTokens = input + output + reasoning + cacheRead + cacheWrite;
 				const modelCost = unpriced ? 0 : (modelTokens * (m + 1)) / 2_000_000;
 				const key = `${provider}\u0000${model}`;
+				if (!unpriced) {
+					const sum = priced.get(m) ?? {
+						provider,
+						model,
+						input: 0,
+						output: 0,
+						reasoning: 0,
+						cacheRead: 0,
+						cacheWrite: 0,
+					};
+					sum.input += input;
+					sum.output += output;
+					sum.reasoning += reasoning;
+					sum.cacheRead += cacheRead;
+					sum.cacheWrite += cacheWrite;
+					priced.set(m, sum);
+				}
 				const existing = byModel[key];
 				byModel[key] = {
 					provider,
@@ -138,12 +166,32 @@ function buildDays(): { days: DayBucket[]; breakdown: UsageRow[] } {
 			tokenBuckets: buckets,
 		});
 	}
-	return { days, breakdown };
+	for (const [m, [provider, model]] of MODELS.entries()) {
+		const rate = (m + 1) / 2;
+		rates.push({
+			provider,
+			model,
+			rates:
+				m === 14
+					? null
+					: {
+							input: rate,
+							output: rate,
+							cacheRead: rate,
+							cacheWrite: rate,
+							reasoning: null,
+						},
+			tableKey: m === 14 ? null : model,
+			listPrice: false,
+			overridden: false,
+		});
+	}
+	return { days, breakdown, pricedTokens: [...priced.values()], rates };
 }
 
 /** The payload for the year, the way the data route sends it. Built once per call. */
 export function heavyYearPayload(): UsagePayload {
-	const { days, breakdown } = buildDays();
+	const { days, breakdown, pricedTokens, rates } = buildDays();
 	const total = days.reduce((n, day) => n + day.responses, 0);
 	const latencySources = SOURCES.map((s, i) => ({
 		source: s.name,
@@ -166,7 +214,8 @@ export function heavyYearPayload(): UsagePayload {
 		})),
 		previous: { notionalCost: 0, tokens: 0, responses: 0 },
 		previousByModel: [],
-		rates: [],
+		rates,
+		pricedTokens,
 		efficiency: {
 			responses: total,
 			input: total * 2_000,

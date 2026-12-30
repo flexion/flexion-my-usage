@@ -61,6 +61,17 @@ describe("usagePayloadJson", () => {
 				},
 			],
 			rates: [],
+			pricedTokens: [
+				{
+					provider: "anthropic",
+					model: "claude-sonnet-4-5",
+					input: 600,
+					output: 300,
+					reasoning: 100,
+					cacheRead: 0,
+					cacheWrite: 0,
+				},
+			],
 			efficiency: {
 				responses: 2,
 				input: 600,

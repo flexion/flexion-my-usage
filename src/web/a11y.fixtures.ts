@@ -152,7 +152,58 @@ export const FULL_PAYLOAD: UsagePayload = {
 			responses: 6,
 		},
 	],
-	rates: [],
+	// The two priced models' rates, and their tokens over their priced responses: the By Model
+	// table draws a cost bar under each (myusage-gow.52); the unpriced model has none.
+	rates: [
+		{
+			provider: "p",
+			model: "claude-opus-4-1",
+			rates: {
+				input: 5,
+				output: 25,
+				cacheRead: 0.5,
+				cacheWrite: 6.25,
+				reasoning: null,
+			},
+			tableKey: "claude-opus-4-1",
+			listPrice: false,
+			overridden: false,
+		},
+		{
+			provider: "p",
+			model: "claude-opus-4-5",
+			rates: {
+				input: 5,
+				output: 25,
+				cacheRead: 0.5,
+				cacheWrite: 6.25,
+				reasoning: null,
+			},
+			tableKey: "claude-opus-4-5",
+			listPrice: false,
+			overridden: false,
+		},
+	],
+	pricedTokens: [
+		{
+			provider: "p",
+			model: "claude-opus-4-1",
+			input: 150_000,
+			output: 20_000,
+			reasoning: 0,
+			cacheRead: 200_000,
+			cacheWrite: 0,
+		},
+		{
+			provider: "p",
+			model: "claude-opus-4-5",
+			input: 300_000,
+			output: 100_000,
+			reasoning: 0,
+			cacheRead: 1_000_000,
+			cacheWrite: 50_000,
+		},
+	],
 	efficiency: {
 		responses: 10,
 		input: 1000,

@@ -99,6 +99,7 @@ const PAYLOAD: UsagePayload = {
 	previous: { notionalCost: 1, tokens: 400, responses: 2 },
 	previousByModel: [],
 	rates: [],
+	pricedTokens: [],
 	efficiency: {
 		responses: 2,
 		input: 100,
@@ -348,6 +349,62 @@ describe("App", () => {
 			["Output", "$15.00"],
 			["Reasoning", "billed as output"],
 		]);
+	});
+
+	it("draws each model's cost mix from the payload's own rate cards and priced tokens, in the table and in the drawer (myusage-gow.52)", async () => {
+		const mixed: UsagePayload = {
+			...PAYLOAD,
+			rates: [
+				{
+					provider: "p",
+					model: "alpha",
+					rates: {
+						input: 3,
+						output: 15,
+						cacheRead: 0.3,
+						cacheWrite: null,
+						reasoning: null,
+					},
+					tableKey: "claude-sonnet-4-5",
+					listPrice: false,
+					overridden: false,
+				},
+			],
+			// A million cache-read tokens ($0.30) and 100,000 output tokens ($1.50).
+			pricedTokens: [
+				{
+					provider: "p",
+					model: "alpha",
+					input: 0,
+					output: 100_000,
+					reasoning: 0,
+					cacheRead: 1_000_000,
+					cacheWrite: 0,
+				},
+			],
+		};
+		render(
+			<App loadDay={neverLoadDay} save={noSave} load={async () => mixed} />,
+		);
+		const models = await screen.findByRole("region", { name: "By model" });
+		expect(
+			within(models)
+				.getByRole("img", { name: /^Cost by token type/ })
+				.getAttribute("aria-label"),
+		).toBe("Cost by token type: output 83.3%, cache read 16.7%");
+		fireEvent.click(
+			within(models).getByRole("button", {
+				name: /^alpha, show model details/,
+			}),
+		);
+		const list = within(screen.getByRole("dialog")).getByRole("list", {
+			name: "Where the cost goes",
+		});
+		expect(
+			within(list)
+				.getAllByRole("listitem")
+				.map((li) => li.textContent),
+		).toEqual(["output$1.5083.3%", "cache read$0.3016.7%"]);
 	});
 
 	/** What each link's target must hold, so a link can't land on the wrong (or an empty) section. */
@@ -1405,6 +1462,7 @@ function payloadFor(window: WindowSelection, cost: number): UsagePayload {
 		previous: { notionalCost: cost / 2, tokens: 10, responses: 1 },
 		previousByModel: [],
 		rates: [],
+		pricedTokens: [],
 		efficiency: {
 			responses: 1,
 			input: 10,

@@ -1,6 +1,8 @@
 import { percentile } from "./percentile.js";
 import type { PricedRow } from "./pricing.js";
 import {
+	CACHE_BEHAVIORS,
+	cacheBehavior,
 	type DayBucket,
 	type DayToolCounts,
 	LATENCY_BUCKET_BOUNDS_MS,
@@ -697,6 +699,8 @@ function latencyCollector(t: RowTable): Collector<LatencyUsage> {
 	const buckets = new Array<number>(LATENCY_BUCKET_BOUNDS_MS.length + 1).fill(
 		0,
 	);
+	// The durations of the timed responses of each cache behaviour, by CACHE_BEHAVIORS index.
+	const byCache: number[][] = CACHE_BEHAVIORS.map(() => []);
 	return {
 		add(i) {
 			const source = t.source[i] as number;
@@ -712,6 +716,13 @@ function latencyCollector(t: RowTable): Collector<LatencyUsage> {
 			}
 			values.push(t.durationMs[i] as number);
 			(buckets[latencyBucketIndex(t.durationMs[i] as number)] as number)++;
+			const behavior = cacheBehavior(
+				t.cacheRead[i] as number,
+				t.cacheWrite[i] as number,
+			);
+			(byCache[CACHE_BEHAVIORS.indexOf(behavior)] as number[]).push(
+				t.durationMs[i] as number,
+			);
 		},
 		finish() {
 			const sources: LatencySource[] = [];
@@ -753,7 +764,17 @@ function latencyCollector(t: RowTable): Collector<LatencyUsage> {
 			return {
 				overall,
 				buckets,
-				byCacheBehavior: [],
+				byCacheBehavior: CACHE_BEHAVIORS.map((behavior, k) => {
+					const sorted = new Float64Array(byCache[k] as number[]).sort();
+					const none = sorted.length === 0;
+					return {
+						behavior,
+						responses: sorted.length,
+						p50: none ? 0 : percentile(sorted, 0.5),
+						p95: none ? 0 : percentile(sorted, 0.95),
+						p99: none ? 0 : percentile(sorted, 0.99),
+					};
+				}),
 				sources: sources.sort((a, b) => a.source.localeCompare(b.source)),
 				byModel: byModel.sort(
 					(a, b) =>

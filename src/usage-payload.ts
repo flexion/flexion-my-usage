@@ -378,10 +378,14 @@ export const CACHE_BEHAVIORS: readonly CacheBehavior[] = [
 
 /** The behaviour of a response that read `cacheRead` and wrote `cacheWrite` cache tokens. */
 export function cacheBehavior(
-	_cacheRead: number,
-	_cacheWrite: number,
+	cacheRead: number,
+	cacheWrite: number,
 ): CacheBehavior {
-	throw new Error("not implemented");
+	const total = cacheRead + cacheWrite;
+	if (total === 0) return "none";
+	const written = cacheWrite / total;
+	if (written < 0.1) return "hit";
+	return written > 0.8 ? "miss" : "mixed";
 }
 
 /** The timed responses of one cache behaviour: how many, and their response times in ms. */

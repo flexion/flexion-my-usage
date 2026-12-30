@@ -1831,17 +1831,17 @@ describe("the cost mix", () => {
 		...buckets,
 	});
 
-	// Models A and B read the same tokens: a million cache-read tokens and a hundred thousand
+	// Models A and B (each in a family of its own, so both rows show) read the same tokens: a million cache-read tokens and a hundred thousand
 	// output tokens. Only their own rates tell them apart.
-	const A = row("model-a", 1.8, 1_100_000);
-	const B = row("model-b", 1.125, 1_100_000);
+	const A = row("claude-opus-a", 1.8, 1_100_000);
+	const B = row("claude-haiku-b", 1.125, 1_100_000);
 	const CARDS = [
-		card("model-a", { cacheRead: 0.3, output: 15 }),
-		card("model-b", { cacheRead: 0.125, output: 10 }),
+		card("claude-opus-a", { cacheRead: 0.3, output: 15 }),
+		card("claude-haiku-b", { cacheRead: 0.125, output: 10 }),
 	];
 	const TOKENS = [
-		priced("model-a", { cacheRead: M, output: 100_000 }),
-		priced("model-b", { cacheRead: M, output: 100_000 }),
+		priced("claude-opus-a", { cacheRead: M, output: 100_000 }),
+		priced("claude-haiku-b", { cacheRead: M, output: 100_000 }),
 	];
 	const withMix = (models: ModelRow[], cards = CARDS, tokens = TOKENS) =>
 		section(models, label, [], [], 7, cards, tokens);
@@ -1853,11 +1853,11 @@ describe("the cost mix", () => {
 			.queryAllByRole("img")
 			.filter((img) => BAR.test(img.getAttribute("aria-label") ?? ""));
 	const barLabels = () => bars().map((bar) => bar.getAttribute("aria-label"));
-	/** The table row whose first cell reads `name`. */
+	/** The table row of the model or family `name`, found by its details button. */
 	const rowOf = (name: string) =>
-		within(modelTable())
-			.getAllByRole("row")
-			.find((r) => r.querySelector("td")?.textContent === name) as HTMLElement;
+		screen
+			.getByRole("button", { name: `${name}, show model details` })
+			.closest("tr") as HTMLElement;
 	const barIn = (r: HTMLElement) =>
 		within(r)
 			.queryAllByRole("img")
@@ -1866,18 +1866,18 @@ describe("the cost mix", () => {
 	it("would fail if faked: each model's bar is its own tokens at its own rates", () => {
 		withMix([A, B]);
 		// Split by token counts, both would read cache read 90.9%; by fixed ratios, both the same.
-		expect(barIn(rowOf("model-a"))?.getAttribute("aria-label")).toBe(
+		expect(barIn(rowOf("claude-opus-a"))?.getAttribute("aria-label")).toBe(
 			"Cost by token type: output 83.3%, cache read 16.7%",
 		);
-		expect(barIn(rowOf("model-b"))?.getAttribute("aria-label")).toBe(
+		expect(barIn(rowOf("claude-haiku-b"))?.getAttribute("aria-label")).toBe(
 			"Cost by token type: output 88.9%, cache read 11.1%",
 		);
 	});
 
 	it("draws the bar under the notional cost, in the cost's own cell", () => {
 		withMix([A]);
-		const cells = rowOf("model-a").querySelectorAll("td");
-		const bar = barIn(rowOf("model-a")) as HTMLElement;
+		const cells = rowOf("claude-opus-a").querySelectorAll("td");
+		const bar = barIn(rowOf("claude-opus-a")) as HTMLElement;
 		expect(cells[3]?.contains(bar)).toBe(true);
 		expect(cells[3]?.textContent).toBe("$1.80");
 	});
@@ -1892,7 +1892,7 @@ describe("the cost mix", () => {
 			]),
 		);
 		const segments = [
-			...(barIn(rowOf("model-a")) as HTMLElement).querySelectorAll(
+			...(barIn(rowOf("claude-opus-a")) as HTMLElement).querySelectorAll(
 				"[data-part]",
 			),
 		] as HTMLElement[];
@@ -1936,7 +1936,7 @@ describe("the cost mix", () => {
 		withMix(
 			[A],
 			[
-				card("model-a", {
+				card("claude-opus-a", {
 					input: 1,
 					output: 1,
 					cacheRead: 1,
@@ -1945,7 +1945,7 @@ describe("the cost mix", () => {
 				}),
 			],
 			[
-				priced("model-a", {
+				priced("claude-opus-a", {
 					input: 5,
 					output: 4,
 					cacheRead: 3,
@@ -1955,7 +1955,7 @@ describe("the cost mix", () => {
 			],
 		);
 		const segments = [
-			...(barIn(rowOf("model-a")) as HTMLElement).querySelectorAll(
+			...(barIn(rowOf("claude-opus-a")) as HTMLElement).querySelectorAll(
 				"[data-part]",
 			),
 		];
@@ -1975,7 +1975,7 @@ describe("the cost mix", () => {
 
 	it("is a drawing with a text alternative, not a keyboard stop", () => {
 		withMix([A]);
-		const bar = barIn(rowOf("model-a")) as HTMLElement;
+		const bar = barIn(rowOf("claude-opus-a")) as HTMLElement;
 		expect(bar.getAttribute("role")).toBe("img");
 		expect(bar.hasAttribute("tabindex")).toBe(false);
 		expect(bar.querySelector("[tabindex], a, button, input")).toBeNull();
@@ -1983,11 +1983,11 @@ describe("the cost mix", () => {
 
 	it("gives a model with no cost no bar, and the rows that have one keep theirs", () => {
 		withMix(
-			[A, row("free", 0, 500, 500)],
-			[...CARDS, card("free", null)],
-			[...TOKENS, priced("free", {})],
+			[A, row("claude-sonnet-free", 0, 500, 500)],
+			[...CARDS, card("claude-sonnet-free", null)],
+			[...TOKENS, priced("claude-sonnet-free", {})],
 		);
-		expect(barIn(rowOf("free"))).toBeUndefined();
+		expect(barIn(rowOf("claude-sonnet-free"))).toBeUndefined();
 		expect(barLabels()).toHaveLength(1);
 		// A model the data route sent nothing for has none either.
 		cleanup();

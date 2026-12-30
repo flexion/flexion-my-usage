@@ -155,6 +155,7 @@ function Dashboard({
 		previous,
 		previousByModel,
 		rates,
+		pricedTokens,
 		efficiency,
 		skills,
 		latency,
@@ -219,6 +220,7 @@ function Dashboard({
 					days={days}
 					models={rankModels(days)}
 					rates={rates}
+					pricedTokens={pricedTokens}
 					labelFor={labelFor}
 					windowLabel={selectionLabel(window)}
 					previous={previousByModel}

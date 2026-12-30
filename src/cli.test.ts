@@ -2216,6 +2216,105 @@ describe("runCli: the change check", () => {
 		expect(servedPayload(r).sources).toEqual(["claude", "codex"]);
 	});
 
+	// The data route carries the reading of the snapshot it was built from (myusage-gow.63), so the
+	// page takes its baseline from the payload it shows and needs no version request to open.
+	describe("the reading the data route carries", () => {
+		it("is the reading of the snapshot the answer was built from: the newest time per source, and the skipped and total counts", async () => {
+			const r = record({
+				now: () => NOW,
+				discover: async () => [HANDLE_A, HANDLE_B],
+				read: async (handle) => {
+					if (handle === HANDLE_B) throw new Error("locked");
+					return [
+						atTime("c1", "claude", T1),
+						atTime("c2", "claude", T2),
+						atTime("o1", "opencode", T1),
+					];
+				},
+			});
+			expect(await runCli([], r.deps)).toBe(EXIT_OK);
+			expect(servedPayload(r).reading).toEqual({
+				newest: { claude: T2.toISOString(), opencode: T1.toISOString() },
+				skipped: 1,
+				total: 2,
+			});
+			// Whatever window or source is asked for: the reading is of the look, not of the window.
+			expect(servedPayload(r, "7d", "claude").reading).toEqual(
+				servedPayload(r).reading,
+			);
+			expect(servedPayload(r, "today", null).reading).toEqual(
+				await readingOf(r),
+			);
+		});
+
+		it("is the same as the version route answers right after, so a check that finds nothing new differs from nothing", async () => {
+			const r = record({
+				now: () => NOW,
+				discover: async () => [HANDLE_A],
+				read: async () => [atTime("c1", "claude", T1)],
+			});
+			expect(await runCli([], r.deps)).toBe(EXIT_OK);
+			const carried = servedPayload(r).reading;
+			const checked = await readingOf(r);
+			expect(versionChanged(carried, checked)).toBe(false);
+			expect(checked).toEqual(carried);
+		});
+
+		it("is empty when the look read nothing", async () => {
+			const r = record({
+				now: () => NOW,
+				discover: async () => [],
+				read: async () => [],
+			});
+			expect(await runCli([], r.deps)).toBe(EXIT_OK);
+			expect(servedPayload(r).reading).toEqual({
+				newest: {},
+				skipped: 0,
+				total: 0,
+			});
+		});
+
+		it("changes only in the answer after a look finishes, and starting a look moves nothing", async () => {
+			const landed: NormalizedUsageRow[] = [atTime("c1", "claude", T1)];
+			const gate: { current: ReturnType<typeof deferred> | undefined } = {
+				current: undefined,
+			};
+			let pricingStarted = false;
+			const r = record({
+				now: () => NOW,
+				discover: async () => [HANDLE_A],
+				read: async () => [...landed],
+				priceAgain: async (rows) => {
+					pricingStarted = true;
+					await gate.current?.promise;
+					return priceAll(rows);
+				},
+			});
+			expect(await runCli([], r.deps)).toBe(EXIT_OK);
+			const first = servedPayload(r).reading;
+			expect(first.newest).toEqual({ claude: T1.toISOString() });
+
+			landed.push(atTime("c2", "claude", T3));
+			gate.current = deferred();
+			const looking = askVersion(r);
+			await vi.waitFor(() => expect(pricingStarted).toBe(true));
+			// The look has read the new usage but not finished: a data request in between still
+			// answers from the old snapshot, rows and reading together.
+			const between = servedPayload(r);
+			expect(between.reading).toEqual(first);
+			expect(responses(r)).toBe(1);
+			gate.current.release();
+			await looking;
+
+			const second = servedPayload(r);
+			expect(second.reading.newest).toEqual({ claude: T3.toISOString() });
+			expect(versionChanged(first, second.reading)).toBe(true);
+			expect(responses(r)).toBe(2);
+			// And the version route agrees with the payload the page now holds.
+			expect(await readingOf(r)).toEqual(second.reading);
+		});
+	});
+
 	// The columns the sections read are built from the rows by each look (myusage-gow.29), so a
 	// request never builds them and every look shows exactly the rows it scanned. The guard against
 	// reusing a table across looks: a response that changed in any way a request can show, with the

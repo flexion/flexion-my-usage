@@ -58,6 +58,7 @@ const EMPTY: UsagePayload = {
 	sessions: [],
 	breakdown: [],
 	skipped: { skipped: 0, total: 1 },
+	reading: { newest: {}, skipped: 0, total: 1 },
 	planMonthlyPrice: null,
 };
 

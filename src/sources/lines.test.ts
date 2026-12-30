@@ -243,6 +243,9 @@ describe("fileLines", () => {
 			// 600 MiB of "x" in one line, between two short ones, in a single zstd frame (not several
 			// concatenated: Node's decoder stops after the first). Read whole, it would be one string
 			// past the 512 MB limit, so only a stream gets through; the line is over the cap and dropped.
+			// Buffers outside the heap are sampled each time a line is yielded: a timer cannot, since a
+			// synchronous decompress blocks it. Decompressing the whole file into one Buffer before
+			// splitting would hold over 1 GiB there, while a stream holds under 100 MiB.
 			const path = join(await fixtureDir(), `${counter++}-big.jsonl.zst`);
 			const block = Buffer.alloc(1024 * 1024, "x");
 			async function* content() {
@@ -256,7 +259,15 @@ describe("fileLines", () => {
 				createWriteStream(path),
 			);
 
-			expect(await collect(path)).toEqual(["before", "after"]);
+			const lines: string[] = [];
+			let peak = 0;
+			for await (const line of fileLines(path)) {
+				lines.push(line);
+				peak = Math.max(peak, process.memoryUsage().arrayBuffers);
+			}
+
+			expect(lines).toEqual(["before", "after"]);
+			expect(peak).toBeLessThan(512 * 1024 * 1024);
 		}, 60_000);
 	});
 

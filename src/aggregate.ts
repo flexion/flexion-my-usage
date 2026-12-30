@@ -1,15 +1,20 @@
 import { percentile } from "./percentile.js";
 import type { PricedRow } from "./pricing.js";
 import {
+	CACHE_BEHAVIORS,
+	cacheBehavior,
 	type DayBucket,
 	type DayToolCounts,
+	LATENCY_BUCKET_BOUNDS_MS,
 	type LatencySource,
 	type LatencyUsage,
+	latencyBucketIndex,
 	type ModelLatency,
 	type ModelTotals,
 	type OverallLatency,
 	type PeriodTotals,
 	type PreviousModelTotals,
+	type PricedTokens,
 	type ProjectTotals,
 	type RateCard,
 	type SessionTotals,
@@ -692,6 +697,11 @@ function latencyCollector(t: RowTable): Collector<LatencyUsage> {
 	// The durations of each model with at least one, by series id: a model with none leaves a
 	// hole, which `forEach` skips.
 	const durations: number[][] = [];
+	const buckets = new Array<number>(LATENCY_BUCKET_BOUNDS_MS.length + 1).fill(
+		0,
+	);
+	// The durations of the timed responses of each cache behaviour, by CACHE_BEHAVIORS index.
+	const byCache: number[][] = CACHE_BEHAVIORS.map(() => []);
 	return {
 		add(i) {
 			const source = t.source[i] as number;
@@ -706,6 +716,14 @@ function latencyCollector(t: RowTable): Collector<LatencyUsage> {
 				durations[series] = values;
 			}
 			values.push(t.durationMs[i] as number);
+			(buckets[latencyBucketIndex(t.durationMs[i] as number)] as number)++;
+			const behavior = cacheBehavior(
+				t.cacheRead[i] as number,
+				t.cacheWrite[i] as number,
+			);
+			(byCache[CACHE_BEHAVIORS.indexOf(behavior)] as number[]).push(
+				t.durationMs[i] as number,
+			);
 		},
 		finish() {
 			const sources: LatencySource[] = [];
@@ -746,6 +764,18 @@ function latencyCollector(t: RowTable): Collector<LatencyUsage> {
 			}
 			return {
 				overall,
+				buckets,
+				byCacheBehavior: CACHE_BEHAVIORS.map((behavior, k) => {
+					const sorted = new Float64Array(byCache[k] as number[]).sort();
+					const none = sorted.length === 0;
+					return {
+						behavior,
+						responses: sorted.length,
+						p50: none ? 0 : percentile(sorted, 0.5),
+						p95: none ? 0 : percentile(sorted, 0.95),
+						p99: none ? 0 : percentile(sorted, 0.99),
+					};
+				}),
 				sources: sources.sort((a, b) => a.source.localeCompare(b.source)),
 				byModel: byModel.sort(
 					(a, b) =>
@@ -964,6 +994,47 @@ function ratesCollector(t: RowTable): Collector<RateCard[]> {
 	};
 }
 
+/**
+ * Each model's five buckets over its priced responses only (myusage-gow.52), for every model with
+ * a response in the window, in the order its rows first appeared. A response flagged unpriced adds
+ * nothing, whichever of its buckets had no rate.
+ */
+function pricedTokensCollector(t: RowTable): Collector<PricedTokens[]> {
+	const seriesCount = t.seriesInfo.length;
+	const seen = new Uint8Array(seriesCount);
+	const sums = new Float64Array(seriesCount * 5);
+	return {
+		add(i) {
+			const series = t.series[i] as number;
+			seen[series] = 1;
+			if ((t.flags[i] as number) & UNPRICED) return;
+			const at = series * 5;
+			sums[at] = (sums[at] as number) + (t.input[i] as number);
+			sums[at + 1] = (sums[at + 1] as number) + (t.output[i] as number);
+			sums[at + 2] = (sums[at + 2] as number) + (t.reasoning[i] as number);
+			sums[at + 3] = (sums[at + 3] as number) + (t.cacheRead[i] as number);
+			sums[at + 4] = (sums[at + 4] as number) + (t.cacheWrite[i] as number);
+		},
+		finish() {
+			return t.seriesInfo.flatMap(({ provider, model }, series) =>
+				seen[series] === 1
+					? [
+							{
+								provider,
+								model,
+								input: sums[series * 5] as number,
+								output: sums[series * 5 + 1] as number,
+								reasoning: sums[series * 5 + 2] as number,
+								cacheRead: sums[series * 5 + 3] as number,
+								cacheWrite: sums[series * 5 + 4] as number,
+							},
+						]
+					: [],
+			);
+		},
+	};
+}
+
 function breakdownCollector(
 	t: RowTable,
 	{ dayCount, firstDay }: Span,
@@ -1160,6 +1231,7 @@ export type WindowAggregates = Pick<
 	| "previous"
 	| "previousByModel"
 	| "rates"
+	| "pricedTokens"
 	| "efficiency"
 	| "skills"
 	| "latency"
@@ -1194,6 +1266,7 @@ export function aggregateWindow(
 	const sessions = sessionsCollector(table, span, sourceId);
 	const breakdown = breakdownCollector(table, span);
 	const rates = ratesCollector(table);
+	const pricedTokens = pricedTokensCollector(table);
 	sweep(
 		table,
 		span,
@@ -1208,6 +1281,7 @@ export function aggregateWindow(
 			sessions,
 			breakdown,
 			rates,
+			pricedTokens,
 		],
 		previous.add,
 	);
@@ -1218,6 +1292,7 @@ export function aggregateWindow(
 		previous: earlier.total,
 		previousByModel: earlier.byModel,
 		rates: rates.finish(),
+		pricedTokens: pricedTokens.finish(),
 		efficiency: efficiency.finish(),
 		skills: skills.finish(),
 		latency: latency.finish(),

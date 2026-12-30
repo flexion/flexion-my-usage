@@ -105,6 +105,17 @@ export interface RateCard {
 	overridden: boolean;
 }
 
+/**
+ * One model's five token buckets summed over its priced responses only (myusage-gow.52): a
+ * response left unpriced because one of its buckets had no rate adds nothing to any of them. The
+ * page multiplies them by the model's rates to say what its cost went on, and they then add up to
+ * the model's notional cost.
+ */
+export interface PricedTokens extends TokenBuckets {
+	provider: string;
+	model: string;
+}
+
 /** A model with usage no published rate covered, its unpriced tokens summed over the window. */
 export interface UnpricedModel {
 	provider: string;
@@ -340,6 +351,65 @@ export interface OverallLatency {
 	p99: number;
 }
 
+/**
+ * The upper edges, in milliseconds, of the response time buckets (the hosted dashboard's): under
+ * 2 s, 2 to 5 s, 5 to 10 s, 10 to 20 s, 20 to 40 s and 40 to 80 s, then 80 s and over. Defined here
+ * so the server that counts and the page that labels share it.
+ */
+export const LATENCY_BUCKET_BOUNDS_MS = [
+	2_000, 5_000, 10_000, 20_000, 40_000, 80_000,
+];
+
+/** The bucket a response of `ms` milliseconds falls in: an edge belongs to the higher bucket. */
+export function latencyBucketIndex(ms: number): number {
+	let index = 0;
+	while (
+		index < LATENCY_BUCKET_BOUNDS_MS.length &&
+		ms >= (LATENCY_BUCKET_BOUNDS_MS[index] as number)
+	) {
+		index++;
+	}
+	return index;
+}
+
+/**
+ * How a timed response used the prompt cache (myusage-gow.50), by its own cache tokens: `none`
+ * read none and wrote none; otherwise by the share of its cache tokens that were writes, a `hit`
+ * under 10%, a `miss` over 80% and anything else `mixed`.
+ */
+export type CacheBehavior = "none" | "hit" | "mixed" | "miss";
+
+/** The four behaviours in the order the Response latency table lists them. */
+export const CACHE_BEHAVIORS: readonly CacheBehavior[] = [
+	"none",
+	"hit",
+	"mixed",
+	"miss",
+];
+
+/** The behaviour of a response that read `cacheRead` and wrote `cacheWrite` cache tokens. */
+export function cacheBehavior(
+	cacheRead: number,
+	cacheWrite: number,
+): CacheBehavior {
+	const total = cacheRead + cacheWrite;
+	if (total === 0) return "none";
+	const written = cacheWrite / total;
+	if (written < 0.1) return "hit";
+	return written > 0.8 ? "miss" : "mixed";
+}
+
+/** The timed responses of one cache behaviour: how many, and their response times in ms. */
+export interface CacheLatency {
+	behavior: CacheBehavior;
+	/** Timed responses of this behaviour; 0 when there are none, and then so are the percentiles. */
+	responses: number;
+	/** Milliseconds. */
+	p50: number;
+	p95: number;
+	p99: number;
+}
+
 /** The Response latency section's data for a window. */
 export interface LatencyUsage {
 	/** Every source with a response in the window, by name. */
@@ -348,6 +418,17 @@ export interface LatencyUsage {
 	byModel: ModelLatency[];
 	/** Over every timed response in the window; null when none has a recorded time. */
 	overall: OverallLatency | null;
+	/**
+	 * How many timed responses fall in each of the seven buckets of LATENCY_BUCKET_BOUNDS_MS, all
+	 * models and sources together, shortest first (myusage-gow.49). Always seven; a response with
+	 * no recorded time is in none.
+	 */
+	buckets: number[];
+	/**
+	 * The timed responses by cache behaviour, all models and sources together (myusage-gow.50).
+	 * Always four, in CACHE_BEHAVIORS order; a behaviour with no timed response has 0 responses.
+	 */
+	byCacheBehavior: CacheLatency[];
 }
 
 /** The project a response with no known folder is filed under. */
@@ -436,6 +517,12 @@ export interface UsagePayload {
 	 * as the server priced them on its last look: the model drawer's Rates block.
 	 */
 	rates: RateCard[];
+	/**
+	 * Each model's tokens over its priced responses, one per model with a response in the window
+	 * (myusage-gow.52); the page looks one up by the model's key. The By Model table's cost bars and
+	 * the model drawer's 'Where the cost goes' list multiply them by the rate cards' rates.
+	 */
+	pricedTokens: PricedTokens[];
 	/** The window's token mix, for the Efficiency section (myusage-gow.4). */
 	efficiency: TokenMix;
 	/** Which named skills ran in the window and what they cost (myusage-gow.14). */

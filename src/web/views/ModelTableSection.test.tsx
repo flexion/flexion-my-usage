@@ -13,9 +13,11 @@ import type {
 	DayBucket,
 	ModelTotals,
 	PreviousModelTotals,
+	PricedTokens,
 	RateCard,
 } from "../../usage-payload";
 import { expectNoAxeViolations } from "../a11y.fixtures.js";
+import { STACK_COLORS } from "../lib/chartTheme";
 import {
 	bucket,
 	WINDOW as FIVE_DAYS,
@@ -61,12 +63,15 @@ function section(
 	days: DayBucket[] = [],
 	previous: PreviousModelTotals[] = [],
 	previousDays = 7,
+	rates: RateCard[] = [],
+	pricedTokens: PricedTokens[] = [],
 ) {
 	return render(
 		<ModelTableSection
 			days={days}
 			models={models}
-			rates={[]}
+			rates={rates}
+			pricedTokens={pricedTokens}
 			labelFor={labelFor}
 			windowLabel={WINDOW}
 			previous={previous}
@@ -395,6 +400,7 @@ describe("ModelTableSection", () => {
 				days={[]}
 				models={models(1, 9)}
 				rates={[]}
+				pricedTokens={[]}
 				labelFor={label}
 				windowLabel={WINDOW}
 				previous={[]}
@@ -874,6 +880,7 @@ function TableAndDay() {
 				days={FIVE_DAYS}
 				models={rankModels(FIVE_DAYS)}
 				rates={[]}
+				pricedTokens={[]}
 				labelFor={modelLabeler(FIVE_DAYS)}
 				windowLabel="Last 5 days"
 				previous={[]}
@@ -927,6 +934,7 @@ describe("the model drawer", () => {
 				days={window}
 				models={rankModels(window)}
 				rates={DRAWER_RATES}
+				pricedTokens={[]}
 				labelFor={modelLabeler(window)}
 				windowLabel="Last 5 days"
 				previous={[]}
@@ -1251,6 +1259,7 @@ describe("the model drawer", () => {
 					days={window}
 					models={rankModels(window)}
 					rates={DRAWER_RATES}
+					pricedTokens={[]}
 					labelFor={modelLabeler(window)}
 					windowLabel="Last 5 days"
 					previous={[]}
@@ -1279,6 +1288,7 @@ describe("the model drawer", () => {
 					days={days}
 					models={rankModels(days)}
 					rates={DRAWER_RATES}
+					pricedTokens={[]}
 					labelFor={modelLabeler(days)}
 					windowLabel="Last 5 days"
 					previous={[]}
@@ -1369,6 +1379,7 @@ describe("the model drawer's Find a model search", () => {
 				days={window}
 				models={rankModels(window)}
 				rates={DRAWER_RATES}
+				pricedTokens={[]}
 				labelFor={modelLabeler(window)}
 				windowLabel="Last 5 days"
 				previous={[]}
@@ -1781,5 +1792,233 @@ describe("the model drawer's Find a model search", () => {
 			// Nothing on the page to return to, so focus is left on the body, not on a removed button.
 			expect(document.activeElement).toBe(document.body);
 		});
+	});
+});
+
+// Where each model's cost goes (myusage-gow.52): a thin stacked bar under the notional cost, in
+// the model's own rates, and a legend naming the five colours above the table.
+describe("the cost mix", () => {
+	const M = 1_000_000;
+	const card = (
+		model: string,
+		rates: Partial<NonNullable<RateCard["rates"]>> | null,
+	): RateCard => ({
+		provider: "p",
+		model,
+		rates: rates && {
+			input: 0,
+			output: 0,
+			cacheRead: null,
+			cacheWrite: null,
+			reasoning: null,
+			...rates,
+		},
+		tableKey: model,
+		listPrice: false,
+		overridden: false,
+	});
+	const priced = (
+		model: string,
+		buckets: Partial<Omit<PricedTokens, "provider" | "model">>,
+	): PricedTokens => ({
+		provider: "p",
+		model,
+		input: 0,
+		output: 0,
+		reasoning: 0,
+		cacheRead: 0,
+		cacheWrite: 0,
+		...buckets,
+	});
+
+	// Models A and B (each in a family of its own, so both rows show) read the same tokens: a million cache-read tokens and a hundred thousand
+	// output tokens. Only their own rates tell them apart.
+	const A = row("claude-opus-a", 1.8, 1_100_000);
+	const B = row("claude-haiku-b", 1.125, 1_100_000);
+	const CARDS = [
+		card("claude-opus-a", { cacheRead: 0.3, output: 15 }),
+		card("claude-haiku-b", { cacheRead: 0.125, output: 10 }),
+	];
+	const TOKENS = [
+		priced("claude-opus-a", { cacheRead: M, output: 100_000 }),
+		priced("claude-haiku-b", { cacheRead: M, output: 100_000 }),
+	];
+	const withMix = (models: ModelRow[], cards = CARDS, tokens = TOKENS) =>
+		section(models, label, [], [], 7, cards, tokens);
+
+	const BAR = /^Cost by token type: /;
+	/** The bars in the table, each as its text alternative. */
+	const bars = () =>
+		within(modelTable())
+			.queryAllByRole("img")
+			.filter((img) => BAR.test(img.getAttribute("aria-label") ?? ""));
+	const barLabels = () => bars().map((bar) => bar.getAttribute("aria-label"));
+	/** The table row of the model or family `name`, found by its details button. */
+	const rowOf = (name: string) =>
+		screen
+			.getByRole("button", { name: `${name}, show model details` })
+			.closest("tr") as HTMLElement;
+	const barIn = (r: HTMLElement) =>
+		within(r)
+			.queryAllByRole("img")
+			.find((img) => BAR.test(img.getAttribute("aria-label") ?? ""));
+
+	it("would fail if faked: each model's bar is its own tokens at its own rates", () => {
+		withMix([A, B]);
+		// Split by token counts, both would read cache read 90.9%; by fixed ratios, both the same.
+		expect(barIn(rowOf("claude-opus-a"))?.getAttribute("aria-label")).toBe(
+			"Cost by token type: output 83.3%, cache read 16.7%",
+		);
+		expect(barIn(rowOf("claude-haiku-b"))?.getAttribute("aria-label")).toBe(
+			"Cost by token type: output 88.9%, cache read 11.1%",
+		);
+	});
+
+	it("draws the bar under the notional cost, in the cost's own cell", () => {
+		withMix([A]);
+		const cells = rowOf("claude-opus-a").querySelectorAll("td");
+		const bar = barIn(rowOf("claude-opus-a")) as HTMLElement;
+		expect(cells[3]?.contains(bar)).toBe(true);
+		expect(cells[3]?.textContent).toBe("$1.80");
+	});
+
+	it("draws only the parts that cost something, in the legend's colours, each as wide as its share", () => {
+		withMix([A]);
+		const legend = screen.getByRole("list", { name: "Cost by token type" });
+		const colours = new Map(
+			[...legend.querySelectorAll("li")].map((li) => [
+				li.textContent,
+				li.querySelector("[data-swatch]")?.getAttribute("data-swatch"),
+			]),
+		);
+		const segments = [
+			...(barIn(rowOf("claude-opus-a")) as HTMLElement).querySelectorAll(
+				"[data-part]",
+			),
+		] as HTMLElement[];
+		expect(segments.map((s) => s.getAttribute("data-part"))).toEqual([
+			"output",
+			"cacheRead",
+		]);
+		expect(segments.map((s) => s.style.width)).toEqual(["83.3%", "16.7%"]);
+		expect(segments.map((s) => s.getAttribute("data-swatch"))).toEqual([
+			colours.get("output"),
+			colours.get("cache read"),
+		]);
+	});
+
+	it("names the five colours in a legend above the table", () => {
+		withMix([A, B]);
+		const legend = screen.getByRole("list", { name: "Cost by token type" });
+		expect(
+			within(legend)
+				.getAllByRole("listitem")
+				.map((li) => li.textContent),
+		).toEqual(["input", "cache read", "cache write", "output", "reasoning"]);
+		expect(
+			[...legend.querySelectorAll("[data-swatch]")].map((el) =>
+				el.getAttribute("data-swatch"),
+			),
+		).toEqual([
+			STACK_COLORS[0],
+			STACK_COLORS[1],
+			STACK_COLORS[2],
+			STACK_COLORS[3],
+			STACK_COLORS[4],
+		]);
+		expect(
+			legend.compareDocumentPosition(modelTable()) &
+				Node.DOCUMENT_POSITION_FOLLOWING,
+		).toBeTruthy();
+	});
+
+	it("draws each of the five parts in its colour", () => {
+		withMix(
+			[A],
+			[
+				card("claude-opus-a", {
+					input: 1,
+					output: 1,
+					cacheRead: 1,
+					cacheWrite: 1,
+					reasoning: 1,
+				}),
+			],
+			[
+				priced("claude-opus-a", {
+					input: 5,
+					output: 4,
+					cacheRead: 3,
+					cacheWrite: 2,
+					reasoning: 1,
+				}),
+			],
+		);
+		const segments = [
+			...(barIn(rowOf("claude-opus-a")) as HTMLElement).querySelectorAll(
+				"[data-part]",
+			),
+		];
+		expect(
+			segments.map((s) => [
+				s.getAttribute("data-part"),
+				s.getAttribute("data-swatch"),
+			]),
+		).toEqual([
+			["input", STACK_COLORS[0]],
+			["output", STACK_COLORS[3]],
+			["cacheRead", STACK_COLORS[1]],
+			["cacheWrite", STACK_COLORS[2]],
+			["reasoning", STACK_COLORS[4]],
+		]);
+	});
+
+	it("is a drawing with a text alternative, not a keyboard stop", () => {
+		withMix([A]);
+		const bar = barIn(rowOf("claude-opus-a")) as HTMLElement;
+		expect(bar.hasAttribute("tabindex")).toBe(false);
+		expect(bar.querySelector("[tabindex], a, button, input")).toBeNull();
+	});
+
+	it("gives a model with no cost no bar, and the rows that have one keep theirs", () => {
+		withMix(
+			[A, row("claude-sonnet-free", 0, 500, 500)],
+			[...CARDS, card("claude-sonnet-free", null)],
+			[...TOKENS, priced("claude-sonnet-free", {})],
+		);
+		expect(barIn(rowOf("claude-sonnet-free"))).toBeUndefined();
+		expect(barLabels()).toHaveLength(1);
+	});
+
+	it("a family's bar is its versions' parts added up, and each version has its own", () => {
+		const SONNET_A = row("claude-sonnet-4-5", 4, 2 * M);
+		const SONNET_B = row("claude-sonnet-4", 1, 2 * M);
+		const cards = [
+			card("claude-sonnet-4-5", { input: 3, output: 15 }),
+			card("claude-sonnet-4", { input: 2, output: 10 }),
+		];
+		const tokens = [
+			// 3.00 input + 1.50 output
+			priced("claude-sonnet-4-5", { input: M, output: 100_000 }),
+			// 2.00 input
+			priced("claude-sonnet-4", { input: M }),
+		];
+		withMix([SONNET_A, SONNET_B], cards, tokens);
+		// Input 5.00 and output 1.50 of 6.50: 76.9% and 23.1%, not the two bars' mean.
+		expect(barIn(rowOf("Claude Sonnet"))?.getAttribute("aria-label")).toBe(
+			"Cost by token type: input 76.9%, output 23.1%",
+		);
+		fireEvent.click(familyButton("Claude Sonnet"));
+		expect(barIn(rowOf("claude-sonnet-4-5"))?.getAttribute("aria-label")).toBe(
+			"Cost by token type: input 66.7%, output 33.3%",
+		);
+		expect(barIn(rowOf("claude-sonnet-4"))?.getAttribute("aria-label")).toBe(
+			"Cost by token type: input 100.0%",
+		);
+	});
+
+	it("has no accessibility violations with the legend and the bars on show", async () => {
+		const { container } = withMix([A, B]);
+		await expectNoAxeViolations(container);
 	});
 });

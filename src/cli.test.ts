@@ -29,6 +29,7 @@ import { DAY_PATH, type DayResponses } from "./usage-day.js";
 import type { RateCard, UsagePayload } from "./usage-payload.js";
 import { type UsageVersion, versionChanged } from "./usage-version.js";
 import type { DateRange, UsageWindow } from "./usage-window.js";
+import { cacheLatency } from "./web/lib/latency.fixtures.js";
 
 type TokenBuckets = NormalizedUsageRow["tokens"];
 
@@ -962,6 +963,8 @@ describe("runCli: the happy path", () => {
 			sources: [],
 			byModel: [],
 			overall: null,
+			buckets: [0, 0, 0, 0, 0, 0, 0],
+			byCacheBehavior: cacheLatency(),
 		});
 	});
 
@@ -2005,6 +2008,49 @@ describe("runCli: the rate cards on the data route (myusage-gow.51)", () => {
 				overridden: false,
 			},
 		]);
+	});
+
+	it("serves each model's tokens over its priced responses, and the source filter applies (myusage-gow.52)", async () => {
+		const withTokens = (
+			x: NormalizedUsageRow,
+			input: number,
+			output: number,
+		): NormalizedUsageRow => ({
+			...x,
+			tokens: { ...x.tokens, input, output },
+		});
+		const r = record({
+			now: () => NOW,
+			discover: async () => [HANDLE_A],
+			read: async () => [
+				withTokens(response("a", "m", 0, "claude"), 10, 100),
+				withTokens(response("b", "m", 1, "codex"), 20, 200),
+				withTokens(response("c", "m", 2, "claude"), 4_000, 5_000),
+			],
+			// The third response has no rate for something it used: unpriced, so it counts for nothing.
+			price: async (rows) =>
+				rows.map(
+					(x): PricedRow =>
+						x.messageId === "c"
+							? { ...x, notionalCost: 0, unpriced: true, rateCard: cardOf(x) }
+							: {
+									...x,
+									notionalCost: 0.5,
+									unpriced: false,
+									rateCard: cardOf(x),
+								},
+				),
+		});
+		expect(await runCli([], r.deps)).toBe(EXIT_OK);
+		const served = (source: string | null) =>
+			servedPayload(r, "30d", source).pricedTokens.map((t) => [
+				t.model,
+				t.input,
+				t.output,
+			]);
+		expect(served(null)).toEqual([["m", 30, 300]]);
+		expect(served("codex")).toEqual([["m", 20, 200]]);
+		expect(served("claude")).toEqual([["m", 10, 100]]);
 	});
 
 	it("serves the rates of a later look after it, not the first look's", async () => {

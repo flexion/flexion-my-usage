@@ -10,6 +10,7 @@ import type { ProjectTotals } from "../../usage-payload";
 import { Card } from "../components/Card";
 import { SectionHeader } from "../components/SectionHeader";
 import { SortHeader } from "../components/SortHeader";
+import { TableScroller } from "../components/TableScroller";
 import {
 	formatCurrency,
 	formatInt,
@@ -95,44 +96,46 @@ export function ProjectsSection({
 						contents. A model with no published price counts as $0 (see Needs
 						pricing); usage from a source that records no folder is "unknown".
 					</p>
-					<table
-						style={{
-							width: "100%",
-							borderCollapse: "collapse",
-							marginTop: "0.75rem",
-						}}
-					>
-						<thead>
-							<tr>
-								{COLUMNS.map(({ key, title, left }) => (
-									<SortHeader
-										key={key}
-										title={title}
-										left={left}
-										direction={sort?.key === key ? sort.direction : null}
-										onSort={() => setSort(nextProjectSort(sort, key))}
-									/>
-								))}
-								<th style={TH}>Share</th>
-							</tr>
-						</thead>
-						<tbody>
-							{rows.map((row) => (
-								<tr key={row.other ? "\u0000other" : row.label}>
-									<td
-										title={row.paths.join("\n")}
-										style={{ ...TD, textAlign: "left" }}
-									>
-										{row.label}
-									</td>
-									<td style={TD}>{formatInt(row.responses)}</td>
-									<td style={TD}>{formatTokens(row.tokens)}</td>
-									<td style={TD}>{formatCurrency(row.notionalCost)}</td>
-									<td style={TD}>{formatPercent(row.share)}</td>
+					<TableScroller name="Usage by project">
+						<table
+							aria-label="Usage by project"
+							style={{
+								width: "100%",
+								borderCollapse: "collapse",
+							}}
+						>
+							<thead>
+								<tr>
+									{COLUMNS.map(({ key, title, left }) => (
+										<SortHeader
+											key={key}
+											title={title}
+											left={left}
+											direction={sort?.key === key ? sort.direction : null}
+											onSort={() => setSort(nextProjectSort(sort, key))}
+										/>
+									))}
+									<th style={TH}>Share</th>
 								</tr>
-							))}
-						</tbody>
-					</table>
+							</thead>
+							<tbody>
+								{rows.map((row) => (
+									<tr key={row.other ? "\u0000other" : row.label}>
+										<td
+											title={row.paths.join("\n")}
+											style={{ ...TD, textAlign: "left" }}
+										>
+											{row.label}
+										</td>
+										<td style={TD}>{formatInt(row.responses)}</td>
+										<td style={TD}>{formatTokens(row.tokens)}</td>
+										<td style={TD}>{formatCurrency(row.notionalCost)}</td>
+										<td style={TD}>{formatPercent(row.share)}</td>
+									</tr>
+								))}
+							</tbody>
+						</table>
+					</TableScroller>
 					{count > PROJECT_TOP_N ? (
 						<button
 							type="button"

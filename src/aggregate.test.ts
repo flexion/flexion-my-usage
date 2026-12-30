@@ -17,6 +17,7 @@ import { percentile } from "./percentile.js";
 import { FIRST_PARTY_FALLBACK_LABEL, type PricedRow } from "./pricing.js";
 import { periodTotals, TOP_SESSIONS, unpricedModels } from "./usage-payload.js";
 import { previousWindowEnd, windowSpan } from "./usage-window.js";
+import { cacheLatency } from "./web/lib/latency.fixtures.js";
 
 // Every test runs in one fixed zone that observes daylight saving, never the machine's own. On a
 // UTC runner local days and UTC days coincide, so a bucketing that wrongly used UTC days would
@@ -1255,7 +1256,13 @@ describe("aggregateLatency", () => {
 		pricedRow({ durationMs, ...over });
 
 	it("has nothing to report for a window with no responses", () => {
-		expect(latency([])).toEqual({ sources: [], byModel: [], overall: null });
+		expect(latency([])).toEqual({
+			sources: [],
+			byModel: [],
+			overall: null,
+			buckets: [0, 0, 0, 0, 0, 0, 0],
+			byCacheBehavior: cacheLatency(),
+		});
 	});
 
 	it("takes p50, p95 and p99 of a model's durations by linear interpolation between ranks", () => {
@@ -1378,6 +1385,8 @@ describe("aggregateLatency", () => {
 			sources: [{ source: "other", responses: 1, timed: 0 }],
 			byModel: [],
 			overall: null,
+			buckets: [0, 0, 0, 0, 0, 0, 0],
+			byCacheBehavior: cacheLatency(),
 		});
 	});
 
@@ -1395,6 +1404,204 @@ describe("aggregateLatency", () => {
 			{ source: "opencode", responses: 2, timed: 2 },
 		]);
 		expect(out.byModel.map((m) => [m.responses, m.p50])).toEqual([[2, 3_000]]);
+	});
+
+	describe("buckets (timed responses counted by how long they took)", () => {
+		const EDGES = [1_999, 2_000, 4_999, 5_000, 79_999, 80_000];
+
+		it("counts each timed response in its bucket, an edge in the higher one, and leaves untimed ones out", () => {
+			const { buckets } = latency([
+				...EDGES.map((ms) => timed(ms)),
+				pricedRow(),
+				pricedRow({ source: "other" }),
+			]);
+			expect(buckets).toEqual([1, 2, 1, 0, 0, 1, 1]);
+			expect(buckets.reduce((a, b) => a + b, 0)).toBe(6);
+		});
+
+		it("adds up to the sources' timed responses", () => {
+			const out = latency([
+				timed(100, { source: "opencode" }),
+				timed(3_000, { source: "claude" }),
+				timed(90_000, { source: "claude", model: "other" }),
+				pricedRow({ source: "opencode" }),
+			]);
+			expect(out.buckets.reduce((a, b) => a + b, 0)).toBe(
+				out.sources.reduce((n, s) => n + s.timed, 0),
+			);
+			expect(out.buckets).toEqual([1, 1, 0, 0, 0, 0, 1]);
+		});
+
+		it("pools every model and source", () => {
+			expect(
+				latency([
+					timed(1_000, { model: "a", source: "claude" }),
+					timed(1_500, { model: "b", source: "opencode" }),
+					timed(1_700, { provider: "gateway", model: "a" }),
+				]).buckets,
+			).toEqual([3, 0, 0, 0, 0, 0, 0]);
+		});
+
+		it("covers the same window as the daily buckets", () => {
+			expect(
+				latency(
+					[
+						timed(1_000, { timestamp: at(2026, 9, 16, 23) }),
+						timed(3_000, { timestamp: at(2026, 9, 17, 0) }),
+						timed(9_000, { timestamp: at(2026, 9, 20, 0) }),
+					],
+					3,
+				).buckets,
+			).toEqual([0, 1, 0, 0, 0, 0, 0]);
+		});
+	});
+
+	describe("byCacheBehavior (timed responses classed by their own cache tokens)", () => {
+		// A timed response with its own cache tokens and, whatever those are, a realistic load of
+		// non-cache tokens: the class goes by the cache tokens alone.
+		const cached = (
+			durationMs: number,
+			cacheRead: number,
+			cacheWrite: number,
+			over: Partial<PricedRow> = {},
+		) =>
+			pricedRow({
+				...over,
+				durationMs,
+				tokens: {
+					input: 5_000,
+					output: 300,
+					reasoning: 100,
+					cacheRead,
+					cacheWrite,
+				},
+			});
+		const NONE = (ms: number, over: Partial<PricedRow> = {}) =>
+			cached(ms, 0, 0, over);
+		const HIT = (ms: number, over: Partial<PricedRow> = {}) =>
+			cached(ms, 1_000, 0, over);
+		const MIXED = (ms: number, over: Partial<PricedRow> = {}) =>
+			cached(ms, 900, 100, over);
+		const MISS = (ms: number, over: Partial<PricedRow> = {}) =>
+			cached(ms, 0, 500, over);
+
+		it("gives each class its own response and p50, p95 and p99, whichever order the responses come in", () => {
+			// Hit: 1s 2s 3s 4s (ranks 1.5, 2.85, 2.97 of 0..3); miss: one response; the others empty.
+			const out = latency([
+				MISS(7_000),
+				HIT(3_000),
+				HIT(1_000),
+				HIT(4_000),
+				HIT(2_000),
+			]).byCacheBehavior;
+			expect(out.map((e) => [e.behavior, e.responses])).toEqual([
+				["none", 0],
+				["hit", 4],
+				["mixed", 0],
+				["miss", 1],
+			]);
+			const hit = out[1];
+			expect(hit?.p50).toBeCloseTo(2_500, 6);
+			expect(hit?.p95).toBeCloseTo(3_850, 6);
+			expect(hit?.p99).toBeCloseTo(3_970, 6);
+			expect(out[3]).toEqual({
+				behavior: "miss",
+				responses: 1,
+				p50: 7_000,
+				p95: 7_000,
+				p99: 7_000,
+			});
+			expect(out[0]).toEqual(cacheLatency()[0]);
+			expect(out[2]).toEqual(cacheLatency()[2]);
+		});
+
+		it("would fail if faked: one response a class, 1 s to 4 s, is 1 response and its own duration in every column of its row", () => {
+			// All the same model and source, so a table by model, or one that gives every row the
+			// window's pooled figures (p50 2.5 s), cannot pass.
+			const out = latency([NONE(1_000), HIT(2_000), MIXED(3_000), MISS(4_000)]);
+			expect(out.byModel).toHaveLength(1);
+			expect(out.overall?.p50).toBeCloseTo(2_500, 6);
+			expect(out.byCacheBehavior).toEqual([
+				{ behavior: "none", responses: 1, p50: 1_000, p95: 1_000, p99: 1_000 },
+				{ behavior: "hit", responses: 1, p50: 2_000, p95: 2_000, p99: 2_000 },
+				{ behavior: "mixed", responses: 1, p50: 3_000, p95: 3_000, p99: 3_000 },
+				{ behavior: "miss", responses: 1, p50: 4_000, p95: 4_000, p99: 4_000 },
+			]);
+		});
+
+		it("classes each response by its own tokens, pooling every model and source in a class", () => {
+			const out = latency([
+				HIT(1_000, { model: "a", source: "claude" }),
+				HIT(3_000, { model: "b", source: "opencode" }),
+				HIT(5_000, { provider: "gateway", model: "a" }),
+				MISS(9_000, { model: "a" }),
+			]).byCacheBehavior;
+			expect(out.map((e) => [e.behavior, e.responses, e.p50])).toEqual([
+				["none", 0, 0],
+				["hit", 3, 3_000],
+				["mixed", 0, 0],
+				["miss", 1, 9_000],
+			]);
+		});
+
+		it("leaves a response with no recorded time in no class, whatever its cache tokens", () => {
+			const out = latency([
+				HIT(1_000),
+				pricedRow({ tokens: { cacheRead: 1_000, cacheWrite: 0 } }),
+				pricedRow({ tokens: { cacheRead: 0, cacheWrite: 900 } }),
+				pricedRow({ source: "other" }),
+			]).byCacheBehavior;
+			expect(out.map((e) => e.responses)).toEqual([0, 1, 0, 0]);
+		});
+
+		it("adds up to the sources' timed responses", () => {
+			const out = latency([
+				NONE(100, { source: "opencode" }),
+				HIT(3_000, { source: "claude" }),
+				MIXED(5_000, { source: "claude", model: "other" }),
+				MISS(90_000, { source: "claude" }),
+				pricedRow({ source: "opencode" }),
+			]);
+			expect(out.byCacheBehavior.reduce((n, e) => n + e.responses, 0)).toBe(
+				out.sources.reduce((n, s) => n + s.timed, 0),
+			);
+			expect(out.byCacheBehavior.map((e) => e.responses)).toEqual([1, 1, 1, 1]);
+		});
+
+		it("does not depend on the order of the rows", () => {
+			const rows = [
+				NONE(250, { model: "a" }),
+				HIT(1_000),
+				HIT(2_500, { source: "claude" }),
+				MIXED(4_000, { model: "b" }),
+				MISS(8_000),
+				MISS(500, { source: "claude" }),
+				HIT(1_800, { model: "b" }),
+			];
+			const expected = latency(rows).byCacheBehavior;
+			expect(expected.map((e) => e.responses)).toEqual([1, 3, 1, 2]);
+			expect(latency([...rows].reverse()).byCacheBehavior).toEqual(expected);
+			expect(
+				latency([...rows.slice(3), ...rows.slice(0, 3)]).byCacheBehavior,
+			).toEqual(expected);
+		});
+
+		it("covers the same window as the daily buckets", () => {
+			const out = latency(
+				[
+					HIT(1_000, { timestamp: at(2026, 9, 16, 23) }),
+					HIT(3_000, { timestamp: at(2026, 9, 17, 0) }),
+					MISS(9_000, { timestamp: at(2026, 9, 20, 0) }),
+				],
+				3,
+			).byCacheBehavior;
+			expect(out.map((e) => [e.responses, e.p50])).toEqual([
+				[0, 0],
+				[1, 3_000],
+				[0, 0],
+				[0, 0],
+			]);
+		});
 	});
 
 	describe("overall (every timed response in the window, all models pooled)", () => {
@@ -2079,6 +2286,147 @@ describe("aggregateWindow: rate cards (myusage-gow.51)", () => {
 	});
 });
 
+// What each model's tokens were, over its priced responses only (myusage-gow.52): the By Model
+// table multiplies them by the model's rates to say what its cost went on.
+describe("aggregateWindow: priced tokens (myusage-gow.52)", () => {
+	const NOW_ = at(2026, 9, 19, 13);
+	const made = (
+		model: string,
+		tokens: Partial<PricedRow["tokens"]>,
+		over: Partial<PricedRow> = {},
+	) =>
+		pricedRow({
+			model,
+			tokens,
+			notionalCost: 1,
+			timestamp: at(2026, 9, 19, 12),
+			...over,
+		});
+	const pricedOf = (rows: PricedRow[], source: string | null = null) =>
+		aggregateWindow(tabulate(rows), 7, NOW_, source).pricedTokens;
+
+	it("sums each of the five buckets per model, over the window's priced responses", () => {
+		const got = pricedOf([
+			made("a", {
+				input: 1,
+				output: 2,
+				reasoning: 3,
+				cacheRead: 4,
+				cacheWrite: 5,
+			}),
+			made(
+				"a",
+				{ input: 10, output: 20, reasoning: 30, cacheRead: 40, cacheWrite: 50 },
+				{
+					timestamp: at(2026, 9, 15, 8),
+				},
+			),
+			made("b", { cacheRead: 7 }),
+		]);
+		expect(got).toEqual([
+			{
+				provider: "anthropic",
+				model: "a",
+				input: 11,
+				output: 22,
+				reasoning: 33,
+				cacheRead: 44,
+				cacheWrite: 55,
+			},
+			{
+				provider: "anthropic",
+				model: "b",
+				input: 0,
+				output: 0,
+				reasoning: 0,
+				cacheRead: 7,
+				cacheWrite: 0,
+			},
+		]);
+	});
+
+	it("adds nothing for a response left unpriced, whichever bucket had no rate", () => {
+		const unpriced = (tokens: Partial<PricedRow["tokens"]>) =>
+			made("a", tokens, { unpriced: true, notionalCost: 0 });
+		const got = pricedOf([
+			made("a", { input: 1, output: 2 }),
+			// Has input tokens the model has a rate for, but its cache-write tokens have none: the
+			// whole response is unpriced, so its input counts for nothing here either.
+			unpriced({ input: 100, cacheWrite: 900 }),
+			unpriced({ output: 1000, reasoning: 5, cacheRead: 6 }),
+		]);
+		expect(got).toEqual([
+			{
+				provider: "anthropic",
+				model: "a",
+				input: 1,
+				output: 2,
+				reasoning: 0,
+				cacheRead: 0,
+				cacheWrite: 0,
+			},
+		]);
+	});
+
+	it("lists a model whose responses are all unpriced, with every bucket zero", () => {
+		expect(
+			pricedOf([
+				made("a", { input: 100 }, { unpriced: true, notionalCost: 0 }),
+			]),
+		).toEqual([
+			{
+				provider: "anthropic",
+				model: "a",
+				input: 0,
+				output: 0,
+				reasoning: 0,
+				cacheRead: 0,
+				cacheWrite: 0,
+			},
+		]);
+	});
+
+	it("keeps one model under two providers apart", () => {
+		const got = pricedOf([
+			made("m", { input: 1 }, { provider: "p" }),
+			made("m", { input: 2 }, { provider: "q" }),
+		]);
+		expect(got.map((g) => [g.provider, g.input])).toEqual([
+			["p", 1],
+			["q", 2],
+		]);
+	});
+
+	it("counts the source asked for and no other", () => {
+		const rows = [
+			made("a", { input: 1 }, { source: "claude" }),
+			made("a", { input: 20 }, { source: "codex" }),
+			made("b", { input: 300 }, { source: "codex" }),
+		];
+		expect(pricedOf(rows, "codex").map((g) => [g.model, g.input])).toEqual([
+			["a", 20],
+			["b", 300],
+		]);
+		expect(pricedOf(rows, "claude").map((g) => [g.model, g.input])).toEqual([
+			["a", 1],
+		]);
+		expect(pricedOf(rows).map((g) => [g.model, g.input])).toEqual([
+			["a", 21],
+			["b", 300],
+		]);
+	});
+
+	it("leaves out a model with no response in the window, and holds nothing for an empty window", () => {
+		expect(
+			pricedOf([
+				made("old", { input: 1 }, { timestamp: at(2026, 8, 1, 12) }),
+				made("new", { input: 2 }),
+			]).map((g) => g.model),
+		).toEqual(["new"]);
+		expect(pricedOf([])).toEqual([]);
+	});
+});
+
 // aggregateWindow is what the data route calls: every section from one pass over the rows
 // (myusage-gow.29). Each of its figures must be the one the section's own function gives, and the
 // previous window's totals what summing that window's own daily buckets gives.
@@ -2265,6 +2613,66 @@ describe("aggregateWindow", () => {
 				Object.keys(d.bySource).every((k) => k === "claude"),
 			),
 		).toBe(true);
+	});
+
+	it("with a source, counts only that source's timed responses in the response time buckets", () => {
+		const rows = [
+			pricedRow({ source: "claude", durationMs: 1_000 }),
+			pricedRow({ source: "opencode", durationMs: 3_000 }),
+			pricedRow({ source: "opencode", durationMs: 3_500 }),
+			pricedRow({ source: "opencode" }),
+		];
+		const buckets = (source: string | null) =>
+			aggregateWindow(tabulate(rows), WINDOW, NOW(), source).latency.buckets;
+		expect(buckets(null)).toEqual([1, 2, 0, 0, 0, 0, 0]);
+		expect(buckets("opencode")).toEqual([0, 2, 0, 0, 0, 0, 0]);
+		expect(buckets("claude")).toEqual([1, 0, 0, 0, 0, 0, 0]);
+	});
+
+	it("with a source, classes only that source's timed responses by cache behaviour", () => {
+		const row = (source: string, ms: number, read: number, written: number) =>
+			pricedRow({
+				source,
+				durationMs: ms,
+				tokens: {
+					input: 5_000,
+					output: 300,
+					cacheRead: read,
+					cacheWrite: written,
+				},
+			});
+		const rows = [
+			row("claude", 1_000, 1_000, 0),
+			row("opencode", 3_000, 1_000, 0),
+			row("opencode", 5_000, 0, 700),
+			row("opencode", 7_000, 0, 0),
+			pricedRow({ source: "opencode", tokens: { cacheRead: 1_000 } }),
+		];
+		const byCache = (source: string | null) =>
+			aggregateWindow(
+				tabulate(rows),
+				WINDOW,
+				NOW(),
+				source,
+			).latency.byCacheBehavior.map((e) => [e.behavior, e.responses, e.p50]);
+		expect(byCache(null)).toEqual([
+			["none", 1, 7_000],
+			["hit", 2, 2_000],
+			["mixed", 0, 0],
+			["miss", 1, 5_000],
+		]);
+		expect(byCache("opencode")).toEqual([
+			["none", 1, 7_000],
+			["hit", 1, 3_000],
+			["mixed", 0, 0],
+			["miss", 1, 5_000],
+		]);
+		expect(byCache("claude")).toEqual([
+			["none", 0, 0],
+			["hit", 1, 1_000],
+			["mixed", 0, 0],
+			["miss", 0, 0],
+		]);
 	});
 
 	it("a source no row carries is all of them, as the data route answers an edited link", () => {

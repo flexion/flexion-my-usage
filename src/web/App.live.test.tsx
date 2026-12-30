@@ -21,6 +21,7 @@ import type { WindowSelection } from "../usage-window";
 import { App } from "./App";
 import { loadUsage } from "./api";
 import { holdCaughtErrorReports } from "./caughtErrors.fixtures.js";
+import { cacheLatency } from "./lib/latency.fixtures.js";
 import { fakePollEnv } from "./lib/livePolling.fixtures";
 import { neverLoadDay } from "./loadDay.fixtures.js";
 
@@ -63,6 +64,7 @@ function payload(generation: number, laterDayResponses = 0): UsagePayload {
 		previous: { notionalCost: 0, tokens: 0, responses: 0 },
 		previousByModel: [],
 		rates: [],
+		pricedTokens: [],
 		efficiency: {
 			responses: 0,
 			input: 0,
@@ -77,7 +79,13 @@ function payload(generation: number, laterDayResponses = 0): UsagePayload {
 			toolCalls: [],
 		},
 		skills: { reportingResponses: 0, bySkill: [] },
-		latency: { sources: [], byModel: [], overall: null },
+		latency: {
+			sources: [],
+			byModel: [],
+			overall: null,
+			buckets: [0, 0, 0, 0, 0, 0, 0],
+			byCacheBehavior: cacheLatency(),
+		},
 		projects: [],
 		sessions: [],
 		breakdown: [],

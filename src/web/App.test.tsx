@@ -9,22 +9,31 @@ import {
 	within,
 } from "@testing-library/react";
 import { StrictMode } from "react";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { DayResponses } from "../usage-day";
 import type { DayBucket, SessionTotals, UsagePayload } from "../usage-payload";
+import type { UsageVersion } from "../usage-version";
 import type { UsageWindow, WindowSelection } from "../usage-window";
 import { App } from "./App";
 import { expectNoAxeViolations } from "./a11y.fixtures.js";
 import { loadDayResponses, loadUsage } from "./api";
 import { holdCaughtErrorReports } from "./caughtErrors.fixtures.js";
+import { cacheLatency } from "./lib/latency.fixtures.js";
+import { fakePollEnv } from "./lib/livePolling.fixtures";
 import { evenCosts, monthDays } from "./lib/projection.fixtures.js";
 import { neverLoadDay } from "./loadDay.fixtures.js";
+import {
+	PHONE,
+	restoreScreenWidthAfterEach,
+	setScreenWidth,
+} from "./screenWidth.fixtures.js";
 import { SECTION_IDS } from "./sections";
 
 beforeEach(() => {
 	window.history.replaceState(null, "", "/");
 });
 afterEach(cleanup);
+restoreScreenWidthAfterEach();
 // A section that throws on a fixture shaped wrong (a payload that kept one day's tool counts for
 // several days, say) draws its "could not be drawn" message and the test of something else can
 // still pass, even when a later answer redraws the card. React reports every error a boundary
@@ -90,6 +99,7 @@ const PAYLOAD: UsagePayload = {
 	previous: { notionalCost: 1, tokens: 400, responses: 2 },
 	previousByModel: [],
 	rates: [],
+	pricedTokens: [],
 	efficiency: {
 		responses: 2,
 		input: 100,
@@ -125,6 +135,10 @@ const PAYLOAD: UsagePayload = {
 			},
 		],
 		overall: { responses: 2, p50: 2_500, p95: 3_800, p99: 3_970 },
+		buckets: [0, 2, 0, 0, 0, 0, 0],
+		byCacheBehavior: cacheLatency({
+			hit: { responses: 2, p50: 2_500, p95: 3_800, p99: 3_970 },
+		}),
 	},
 	projects: [
 		{
@@ -335,6 +349,62 @@ describe("App", () => {
 			["Output", "$15.00"],
 			["Reasoning", "billed as output"],
 		]);
+	});
+
+	it("draws each model's cost mix from the payload's own rate cards and priced tokens, in the table and in the drawer (myusage-gow.52)", async () => {
+		const mixed: UsagePayload = {
+			...PAYLOAD,
+			rates: [
+				{
+					provider: "p",
+					model: "alpha",
+					rates: {
+						input: 3,
+						output: 15,
+						cacheRead: 0.3,
+						cacheWrite: null,
+						reasoning: null,
+					},
+					tableKey: "claude-sonnet-4-5",
+					listPrice: false,
+					overridden: false,
+				},
+			],
+			// A million cache-read tokens ($0.30) and 100,000 output tokens ($1.50).
+			pricedTokens: [
+				{
+					provider: "p",
+					model: "alpha",
+					input: 0,
+					output: 100_000,
+					reasoning: 0,
+					cacheRead: 1_000_000,
+					cacheWrite: 0,
+				},
+			],
+		};
+		render(
+			<App loadDay={neverLoadDay} save={noSave} load={async () => mixed} />,
+		);
+		const models = await screen.findByRole("region", { name: "By model" });
+		expect(
+			within(models)
+				.getByRole("img", { name: /^Cost by token type/ })
+				.getAttribute("aria-label"),
+		).toBe("Cost by token type: output 83.3%, cache read 16.7%");
+		fireEvent.click(
+			within(models).getByRole("button", {
+				name: /^alpha, show model details/,
+			}),
+		);
+		const list = within(screen.getByRole("dialog")).getByRole("list", {
+			name: "Where the cost goes",
+		});
+		expect(
+			within(list)
+				.getAllByRole("listitem")
+				.map((li) => li.textContent),
+		).toEqual(["output$1.5083.3%", "cache read$0.3016.7%"]);
 	});
 
 	/** What each link's target must hold, so a link can't land on the wrong (or an empty) section. */
@@ -617,7 +687,11 @@ describe("App", () => {
 			name: "Response latency",
 		});
 		expect(
-			within(section)
+			within(
+				within(section).getByRole("table", {
+					name: "Response latency by model",
+				}),
+			)
 				.getAllByRole("row")
 				.map((row) => row.textContent),
 		).toEqual(["ModelResponsesp50p95p99", "alpha22.5 s3.8 s4.0 s"]);
@@ -746,6 +820,25 @@ describe("App", () => {
 			expect(document.body.style.paddingRight).toBe(reserved);
 			// Typing into the input must not lose focus to the drawer.
 			expect(document.activeElement).toBe(input);
+			fireEvent.keyDown(document, { key: "Escape" });
+			expect(dialogNames()).toEqual([]);
+			expect(document.body.style.paddingRight).toBe("");
+		});
+
+		it("on a phone the drawers are the screen's width and the page keeps its own padding, one at a time", async () => {
+			setScreenWidth(PHONE);
+			await renderApp();
+			jumpTo("2026-09-01");
+			expect(screen.getByRole("dialog", { name: DAY_DIALOG }).style.width).toBe(
+				"100vw",
+			);
+			expect(document.body.style.paddingRight).toBe("");
+			openSession();
+			expect(dialogNames()).toEqual([SESSION_DIALOG]);
+			expect(
+				screen.getByRole("dialog", { name: SESSION_DIALOG }).style.width,
+			).toBe("100vw");
+			expect(document.body.style.paddingRight).toBe("");
 			fireEvent.keyDown(document, { key: "Escape" });
 			expect(dialogNames()).toEqual([]);
 			expect(document.body.style.paddingRight).toBe("");
@@ -1369,6 +1462,7 @@ function payloadFor(window: WindowSelection, cost: number): UsagePayload {
 		previous: { notionalCost: cost / 2, tokens: 10, responses: 1 },
 		previousByModel: [],
 		rates: [],
+		pricedTokens: [],
 		efficiency: {
 			responses: 1,
 			input: 10,
@@ -1386,7 +1480,13 @@ function payloadFor(window: WindowSelection, cost: number): UsagePayload {
 		projects: [],
 		sessions: [],
 		breakdown: [],
-		latency: { sources: [], byModel: [], overall: null },
+		latency: {
+			sources: [],
+			byModel: [],
+			overall: null,
+			buckets: [0, 0, 0, 0, 0, 0, 0],
+			byCacheBehavior: cacheLatency(),
+		},
 		sources: [],
 		planMonthlyPrice: null,
 		skipped: { skipped: 0, total: 1 },
@@ -1867,6 +1967,115 @@ describe("App: Efficiency over time", () => {
 				["2026-09-01", "1.0k", "0.0%", "100.0%"],
 			]),
 		);
+	});
+});
+
+describe("App: hiding outlier days on the Efficiency chart", () => {
+	/** Five days averaging 10k, 10k, 12k, 14k and `last` input: the last is the outlier at 200k. */
+	function outlierPayload(
+		window: WindowSelection,
+		source: string | null,
+		last = 200_000,
+	): UsagePayload {
+		const base = payloadForSource(window, source);
+		const [first] = base.days as [DayBucket];
+		const inputs = [10_000, 10_000, 12_000, 14_000, last];
+		return {
+			...base,
+			days: inputs.map((input, i) => ({
+				...first,
+				day: `2026-09-0${i + 1}`,
+				responses: 1,
+				tokenBuckets: { ...first.tokenBuckets, input, cacheRead: 0 },
+			})),
+			efficiency: {
+				...base.efficiency,
+				responses: 5,
+				input: inputs.reduce((sum, input) => sum + input, 0),
+				output: 0,
+				cacheRead: 0,
+				cacheWrite: 0,
+				toolReportingResponses: 0,
+				toolUsingResponses: 0,
+			},
+			toolDays: inputs.map((_, i) => ({
+				day: `2026-09-0${i + 1}`,
+				toolReportingResponses: 0,
+				toolUsingResponses: 0,
+			})),
+		};
+	}
+
+	const outlierLoad = async (window: WindowSelection, source: string | null) =>
+		outlierPayload(window, source);
+
+	/** The button, found once the Efficiency card has drawn: it reads Hide or Show. */
+	const toggle = (name: string) => screen.findByRole("button", { name });
+
+	it("keeps the choice when another window is picked, through the loading skeleton", async () => {
+		render(<App loadDay={neverLoadDay} save={noSave} load={outlierLoad} />);
+		fireEvent.click(await toggle("Hide 1 outlier day"));
+		expect(
+			(await toggle("Show 1 outlier day")).getAttribute("aria-pressed"),
+		).toBe("true");
+		fireEvent.click(screen.getByRole("button", { name: "7 days" }));
+		const button = await toggle("Show 1 outlier day");
+		expect(button.getAttribute("aria-pressed")).toBe("true");
+		expect(screen.getByText(/^Hidden: 2026-09-05/)).toBeTruthy();
+	});
+
+	it("keeps the choice when another source is picked", async () => {
+		render(<App loadDay={neverLoadDay} save={noSave} load={outlierLoad} />);
+		fireEvent.click(await toggle("Hide 1 outlier day"));
+		await toggle("Show 1 outlier day");
+		fireEvent.click(await screen.findByRole("button", { name: "Claude Code" }));
+		const button = await toggle("Show 1 outlier day");
+		expect(button.getAttribute("aria-pressed")).toBe("true");
+		expect(screen.getByText(/^Hidden: 2026-09-05/)).toBeTruthy();
+	});
+
+	it("shows the outliers again once the reader presses Show, and that holds across a window too", async () => {
+		render(<App loadDay={neverLoadDay} save={noSave} load={outlierLoad} />);
+		fireEvent.click(await toggle("Hide 1 outlier day"));
+		fireEvent.click(await toggle("Show 1 outlier day"));
+		fireEvent.click(screen.getByRole("button", { name: "7 days" }));
+		const button = await toggle("Hide 1 outlier day");
+		expect(button.getAttribute("aria-pressed")).toBe("false");
+		expect(screen.queryByText(/^Hidden: /)).toBeNull();
+	});
+
+	it("keeps the choice through a live refresh, and the refreshed days arrive hidden", async () => {
+		const fake = fakePollEnv();
+		let generation = 1;
+		let version: UsageVersion = {
+			newest: { claude: "t1" },
+			skipped: 0,
+			total: 1,
+		};
+		const load = vi.fn(async (window: WindowSelection, source: string | null) =>
+			outlierPayload(window, source, generation === 1 ? 200_000 : 250_000),
+		);
+		render(
+			<App
+				loadDay={neverLoadDay}
+				save={noSave}
+				load={load}
+				live={{ loadVersion: async () => ({ ...version }), env: fake.env }}
+			/>,
+		);
+		fireEvent.click(await toggle("Hide 1 outlier day"));
+		await screen.findByText(/^Hidden: 2026-09-05 \(200\.0k\)$/);
+		await act(async () => {});
+		generation = 2;
+		version = { newest: { claude: "t2" }, skipped: 0, total: 1 };
+		await act(async () => {
+			fake.tick();
+		});
+		await screen.findByText(/^Hidden: 2026-09-05 \(250\.0k\)$/);
+		expect(load).toHaveBeenCalledTimes(2);
+		expect(
+			(await toggle("Show 1 outlier day")).getAttribute("aria-pressed"),
+		).toBe("true");
 	});
 });
 

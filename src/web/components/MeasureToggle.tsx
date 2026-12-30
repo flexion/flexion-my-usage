@@ -30,6 +30,7 @@ export function MeasureToggle<T extends string>({
 			aria-label={label}
 			style={{
 				display: "flex",
+				flexWrap: "wrap",
 				margin: 0,
 				minWidth: 0,
 				border: "none",
@@ -56,6 +57,7 @@ export function MeasureToggle<T extends string>({
 						border: "none",
 						borderRadius: "var(--radius-sm)",
 						cursor: "pointer",
+						whiteSpace: "nowrap",
 						textTransform: "uppercase",
 						letterSpacing: "0.05em",
 						transition: "background 150ms ease-out, color 150ms ease-out",

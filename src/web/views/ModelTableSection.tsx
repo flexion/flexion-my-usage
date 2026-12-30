@@ -2,9 +2,14 @@
 // reader picks the measure the models are ranked by (cost, tokens or responses); each row shows
 // its share of that measure's window total as a bar and a percentage, and two KPIs above the
 // table give the window's invocations (responses) and tokens. The dashboard's cost-composition
-// bar needs per-bucket token splits the data route doesn't carry, so it stays out; the same "not
-// real spend" badge treatment that dashboard gave subscription rows is reused for models no
-// published rate covered. The last column, "vs previous" (myusage-gow.40), is each model's change
+// bar is here too (myusage-gow.52), a thin stacked bar under each row's notional cost: the share
+// of that cost from input, cache read, cache write, output and reasoning tokens, named by a
+// legend above the table. The dashboard shared the cost out by Anthropic's fixed rate ratios,
+// which is wrong for other vendors' models; this one multiplies each bucket's tokens over the
+// model's priced responses (the data route's `pricedTokens`) by that model's own rates (lib/
+// costMix). The bar is a drawing with a text alternative, not a keyboard stop, and a model with
+// no cost has none. The same "not real spend" badge treatment that dashboard gave subscription
+// rows is reused for models no published rate covered. The last column, "vs previous" (myusage-gow.40), is each model's change
 // in the measure the table is ranked by against the window of the same length just before it (the
 // data route sends that window's cost, tokens and responses per model): up, down, flat or new by
 // the KPI tiles' own rules, with rising cost the thing flagged, shown as an arrow and words and
@@ -22,12 +27,14 @@ import {
 	type CSSProperties,
 	type MouseEvent,
 	type ReactNode,
+	useId,
 	useRef,
 	useState,
 } from "react";
 import type {
 	DayBucket,
 	PreviousModelTotals,
+	PricedTokens,
 	RateCard,
 } from "../../usage-payload";
 import { Card } from "../components/Card";
@@ -40,6 +47,7 @@ import {
 } from "../components/RateBadges";
 import { SectionHeader } from "../components/SectionHeader";
 import { TrendBadge } from "../components/TrendBadge";
+import { COST_PARTS, type CostMix, costMixOf } from "../lib/costMix";
 import { formatCurrency, formatInt, formatTokens } from "../lib/formatters";
 import {
 	changeOf,
@@ -100,6 +108,94 @@ function ShareBar({ share, name }: { share: number; name: string }) {
 			max={100}
 			value={barPercent(share)}
 		/>
+	);
+}
+
+/**
+ * A row's cost mix: a thin stacked bar of the parts that cost something, each as wide as its
+ * share, in the legend's colours. A drawing, so one image with the parts' percents as its text
+ * alternative and nothing in it to focus.
+ */
+function CostBar({ mix }: { mix: CostMix }) {
+	return (
+		<div
+			role="img"
+			aria-label={mix.summary}
+			style={{
+				display: "flex",
+				width: 80,
+				height: 6,
+				marginTop: 4,
+				marginLeft: "auto",
+				borderRadius: 3,
+				overflow: "hidden",
+				background: "var(--color-surface-2)",
+			}}
+		>
+			{mix.parts.map((part) => (
+				<span
+					key={part.key}
+					data-part={part.key}
+					data-swatch={part.color}
+					style={{
+						width: `${part.percent}%`,
+						background: part.color,
+					}}
+				/>
+			))}
+		</div>
+	);
+}
+
+/** Names the five colours the cost bars are drawn in. */
+function CostLegend() {
+	const id = useId();
+	return (
+		<div
+			style={{
+				display: "flex",
+				alignItems: "center",
+				flexWrap: "wrap",
+				gap: "0.25rem 1rem",
+				padding: "0 1.5rem 0.75rem",
+				fontSize: "0.75rem",
+				color: "var(--color-text-muted)",
+			}}
+		>
+			<span id={id} style={{ color: "var(--color-text-subtle)" }}>
+				Cost by token type
+			</span>
+			<ul
+				aria-labelledby={id}
+				style={{
+					display: "flex",
+					flexWrap: "wrap",
+					gap: "0.25rem 1rem",
+					margin: 0,
+					padding: 0,
+					listStyle: "none",
+				}}
+			>
+				{COST_PARTS.map((part) => (
+					<li
+						key={part.key}
+						style={{ display: "inline-flex", alignItems: "center", gap: 6 }}
+					>
+						<span
+							aria-hidden="true"
+							data-swatch={part.color}
+							style={{
+								width: 10,
+								height: 10,
+								borderRadius: 2,
+								background: part.color,
+							}}
+						/>
+						{part.label}
+					</li>
+				))}
+			</ul>
+		</div>
 	);
 }
 
@@ -179,6 +275,7 @@ function FigureRow({
 	details,
 	before,
 	comparedTo,
+	mix,
 	indent = false,
 }: {
 	label: ReactNode;
@@ -194,6 +291,8 @@ function FigureRow({
 	before: RankFigures;
 	/** The previous window's name, e.g. "previous 30 days", for the change's spoken label. */
 	comparedTo: string;
+	/** Where this row's cost went, or null for a row with no cost. */
+	mix: CostMix | null;
 	indent?: boolean;
 }) {
 	const value = measureValue(figures, measure);
@@ -246,6 +345,7 @@ function FigureRow({
 				}}
 			>
 				{formatCurrency(figures.notionalCost)}
+				{mix && <CostBar mix={mix} />}
 			</td>
 			<td style={TD}>
 				<div
@@ -343,6 +443,7 @@ export function ModelTableSection({
 	days,
 	models,
 	rates,
+	pricedTokens,
 	labelFor,
 	windowLabel,
 	previous,
@@ -352,6 +453,8 @@ export function ModelTableSection({
 	days: DayBucket[];
 	/** The rates each model was priced with (the data route's rate cards): the drawer shows them. */
 	rates: RateCard[];
+	/** Each model's tokens over its priced responses (the data route's): the cost bars and the drawer's list multiply them by `rates`. */
+	pricedTokens: PricedTokens[];
 	/** Every model with usage in the window, in any order: the section ranks them itself. */
 	models: ModelRow[];
 	labelFor: (key: string) => string;
@@ -392,6 +495,7 @@ export function ModelTableSection({
 			opener.current.focus({ preventScroll: true });
 		setOpen(id);
 	};
+	const mixOf = (rows: ModelRow[]) => costMixOf(rows, pricedTokens, rates);
 	const rowProps = {
 		measure,
 		total,
@@ -436,7 +540,8 @@ export function ModelTableSection({
 					priced from your own price-overrides.json. Models marked "list price"
 					are priced at the model maker's list price because their provider has
 					no price of its own here, so the provider's actual price can differ by
-					10% or more.
+					10% or more. The bar under each cost shows what it went on, at the
+					model's own rates.
 				</p>
 			</div>
 			{models.length === 0 ? (
@@ -471,6 +576,7 @@ export function ModelTableSection({
 							sub={windowLabel}
 						/>
 					</div>
+					<CostLegend />
 					<div style={{ overflowX: "auto" }}>
 						<table style={{ width: "100%", borderCollapse: "collapse" }}>
 							<thead>
@@ -509,6 +615,7 @@ export function ModelTableSection({
 												figures={only}
 												details={detailsFor(only.key)}
 												before={previousOfModel(previous, only.key)}
+												mix={mixOf([only])}
 												{...rowProps}
 											/>
 										);
@@ -533,6 +640,7 @@ export function ModelTableSection({
 											figures={family}
 											details={detailsFor(family.name)}
 											before={previousOfFamily(previous, family.name)}
+											mix={mixOf(family.models)}
 											{...rowProps}
 										/>,
 										...(open ? family.models : []).map((row) => (
@@ -543,6 +651,7 @@ export function ModelTableSection({
 												figures={row}
 												details={detailsFor(row.key)}
 												before={previousOfModel(previous, row.key)}
+												mix={mixOf([row])}
 												indent
 												{...rowProps}
 											/>
@@ -561,6 +670,7 @@ export function ModelTableSection({
 					rows={detail.rows}
 					days={days}
 					rates={rates}
+					pricedTokens={pricedTokens}
 					labelFor={labelFor}
 					families={families}
 					onSwitch={switchTo}

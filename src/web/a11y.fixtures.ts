@@ -7,6 +7,7 @@
 import axe from "axe-core";
 import { expect } from "vitest";
 import type { DayBucket, UsagePayload } from "../usage-payload";
+import { cacheLatency } from "./lib/latency.fixtures.js";
 
 /**
  * What jsdom lacks that an axe rule needs. Without `elementFromPoint`, `aria-hidden-focus` (a
@@ -151,7 +152,59 @@ export const FULL_PAYLOAD: UsagePayload = {
 			responses: 6,
 		},
 	],
-	rates: [],
+	// The two priced models' rates, and their tokens over their priced responses. Both Opus
+	// versions fold into one family row, so the By Model table draws a cost bar under that row and
+	// one under each version when it is opened (myusage-gow.52); the unpriced model has none.
+	rates: [
+		{
+			provider: "p",
+			model: "claude-opus-4-1",
+			rates: {
+				input: 5,
+				output: 25,
+				cacheRead: 0.5,
+				cacheWrite: 6.25,
+				reasoning: null,
+			},
+			tableKey: "claude-opus-4-1",
+			listPrice: false,
+			overridden: false,
+		},
+		{
+			provider: "p",
+			model: "claude-opus-4-5",
+			rates: {
+				input: 5,
+				output: 25,
+				cacheRead: 0.5,
+				cacheWrite: 6.25,
+				reasoning: null,
+			},
+			tableKey: "claude-opus-4-5",
+			listPrice: false,
+			overridden: false,
+		},
+	],
+	pricedTokens: [
+		{
+			provider: "p",
+			model: "claude-opus-4-1",
+			input: 150_000,
+			output: 20_000,
+			reasoning: 0,
+			cacheRead: 200_000,
+			cacheWrite: 0,
+		},
+		{
+			provider: "p",
+			model: "claude-opus-4-5",
+			input: 300_000,
+			output: 100_000,
+			reasoning: 0,
+			cacheRead: 1_000_000,
+			cacheWrite: 50_000,
+		},
+	],
 	efficiency: {
 		responses: 10,
 		input: 1000,
@@ -190,6 +243,12 @@ export const FULL_PAYLOAD: UsagePayload = {
 			},
 		],
 		overall: { responses: 8, p50: 2_500, p95: 3_800, p99: 3_970 },
+		buckets: [0, 5, 3, 0, 0, 0, 0],
+		byCacheBehavior: cacheLatency({
+			none: { responses: 2, p50: 2_000, p95: 2_900, p99: 2_980 },
+			hit: { responses: 4, p50: 2_500, p95: 3_700, p99: 3_940 },
+			miss: { responses: 2, p50: 3_000, p95: 3_800, p99: 3_960 },
+		}),
 	},
 	projects: [
 		{

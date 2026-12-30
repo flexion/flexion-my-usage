@@ -14,7 +14,7 @@ import {
 	XAxis,
 	YAxis,
 } from "recharts";
-import type { DayBucket, RateCard } from "../../usage-payload";
+import type { DayBucket, PricedTokens, RateCard } from "../../usage-payload";
 import { ChartTable } from "../components/ChartTable";
 import { Drawer } from "../components/Drawer";
 import { MEASURE_OPTIONS, MeasureToggle } from "../components/MeasureToggle";
@@ -33,6 +33,7 @@ import {
 	GRID_STYLE,
 	TOOLTIP_CURSOR,
 } from "../lib/chartTheme";
+import { costMixOf } from "../lib/costMix";
 import { dateAxis } from "../lib/dateAxis";
 import { formatCurrency, formatInt, formatTokens } from "../lib/formatters";
 import type { ModelFamily } from "../lib/modelFamily";
@@ -97,6 +98,7 @@ export function ModelDetail({
 	rows,
 	days,
 	rates,
+	pricedTokens,
 	labelFor,
 	families,
 	onSwitch,
@@ -110,6 +112,8 @@ export function ModelDetail({
 	days: DayBucket[];
 	/** The data route's rate cards: the rates each model was priced with. */
 	rates: RateCard[];
+	/** The data route's tokens over each model's priced responses: `rates` turn them into dollars. */
+	pricedTokens: PricedTokens[];
 	labelFor: (key: string) => string;
 	/** The window's models grouped as the By Model table has them: the search lists from these. */
 	families: ModelFamily[];
@@ -122,6 +126,7 @@ export function ModelDetail({
 	const searchField = useRef<HTMLInputElement>(null);
 	const found = findModels(families, query, labelFor);
 	const fmt = metricFormatters(metric);
+	const mix = costMixOf(rows, pricedTokens, rates);
 	const series = modelSeries(
 		days,
 		rows.map((row) => row.key),
@@ -304,6 +309,59 @@ export function ModelDetail({
 					rows: points.map((point) => [point.day, fmt.value(point.value)]),
 				})}
 			/>
+			<h4 style={{ margin: "1rem 0 0.25rem", fontSize: "0.8125rem" }}>
+				Where the cost goes
+			</h4>
+			{mix ? (
+				<ul
+					aria-label="Where the cost goes"
+					style={{ listStyle: "none", margin: 0, padding: 0 }}
+				>
+					{mix.parts.map((part) => (
+						<li
+							key={part.key}
+							style={{
+								display: "flex",
+								alignItems: "center",
+								gap: "0.75rem",
+								padding: "0.15rem 0",
+							}}
+						>
+							<span
+								style={{
+									flex: 1,
+									display: "inline-flex",
+									alignItems: "center",
+									gap: 6,
+									color: "var(--color-text-muted)",
+								}}
+							>
+								<span
+									aria-hidden="true"
+									style={{
+										width: 10,
+										height: 10,
+										borderRadius: 2,
+										background: part.color,
+									}}
+								/>
+								{part.label}
+							</span>
+							<span className="tabular-nums">{formatCurrency(part.cost)}</span>
+							<span
+								className="tabular-nums"
+								style={{ minWidth: "3.5rem", textAlign: "right" }}
+							>
+								{part.percent.toFixed(1)}%
+							</span>
+						</li>
+					))}
+				</ul>
+			) : (
+				<p style={{ margin: 0, color: "var(--color-text-subtle)" }}>
+					Nothing to split: no priced response of this model has a cost.
+				</p>
+			)}
 			<RatesBlock rows={rows} rates={rates} labelFor={labelFor} />
 			{rows.length > 1 && (
 				<>

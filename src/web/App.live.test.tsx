@@ -64,6 +64,7 @@ function payload(generation: number, laterDayResponses = 0): UsagePayload {
 		previous: { notionalCost: 0, tokens: 0, responses: 0 },
 		previousByModel: [],
 		rates: [],
+		pricedTokens: [],
 		efficiency: {
 			responses: 0,
 			input: 0,

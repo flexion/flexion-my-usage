@@ -105,6 +105,17 @@ export interface RateCard {
 	overridden: boolean;
 }
 
+/**
+ * One model's five token buckets summed over its priced responses only (myusage-gow.52): a
+ * response left unpriced because one of its buckets had no rate adds nothing to any of them. The
+ * page multiplies them by the model's rates to say what its cost went on, and they then add up to
+ * the model's notional cost.
+ */
+export interface PricedTokens extends TokenBuckets {
+	provider: string;
+	model: string;
+}
+
 /** A model with usage no published rate covered, its unpriced tokens summed over the window. */
 export interface UnpricedModel {
 	provider: string;
@@ -506,6 +517,12 @@ export interface UsagePayload {
 	 * as the server priced them on its last look: the model drawer's Rates block.
 	 */
 	rates: RateCard[];
+	/**
+	 * Each model's tokens over its priced responses, one per model with a response in the window
+	 * (myusage-gow.52); the page looks one up by the model's key. The By Model table's cost bars and
+	 * the model drawer's 'Where the cost goes' list multiply them by the rate cards' rates.
+	 */
+	pricedTokens: PricedTokens[];
 	/** The window's token mix, for the Efficiency section (myusage-gow.4). */
 	efficiency: TokenMix;
 	/** Which named skills ran in the window and what they cost (myusage-gow.14). */

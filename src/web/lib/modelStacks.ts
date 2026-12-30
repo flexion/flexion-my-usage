@@ -3,10 +3,10 @@
 // Other stack - is the forked dashboard's per-family stack fold, ported with its "family" step
 // dropped: that dashboard collapsed vendor-prefixed and bare ids of one model into a family,
 // while here every (provider, model) pair opencode recorded is already its own series.
-import { overrideKeyText } from "../../price-overrides-starter";
-import type { DayBucket, ModelTotals } from "../../usage-payload";
-import type { Metric } from "./chartMeasure";
-import { rankBy } from "./modelRanking";
+import { overrideKeyText } from "../../price-overrides-starter.js";
+import type { DayBucket, ModelTotals } from "../../usage-payload.js";
+import type { Metric } from "./chartMeasure.js";
+import { rankBy } from "./modelRanking.js";
 
 /** The Other stack's key, shared with stackedSeries.tsx's colors and labels. */
 export const OTHER_KEY = "__other";

@@ -189,6 +189,10 @@ describe("accessibility (axe)", () => {
 		const view = await renderApp();
 		const models = section("By model");
 		press("Claude Opus", models);
+		// The cost bars are on the page being checked: one for the family, one for each version.
+		expect(
+			models.querySelectorAll('[role="img"][aria-label^="Cost by token type"]'),
+		).toHaveLength(3);
 		for (const measure of ["Tokens", "Responses", "Cost"]) {
 			press(measure, models);
 			await clean(view);

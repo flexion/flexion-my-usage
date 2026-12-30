@@ -14,7 +14,7 @@ import {
 	within,
 } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { DayBucket, RateCard } from "../../usage-payload";
+import type { DayBucket, PricedTokens, RateCard } from "../../usage-payload";
 import { expectNoAxeViolations } from "../a11y.fixtures.js";
 import { groupModelFamilies } from "../lib/modelFamily";
 import { bucket, totals, WINDOW } from "../lib/modelSeries.fixtures.js";
@@ -95,6 +95,7 @@ function open(
 	onClose: () => void = () => {},
 	rates: RateCard[] = RATES,
 	onSwitch: (id: string) => void = () => {},
+	pricedTokens: PricedTokens[] = [],
 ) {
 	return render(
 		<ModelDetail
@@ -102,6 +103,7 @@ function open(
 			rows={rowsOf(days, ...keys)}
 			days={days}
 			rates={rates}
+			pricedTokens={pricedTokens}
 			labelFor={modelLabeler(days)}
 			families={familiesOf(days)}
 			onSwitch={onSwitch}
@@ -291,6 +293,7 @@ describe("ModelDetail", () => {
 					rows={rowsOf(WINDOW, HAIKU)}
 					days={WINDOW}
 					rates={RATES}
+					pricedTokens={[]}
 					labelFor={labelFor}
 					families={familiesOf(WINDOW)}
 					onSwitch={() => {}}
@@ -779,6 +782,7 @@ describe("ModelDetail", () => {
 					rows={rowsOf(WINDOW, OPUS)}
 					days={WINDOW}
 					rates={[card("claude-opus-4-1", { overridden: true })]}
+					pricedTokens={[]}
 					labelFor={labelFor}
 					families={familiesOf(WINDOW)}
 					onSwitch={() => {}}
@@ -844,6 +848,7 @@ describe("ModelDetail", () => {
 						rows={rowsOf(two, "p/n")}
 						days={two}
 						rates={rates}
+						pricedTokens={[]}
 						labelFor={modelLabeler(two)}
 						families={familiesOf(two)}
 						onSwitch={() => {}}
@@ -1008,6 +1013,7 @@ describe("ModelDetail", () => {
 					rows={rowsOf(WINDOW, OPUS)}
 					days={later}
 					rates={RATES}
+					pricedTokens={[]}
 					labelFor={modelLabeler(later)}
 					families={familiesOf(later)}
 					onSwitch={() => {}}
@@ -1170,6 +1176,7 @@ describe("ModelDetail", () => {
 					days={WINDOW}
 					models={rankModels(WINDOW)}
 					rates={RATES}
+					pricedTokens={[]}
 					labelFor={labelFor}
 					windowLabel="Last 5 days"
 					previous={[]}
@@ -1184,5 +1191,196 @@ describe("ModelDetail", () => {
 			expect(screen.getByRole("dialog")).toBeTruthy();
 			await expectNoAxeViolations(document.body);
 		});
+	});
+});
+
+// Where the model's cost goes (myusage-gow.52): the same parts the By Model table's bar draws, in
+// dollars and percent, from the model's own rates.
+describe("ModelDetail: where the cost goes", () => {
+	const M = 1_000_000;
+	const priced = (
+		model: string,
+		buckets: Partial<Omit<PricedTokens, "provider" | "model">>,
+	): PricedTokens => ({
+		provider: "p",
+		model,
+		input: 0,
+		output: 0,
+		reasoning: 0,
+		cacheRead: 0,
+		cacheWrite: 0,
+		...buckets,
+	});
+	// At the RATES above: opus input $5 and output $25 a million, so $5.00 and $2.00 in all,
+	// the $7.00 the drawer's own figure says.
+	const TOKENS = [
+		priced("claude-opus-4-1", { input: M, output: 80_000 }),
+		// Sonnet 4.5 at $3 and $15, Sonnet 4 at $2.50 and $12: $3.00 + $1.50, and $2.50.
+		priced("claude-sonnet-4-5", { input: M, output: 100_000 }),
+		priced("claude-sonnet-4", { input: M }),
+	];
+	const list = () =>
+		within(dialog()).getByRole("list", { name: "Where the cost goes" });
+	/** Each part as its name, its dollars and its percent. */
+	const parts = () =>
+		within(list())
+			.getAllByRole("listitem")
+			.map((li) => [...li.children].map((c) => c.textContent));
+
+	it("lists each part in dollars and percent, largest first, under a heading", () => {
+		open(
+			"claude-opus-4-1",
+			[OPUS],
+			WINDOW,
+			() => {},
+			RATES,
+			() => {},
+			TOKENS,
+		);
+		expect(
+			within(dialog())
+				.getAllByRole("heading", { level: 4 })
+				.map((h) => h.textContent),
+		).toContain("Where the cost goes");
+		expect(parts()).toEqual([
+			["input", "$5.00", "71.4%"],
+			["output", "$2.00", "28.6%"],
+		]);
+		expect(stat("Cost")).toBe("$7.00");
+	});
+
+	it("lists only the parts that cost something", () => {
+		open(
+			"claude-opus-4-1",
+			[OPUS],
+			WINDOW,
+			() => {},
+			RATES,
+			() => {},
+			[priced("claude-opus-4-1", { cacheRead: M })],
+		);
+		expect(parts()).toEqual([["cache read", "$0.50", "100.0%"]]);
+	});
+
+	it("a family's parts are its versions' added up", () => {
+		open(
+			"Claude Sonnet",
+			SONNETS,
+			WINDOW,
+			() => {},
+			RATES,
+			() => {},
+			TOKENS,
+		);
+		// Input $5.50 and output $1.50 of $7.00.
+		expect(parts()).toEqual([
+			["input", "$5.50", "78.6%"],
+			["output", "$1.50", "21.4%"],
+		]);
+	});
+
+	it("says there is nothing to split for a model with no cost", () => {
+		open(
+			"claude-haiku-4-5",
+			[HAIKU],
+			WINDOW,
+			() => {},
+			RATES,
+			() => {},
+			[priced("claude-haiku-4-5", {})],
+		);
+		expect(
+			within(dialog()).queryByRole("list", { name: "Where the cost goes" }),
+		).toBeNull();
+		expect(within(dialog()).getByText(/nothing to split/i)).toBeTruthy();
+		expect(
+			within(dialog())
+				.getAllByRole("heading", { level: 4 })
+				.map((h) => h.textContent),
+		).toContain("Where the cost goes");
+	});
+
+	it("says it too for a model with no rates, as the data route sends it: all its tokens zero", () => {
+		open(
+			"claude-haiku-4-5",
+			[HAIKU],
+			WINDOW,
+			() => {},
+			[card("claude-haiku-4-5", { rates: null, tableKey: null })],
+			() => {},
+			[priced("claude-haiku-4-5", {})],
+		);
+		expect(within(dialog()).getByText(/nothing to split/i)).toBeTruthy();
+	});
+
+	it("would fail if faked: two models with the same tokens read differently at their own rates", () => {
+		const same = { cacheRead: M, output: 100_000 };
+		const cards = [
+			card("claude-opus-4-1", {
+				rates: {
+					input: 0,
+					output: 15,
+					cacheRead: 0.3,
+					cacheWrite: null,
+					reasoning: null,
+				},
+			}),
+			card("claude-haiku-4-5", {
+				rates: {
+					input: 0,
+					output: 10,
+					cacheRead: 0.125,
+					cacheWrite: null,
+					reasoning: null,
+				},
+			}),
+		];
+		const tokens = [
+			priced("claude-opus-4-1", same),
+			priced("claude-haiku-4-5", same),
+		];
+		open(
+			"claude-opus-4-1",
+			[OPUS],
+			WINDOW,
+			() => {},
+			cards,
+			() => {},
+			tokens,
+		);
+		expect(parts()).toEqual([
+			["output", "$1.50", "83.3%"],
+			["cache read", "$0.30", "16.7%"],
+		]);
+		cleanup();
+		open(
+			"claude-haiku-4-5",
+			[HAIKU],
+			WINDOW,
+			() => {},
+			cards,
+			() => {},
+			tokens,
+		);
+		expect(parts()).toEqual([
+			["output", "$1.00", "88.9%"],
+			["cache read", "$0.13", "11.1%"],
+		]);
+	});
+
+	it("has no accessibility violations with the list and without it", async () => {
+		open(
+			"claude-opus-4-1",
+			[OPUS],
+			WINDOW,
+			() => {},
+			RATES,
+			() => {},
+			TOKENS,
+		);
+		await expectNoAxeViolations(dialog());
+		cleanup();
+		open("claude-haiku-4-5", [HAIKU]);
+		await expectNoAxeViolations(dialog());
 	});
 });

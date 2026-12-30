@@ -3,7 +3,7 @@
 // measure at every label. The forked dashboard's URL-backed state hook and its API-parameter
 // mapping have no counterpart here (one page, no query state, no API measures), so only the
 // formatter half came across.
-import { formatCurrency, formatTokens } from "./formatters";
+import { formatCurrency, formatTokens } from "./formatters.js";
 
 export type Metric = "cost" | "tokens";
 

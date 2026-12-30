@@ -1,7 +1,7 @@
 // How the By Model table ranks: by cost, tokens or responses, ported from the forked dashboard's
 // By Model view (which ranked its models by a chosen measure). Plain figures in, plain figures
 // out, shared by the model rows and the family rows above them.
-import type { ModelRow } from "./modelStacks";
+import type { ModelRow } from "./modelStacks.js";
 
 export type RankMeasure = "cost" | "tokens" | "responses";
 

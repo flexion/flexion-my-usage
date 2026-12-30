@@ -8,7 +8,7 @@ import type { DayPoint } from "./chartSummary";
  * The days of `points` that have completed: all of them, unless the window ends on `today`, whose
  * last day is left out. A window that ended before today (a custom range) counts every day.
  */
-export function completedDays(points: DayPoint[], today: string): DayPoint[] {
+function completedDays(points: DayPoint[], today: string): DayPoint[] {
 	const last = points[points.length - 1];
 	return last !== undefined && last.day === today
 		? points.slice(0, -1)

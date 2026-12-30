@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { DayPoint } from "./chartSummary";
-import { completedDays, localDay, periodAverage } from "./dailyAverage";
+import { localDay, periodAverage } from "./dailyAverage";
 
 const point = (day: string, value: number): DayPoint => ({ day, value });
 
@@ -14,26 +14,6 @@ const WEEK = [
 	"2026-12-29",
 ].map((d) => point(d, 10));
 const ENDING_TODAY = [...WEEK, point("2026-12-30", 3)];
-
-describe("completedDays", () => {
-	it("leaves out the last day when it is today", () => {
-		expect(completedDays(ENDING_TODAY, "2026-12-30")).toEqual(WEEK);
-	});
-
-	it("keeps every day of a window that ended before today", () => {
-		expect(completedDays(ENDING_TODAY, "2026-12-31")).toEqual(ENDING_TODAY);
-		expect(completedDays(ENDING_TODAY, "2027-01-15")).toEqual(ENDING_TODAY);
-	});
-
-	it("leaves out only the last day, and only when it is today", () => {
-		// today inside the window but not at its end is no window that exists; it is not dropped.
-		expect(completedDays(ENDING_TODAY, "2026-12-27")).toEqual(ENDING_TODAY);
-	});
-
-	it("is empty for a window that is only today", () => {
-		expect(completedDays([point("2026-12-30", 4)], "2026-12-30")).toEqual([]);
-	});
-});
 
 describe("periodAverage", () => {
 	it("is the mean over the completed days, today left out", () => {

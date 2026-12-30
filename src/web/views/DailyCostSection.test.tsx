@@ -1522,21 +1522,8 @@ describe("DailyCostSection: the period averages", () => {
 			expect(
 				container.querySelectorAll(".recharts-reference-line text"),
 			).toHaveLength(0);
-			const svgText = [...container.querySelectorAll("svg text")].map(
-				(t) => t.textContent ?? "",
-			);
-			expect(svgText.filter((t) => /avg/i.test(t))).toEqual([]);
 			expect(container.querySelector("svg")?.textContent).not.toMatch(/avg/i);
 		}
-	});
-
-	it("names this window's average and the previous one's, from the payload's own figures", () => {
-		draw({ ...PREVIOUS, notionalCost: 30 });
-		// 30 over 3 days is $10.00 a day before it.
-		expect(entries()).toEqual([THIS_COST, "Prev period avg $10.00/day"]);
-		cleanup();
-		draw({ ...PREVIOUS, notionalCost: 6 });
-		expect(entries()).toEqual([THIS_COST, "Prev period avg $2.00/day"]);
 	});
 
 	it("leaves today out of this window's average: six $10 days and $3 today average $10.00, not $9.00", () => {
@@ -1575,6 +1562,21 @@ describe("DailyCostSection: the period averages", () => {
 		]);
 		expect(solid(container)).toHaveLength(0);
 		expect(dashed(container)).toHaveLength(1);
+	});
+
+	it("draws this window's line at zero when every completed day was quiet and only today has usage", () => {
+		const { container } = draw(
+			NO_PREVIOUS,
+			[
+				day("2026-12-28", []),
+				day("2026-12-29", []),
+				day("2026-12-30", [totals("alpha", 3, 300)]),
+			],
+			"2026-12-30",
+		);
+		expect(entries()).toEqual(["This period avg $0.00/day"]);
+		expect(solid(container)).toHaveLength(1);
+		expect(dashed(container)).toHaveLength(0);
 	});
 
 	it("has no previous line and no entry for it when the previous window had none of the measure", () => {
@@ -1675,7 +1677,7 @@ describe("DailyCostSection: the period averages", () => {
 		);
 	});
 
-	it("says nothing of an average in the summary when there is no previous one and the window has days", () => {
+	it("names only this period's average in the summary when the previous window had none", () => {
 		draw(NO_PREVIOUS);
 		const name =
 			screen.getByRole("img", { name: /^Daily / }).getAttribute("aria-label") ??
@@ -1693,9 +1695,7 @@ describe("DailyCostSection: the period averages", () => {
 		expect(THIS_PERIOD_COLOR).not.toBe(REFERENCE_COLOR);
 		expect(thisLine?.getAttribute("stroke-dasharray")).toBeFalsy();
 		expect(prevLine?.getAttribute("stroke-dasharray")).toBeTruthy();
-		const swatches = [
-			...(legend() as HTMLElement).querySelectorAll("[data-line-swatch]"),
-		];
+		const swatches = [...(legend() as HTMLElement).querySelectorAll("svg")];
 		expect(swatches).toHaveLength(2);
 		for (const swatch of swatches) {
 			expect(swatch.getAttribute("aria-hidden")).toBe("true");

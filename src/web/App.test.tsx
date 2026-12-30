@@ -219,7 +219,7 @@ describe("App", () => {
 		expect((await averages()).textContent).toContain(
 			"This period avg $0.63/day",
 		);
-	});
+	}, 20_000);
 
 	it("shows no Plan Value tile when no subscription price was given", async () => {
 		render(

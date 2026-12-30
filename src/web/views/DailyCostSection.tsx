@@ -160,13 +160,7 @@ function AverageEntry({
 				gap: "0.4rem",
 			}}
 		>
-			<svg
-				aria-hidden="true"
-				data-line-swatch=""
-				width={20}
-				height={10}
-				style={{ flexShrink: 0 }}
-			>
+			<svg aria-hidden="true" width={20} height={10} style={{ flexShrink: 0 }}>
 				<line
 					x1={0}
 					y1={5}
@@ -516,15 +510,15 @@ export function DailyCostSection({
 			<Tooltip cursor={cursor} content={tooltip} />
 			{average !== null && (
 				<ReferenceLine
+					// A mean of days' values is never above the tallest of them, so it never needs the axis grown.
 					y={average}
-					// The axis grows to hold the line when it sits above every bar.
-					ifOverflow="extendDomain"
 					stroke={THIS_PERIOD_COLOR}
 				/>
 			)}
 			{previousAverage !== null && (
 				<ReferenceLine
 					y={previousTotal / days.length}
+					// The axis grows to hold the line when it sits above every bar.
 					ifOverflow="extendDomain"
 					stroke={REFERENCE_COLOR}
 					strokeDasharray={PREVIOUS_DASH}

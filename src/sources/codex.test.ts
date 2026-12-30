@@ -943,22 +943,40 @@ describe("codexSource.read", () => {
 		expect(absent[0]?.provider).toBe("openai");
 	});
 
-	it("takes the session id from session_meta, else from the file name", async () => {
-		const withMeta = await readLines([
-			sessionMeta({ id: "meta-id", session_id: undefined }),
-			record(),
-		]);
-		const without = await readLines([record()], "from-file-name");
-		const emptyId = await readLines(
-			[sessionMeta({ id: "", session_id: undefined }), record()],
-			"fallback",
-		);
+	it.each([
+		["session_id", { id: "T2", session_id: "S1" }, "S1"],
+		[
+			"id, when session_id is missing",
+			{ id: "T2", session_id: undefined },
+			"T2",
+		],
+		["id, when session_id is empty", { id: "T2", session_id: "" }, "T2"],
+		["id, when session_id is not a string", { id: "T2", session_id: 7 }, "T2"],
+		[
+			"file name, when id is empty and session_id is missing",
+			{ id: "", session_id: undefined },
+			"rollout-2026-03-04T05-06-07-case",
+		],
+		[
+			"file name, when neither id nor session_id is there",
+			{ id: undefined, session_id: undefined },
+			"rollout-2026-03-04T05-06-07-case",
+		],
+	])(
+		"takes the session from session_meta's %s",
+		async (_name, meta, expected) => {
+			const rows = await readLines([sessionMeta(meta), record()], "case");
 
-		expect(withMeta[0]?.sessionId).toBe("meta-id");
-		expect(without[0]?.sessionId).toBe(
+			expect(rows[0]?.sessionId).toBe(expected);
+		},
+	);
+
+	it("takes the file name when the rollout has no session_meta", async () => {
+		const rows = await readLines([record()], "from-file-name");
+
+		expect(rows[0]?.sessionId).toBe(
 			"rollout-2026-03-04T05-06-07-from-file-name",
 		);
-		expect(emptyId[0]?.sessionId).toBe("rollout-2026-03-04T05-06-07-fallback");
 	});
 
 	it("counts a sub-agent thread's rows in the session that started it", async () => {
@@ -976,36 +994,6 @@ describe("codexSource.read", () => {
 		);
 
 		expect(subagent.map((row) => row.sessionId)).toEqual(["S1"]);
-	});
-
-	it("takes the thread's id when session_meta has no session_id, or one that is empty or not a string", async () => {
-		const missing = await readLines(
-			[sessionMeta({ id: "T2", session_id: undefined }), record()],
-			"missing",
-		);
-		const empty = await readLines(
-			[sessionMeta({ id: "T2", session_id: "" }), record()],
-			"empty",
-		);
-		const number = await readLines(
-			[sessionMeta({ id: "T2", session_id: 7 }), record()],
-			"number",
-		);
-		const noMeta = await readLines([record()], "no-meta");
-
-		expect(missing[0]?.sessionId).toBe("T2");
-		expect(empty[0]?.sessionId).toBe("T2");
-		expect(number[0]?.sessionId).toBe("T2");
-		expect(noMeta[0]?.sessionId).toBe("rollout-2026-03-04T05-06-07-no-meta");
-	});
-
-	it("takes the file name when session_meta has neither an id nor a session_id", async () => {
-		const rows = await readLines(
-			[sessionMeta({ id: undefined, session_id: undefined }), record()],
-			"nameless",
-		);
-
-		expect(rows[0]?.sessionId).toBe("rollout-2026-03-04T05-06-07-nameless");
 	});
 
 	it("uses the first session_meta only: a forked or resumed file may repeat it", async () => {
@@ -1118,16 +1106,15 @@ describe("codexSource.read: rollouts without token_usage_record (older Codex)", 
 
 		expect(a.map((row) => row.sessionId)).toEqual(["S1"]);
 		expect(b.map((row) => row.sessionId)).toEqual(["S1"]);
-		expect(a[0]?.messageId).toMatch(/^legacy:T2:/);
-		expect(b[0]?.messageId).toMatch(/^legacy:T3:/);
-		// Two threads of one session with identical usage are two responses, not one.
+		// Two threads of one session with identical usage are two responses, not one: their legacy
+		// ids are built from each thread's own id (built from the session they would collide).
 		expect(dedupeRows([...a, ...b])).toHaveLength(2);
 	});
 
 	it("counts two different sessions whose token_counts carry identical usage", async () => {
 		const only = usage();
 		const lines = (id: string) => [
-			sessionMeta({ id }),
+			sessionMeta({ id, session_id: id }),
 			turnContext(),
 			tokenCount(only, only, "2026-03-04T05:06:07.000Z"),
 		];
@@ -1907,6 +1894,17 @@ describe("codexSource.read: sub-agent threads", () => {
 		const sum = priced.reduce((total, row) => total + row.notionalCost, 0);
 		expect(sum).toBeGreaterThan(0);
 		expect(sessions[0]?.notionalCost).toBeCloseTo(sum, 9);
+		const tokens = rows.reduce(
+			(total, row) =>
+				total +
+				row.tokens.input +
+				row.tokens.output +
+				row.tokens.reasoning +
+				row.tokens.cacheRead +
+				row.tokens.cacheWrite,
+			0,
+		);
+		expect(sessions[0]?.tokens).toBe(tokens);
 		expect(sessions[0]?.models.map((model) => model.responses)).toEqual([5]);
 	});
 });

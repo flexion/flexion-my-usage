@@ -59,6 +59,18 @@ export interface DayBucket {
 	tokenBuckets: TokenBuckets;
 }
 
+/**
+ * One day's tool counts (myusage-gow.46): the responses of that day from sources that record tool
+ * calls, and those of them that called at least one. Both are zero on a quiet day. Over the
+ * window they add up to TokenMix.toolReportingResponses and toolUsingResponses.
+ */
+export interface DayToolCounts {
+	/** Local calendar day, YYYY-MM-DD: the same day as the DayBucket at the same place in `days`. */
+	day: string;
+	toolReportingResponses: number;
+	toolUsingResponses: number;
+}
+
 /** What a model is priced at, in USD per million tokens (myusage-gow.51). */
 export interface RatesPerMillion {
 	input: number;
@@ -406,6 +418,8 @@ export interface SkippedDatabases {
 export interface UsagePayload {
 	/** One bucket per day in the window, oldest first, zero-filled (see aggregateDaily). */
 	days: DayBucket[];
+	/** The day's tool counts, one per day of `days` and in its order, for the Efficiency chart. */
+	toolDays: DayToolCounts[];
 	/**
 	 * The totals of the window of the same length just before this one (myusage-gow.3): what the
 	 * KPI tiles' change badges compare against. Totals only: the Daily Cost chart also draws its

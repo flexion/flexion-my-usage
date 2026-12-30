@@ -178,6 +178,18 @@ describe("DayDetail", () => {
 		expect(onStep).toHaveBeenCalledTimes(2);
 	});
 
+	it("Previous day and Next day sit beside Close, ahead of it, in the drawer's actions", () => {
+		render(<Harness />);
+		const close = screen.getByRole("button", { name: "Close" });
+		for (const name of ["Previous day", "Next day"]) {
+			const step = screen.getByRole("button", { name });
+			expect(step.parentElement).toBe(close.parentElement);
+			expect(
+				step.compareDocumentPosition(close) & Node.DOCUMENT_POSITION_FOLLOWING,
+			).toBeTruthy();
+		}
+	});
+
 	it("a step with no day to go to is aria-disabled, keeps focus and asks for nothing", () => {
 		const onStep = vi.fn();
 		render(<Harness onStep={onStep} />);

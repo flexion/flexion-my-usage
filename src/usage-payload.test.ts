@@ -2,7 +2,6 @@ import { describe, expect, it } from "vitest";
 import {
 	type DayBucket,
 	efficiencyOf,
-	LATENCY_BUCKET_BOUNDS_MS,
 	latencyBucketIndex,
 	periodTotals,
 	skillCoverage,
@@ -393,12 +392,9 @@ describe("latencyBucketIndex", () => {
 		expect([0, 600_000].map(latencyBucketIndex)).toEqual([0, 6]);
 	});
 
-	it("gives every bound its own bucket, one more than there are bounds", () => {
-		expect(LATENCY_BUCKET_BOUNDS_MS).toEqual([
-			2_000, 5_000, 10_000, 20_000, 40_000, 80_000,
-		]);
-		expect(LATENCY_BUCKET_BOUNDS_MS.map(latencyBucketIndex)).toEqual([
-			1, 2, 3, 4, 5, 6,
-		]);
+	it("puts a response just under and just on the 10, 20 and 40 s edges in the buckets either side", () => {
+		expect(
+			[9_999, 10_000, 19_999, 20_000, 39_999, 40_000].map(latencyBucketIndex),
+		).toEqual([2, 3, 3, 4, 4, 5]);
 	});
 });

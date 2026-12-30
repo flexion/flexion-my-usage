@@ -51,6 +51,24 @@ describe("latencyBucketSummary", () => {
 		);
 	});
 
+	it("reads naturally mid-sentence when the first bucket is the fullest", () => {
+		expect(latencyBucketSummary([5, 3, 0, 0, 0, 0, 0])).toBe(
+			"Response time distribution: 8 timed responses, most in under 2 s with 5 (62.5%). The data table below has every bucket.",
+		);
+	});
+
+	it("names the earliest of two equally full buckets when the first is one of them", () => {
+		expect(latencyBucketSummary([2, 2, 0, 0, 0, 0, 0])).toContain(
+			"most in under 2 s with 2 (50.0%)",
+		);
+	});
+
+	it("groups thousands in the timed responses, the fullest bucket's count", () => {
+		expect(latencyBucketSummary([0, 1_200, 300, 0, 0, 0, 0])).toBe(
+			"Response time distribution: 1,500 timed responses, most in 2 to 5 s with 1,200 (80.0%). The data table below has every bucket.",
+		);
+	});
+
 	it("names the earliest of equally full buckets", () => {
 		expect(latencyBucketSummary([0, 0, 3, 0, 3, 0, 0])).toContain(
 			"most in 5 to 10 s with 3 (50.0%)",

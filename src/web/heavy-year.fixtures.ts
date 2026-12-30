@@ -211,7 +211,8 @@ export function heavyYearPayload(): UsagePayload {
 				p95: 57_000,
 				p99: 59_500,
 			},
-			// Every timed response took between 40 and 80 s here (the percentiles above are).
+			// Every timed response is counted in the 40 to 80 s bucket: a single full bar, whatever the
+			// percentiles above say.
 			buckets: [
 				0,
 				0,

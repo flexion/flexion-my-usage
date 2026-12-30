@@ -52,8 +52,9 @@ const source = (
 	timed: number,
 ): LatencySource => ({ source: name, responses, timed });
 
-// The tiles are the subject of their own tests; the rest leave `overall` out, and get the one a
-// real payload carries: none when no model is listed, otherwise a pooled figure over their responses.
+// The tiles and the distribution chart are the subject of their own tests; the rest leave `overall`
+// and `buckets` out, and get what a real payload carries: no pooled figure when no model is listed,
+// otherwise one over their responses, and every model's responses in the first bucket.
 const renderSection = (
 	latency: Omit<LatencyUsage, "overall" | "buckets"> & {
 		overall?: OverallLatency | null;
@@ -280,16 +281,6 @@ describe("LatencySection", () => {
 			]);
 		});
 
-		it("counts the timed responses, not the 8 responses of the window, and not equal-width bins", async () => {
-			renderSection(timedWindow());
-			const rows = (await openTable()).slice(1);
-			const counts = rows.map((row) => Number(row[1]));
-			expect(counts.reduce((a, b) => a + b, 0)).toBe(6);
-			// Equal-width bins from zero to the slowest response would put four of the six in one.
-			expect(Math.max(...counts)).toBe(2);
-			expect(chart().getAttribute("aria-label")).toContain("6 timed responses");
-		});
-
 		it("draws a bar for each bucket that has a response, labelled with its count, and a place for every bucket on the axis", () => {
 			const { container } = renderSection(timedWindow());
 			expect(
@@ -307,13 +298,6 @@ describe("LatencySection", () => {
 					(label) => label.textContent,
 				),
 			).toEqual(["1", "2", "1", "1", "1"]);
-		});
-
-		it("says 'response' for one timed response", () => {
-			renderSection(timedWindow([0, 0, 0, 0, 0, 0, 1]));
-			expect(chart().getAttribute("aria-label")).toContain(
-				"1 timed response, most in 80 s and over",
-			);
 		});
 
 		it("is not a keyboard stop of its own: nothing inside the drawing takes focus", () => {

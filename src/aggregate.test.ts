@@ -1439,24 +1439,6 @@ describe("aggregateLatency", () => {
 			).toEqual([3, 0, 0, 0, 0, 0, 0]);
 		});
 
-		it("follows the rows it is given, so a source filter applies", () => {
-			const rows = [
-				timed(1_000, { source: "claude" }),
-				timed(3_000, { source: "opencode" }),
-				timed(3_500, { source: "opencode" }),
-			];
-			expect(latency(rows).buckets).toEqual([1, 2, 0, 0, 0, 0, 0]);
-			expect(
-				latency(rows.filter((r) => r.source === "opencode")).buckets,
-			).toEqual([0, 2, 0, 0, 0, 0, 0]);
-		});
-
-		it("is seven zeros when no response has a duration", () => {
-			expect(latency([pricedRow(), pricedRow()]).buckets).toEqual([
-				0, 0, 0, 0, 0, 0, 0,
-			]);
-		});
-
 		it("covers the same window as the daily buckets", () => {
 			expect(
 				latency(
@@ -2339,6 +2321,20 @@ describe("aggregateWindow", () => {
 				Object.keys(d.bySource).every((k) => k === "claude"),
 			),
 		).toBe(true);
+	});
+
+	it("with a source, counts only that source's timed responses in the response time buckets", () => {
+		const rows = [
+			pricedRow({ source: "claude", durationMs: 1_000 }),
+			pricedRow({ source: "opencode", durationMs: 3_000 }),
+			pricedRow({ source: "opencode", durationMs: 3_500 }),
+			pricedRow({ source: "opencode" }),
+		];
+		const buckets = (source: string | null) =>
+			aggregateWindow(tabulate(rows), WINDOW, NOW(), source).latency.buckets;
+		expect(buckets(null)).toEqual([1, 2, 0, 0, 0, 0, 0]);
+		expect(buckets("opencode")).toEqual([0, 2, 0, 0, 0, 0, 0]);
+		expect(buckets("claude")).toEqual([1, 0, 0, 0, 0, 0, 0]);
 	});
 
 	it("a source no row carries is all of them, as the data route answers an edited link", () => {

@@ -22,6 +22,10 @@ export const LATENCY_BUCKET_TITLE = "Response time distribution";
 
 const total = (counts: number[]) => counts.reduce((a, b) => a + b, 0);
 
+/** A bucket label in mid-sentence: "Under 2 s" reads "under 2 s", "80 s and over" is unchanged. */
+const inSentence = (label: string) =>
+	label.charAt(0).toLowerCase() + label.slice(1);
+
 /**
  * The chart in a sentence: how many timed responses it counts and the fullest bucket (the
  * earliest of equally full ones). `counts` always has a timed response: the chart isn't drawn
@@ -34,7 +38,7 @@ export function latencyBucketSummary(counts: number[]): string {
 		if (count > (counts[fullest] as number)) fullest = i;
 	});
 	const most = counts[fullest] as number;
-	return `${LATENCY_BUCKET_TITLE}: ${formatInt(timed)} timed ${timed === 1 ? "response" : "responses"}, most in ${LATENCY_BUCKET_LABELS[fullest]} with ${formatInt(most)} (${formatPercent(most / timed)}). The data table below has every bucket.`;
+	return `${LATENCY_BUCKET_TITLE}: ${formatInt(timed)} timed ${timed === 1 ? "response" : "responses"}, most in ${inSentence(LATENCY_BUCKET_LABELS[fullest] as string)} with ${formatInt(most)} (${formatPercent(most / timed)}). The data table below has every bucket.`;
 }
 
 /** Each bucket's count and its share of the timed responses, zero buckets included. */

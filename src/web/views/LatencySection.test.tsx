@@ -434,8 +434,9 @@ describe("LatencySection, narrow screens", () => {
 		setScreenWidth(PHONE);
 		const view = renderSection({
 			byModel: [model({ model: "alpha" })],
-			sources: [],
+			sources: [source("opencode", 1, 1)],
 		});
+		expect(scroller().getAttribute("tabindex")).toBe("0");
 		await expectNoAxeViolations(view.container);
 	}, 20_000);
 });

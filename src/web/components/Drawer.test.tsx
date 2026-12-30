@@ -92,20 +92,25 @@ describe("Drawer on a narrow screen", () => {
 		await expectNoAxeViolations(document.body);
 	}, 20_000);
 
-	it("a drawer opened over another still leaves the page's padding as it was, once both are gone", () => {
-		setScreenWidth(PHONE);
+	it("a drawer opened over another still leaves the page's padding as it was, once the screen has narrowed and both are gone", () => {
+		// Wide, so the first drawer reserves padding; the second must not take that reservation
+		// for the page's own, or narrowing and closing would leave it behind.
+		setScreenWidth(DESKTOP);
 		const first = vi.fn();
 		const view = render(
 			<Drawer ariaLabel="First" heading="First" onClose={first}>
 				<p>One</p>
 			</Drawer>,
 		);
+		expect(padding()).toBe(WIDE_DRAWER);
 		const second = render(
 			<Drawer ariaLabel="Second" heading="Second" onClose={() => {}}>
 				<p>Two</p>
 			</Drawer>,
 		);
 		expect(first).toHaveBeenCalledTimes(1);
+		expect(padding()).toBe(WIDE_DRAWER);
+		setScreenWidth(PHONE);
 		expect(padding()).toBe(PAGE_PADDING);
 		view.unmount();
 		expect(padding()).toBe(PAGE_PADDING);

@@ -282,17 +282,28 @@ interface Snapshot {
 	 * database this scan discovered, the population its failures were counted from.
 	 */
 	skipped: { skipped: number; total: number };
+	/**
+	 * What the version route answers for this look, and what every data answer carries
+	 * (myusage-gow.63): the page's baseline comes from the payload it shows, so a check that reads
+	 * differently refetches and nothing landing between the two can be missed. The skipped counts
+	 * are part of the reading: a database failing or reading again moves no source's newest time
+	 * when another database holds it, yet the page's note on unreadable databases has to follow
+	 * (myusage-8z8).
+	 */
+	reading: UsageVersion;
 }
 
 function snapshotOf(scan: Scan, priced: PricedRow[]): Snapshot {
+	const skipped = {
+		skipped: failedReads(scan).length,
+		total: scan.handles.length,
+	};
 	return {
 		priced,
 		table: tabulate(priced),
 		sources: sourcesIn(priced),
-		skipped: {
-			skipped: failedReads(scan).length,
-			total: scan.handles.length,
-		},
+		skipped,
+		reading: { newest: newestBySource(priced), ...skipped },
 	};
 }
 
@@ -399,7 +410,7 @@ export async function runCli(
 			// already checked it, and the one before it is the same number of days back from there.
 			const { dayCount, end: now } = windowSpan(window, deps.now());
 			// One look's snapshot, taken once: a look finishing while this answers is the next request's.
-			const { table, sources, skipped } = snapshot;
+			const { table, sources, skipped, reading } = snapshot;
 			return usagePayloadJson({
 				// Every section, and the window just before it for the tiles' change badges
 				// (myusage-gow.3), from one pass over the rows (myusage-gow.29).
@@ -407,6 +418,7 @@ export async function runCli(
 				sources,
 				planMonthlyPrice: options.plan,
 				skipped,
+				reading,
 			});
 		};
 
@@ -419,7 +431,9 @@ export async function runCli(
 		// page polls the version route; each poll looks at the sources again (every poll in flight
 		// at once shares the one scan), reading only the files that changed since the last look
 		// (myusage-gow.62), and answers with what that found, and by then `data` already
-		// holds the same rows, so a page that sees the version move and refetches gets them. A look
+		// holds the same rows, so a page that sees the version move and refetches gets them. The page
+		// takes its baseline from the reading every data answer carries, so it opens without asking
+		// for a version (myusage-gow.63). A look
 		// that fails - every source unreadable, or discovery itself failing - leaves the last good
 		// snapshot in place. A look where only some databases fail keeps what the others returned.
 		// Either way each distinct reason is told on stderr once, never repeated every minute and
@@ -468,14 +482,7 @@ export async function runCli(
 				rescanning = undefined;
 			});
 			await rescanning;
-			// The skipped counts are part of the reading: a database failing or reading again moves
-			// no source's newest time when another database holds it, yet the page's note on
-			// unreadable databases has to follow (myusage-8z8).
-			const reading: UsageVersion = {
-				newest: newestBySource(snapshot.priced),
-				...snapshot.skipped,
-			};
-			return JSON.stringify(reading);
+			return JSON.stringify(snapshot.reading);
 		};
 
 		const server = await deps.serve(

@@ -1,9 +1,12 @@
 // The data route's wire contract (myusage-4xu.118): what GET /api/usage.json returns and the
 // frontend under src/web/ reads. Kept free of imports on purpose - src/web/ type-checks against
 // this file under its own DOM-only tsconfig, so anything this file pulled in (node:* modules,
-// the pricing pipeline) would drag Node's types into the browser build's program too.
+// the pricing pipeline) would drag Node's types into the browser build's program too. The one
+// exception is a type from usage-version.ts, which is import-free itself.
 // aggregate.ts re-exports the bucket types (DayBucket, ModelTotals, TokenMix) from here, so the
 // aggregation code and the page share one definition instead of two that could drift.
+
+import type { UsageVersion } from "./usage-version.js";
 
 /** Where the server serves the payload and the page fetches it from. */
 export const DATA_PATH = "/api/usage.json";
@@ -550,6 +553,14 @@ export interface UsagePayload {
 	 */
 	planMonthlyPrice: number | null;
 	skipped: SkippedDatabases;
+	/**
+	 * The reading (the version route's answer: newest response time per source, and the skipped and
+	 * total database counts) of the look this payload was built from (myusage-gow.63). The page
+	 * keeps it as its baseline, so a later check that reads differently refetches, and usage that
+	 * lands after the look cannot be missed, because both come from one snapshot. The page then
+	 * needs no version request before it shows its first answer.
+	 */
+	reading: UsageVersion;
 }
 
 /** The data route's response body. */

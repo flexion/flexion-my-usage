@@ -2054,10 +2054,12 @@ describe("App: hiding outlier days on the Efficiency chart", () => {
 			skipped: 0,
 			total: 1,
 		};
-		const load = vi.fn(async (window: WindowSelection, source: string | null) => ({
-			...outlierPayload(window, source, generation === 1 ? 200_000 : 250_000),
-			reading: { ...version },
-		}));
+		const load = vi.fn(
+			async (window: WindowSelection, source: string | null) => ({
+				...outlierPayload(window, source, generation === 1 ? 200_000 : 250_000),
+				reading: { ...version },
+			}),
+		);
 		render(
 			<App
 				loadDay={neverLoadDay}

@@ -158,6 +158,41 @@ describe("ProjectsSection", () => {
 		);
 	});
 
+	it("sums a repository's worktrees into its row, whose hover text lists every folder", () => {
+		renderSection([
+			total("/home/me/code/app", { notionalCost: 1, responses: 2, tokens: 10 }),
+			total("/home/me/code/app/.claude/worktrees/a", {
+				notionalCost: 2,
+				responses: 3,
+				tokens: 20,
+			}),
+			total("/home/me/code/app/.claude/worktrees/b", {
+				notionalCost: 4,
+				responses: 5,
+				tokens: 30,
+			}),
+			total("/home/me/other/thing", { notionalCost: 3 }),
+		]);
+		const rows = screen.getAllByRole("row").slice(1);
+		expect(rows.map(cells)).toEqual([
+			["code/app", "10", "60", "$7.00", "70.0%"],
+			["other/thing", "1", "1", "$3.00", "30.0%"],
+		]);
+		expect(screen.queryByText("worktrees/a")).toBeNull();
+		expect(screen.getByText("code/app").getAttribute("title")).toBe(
+			[
+				"/home/me/code/app",
+				"/home/me/code/app/.claude/worktrees/a",
+				"/home/me/code/app/.claude/worktrees/b",
+			].join("\n"),
+		);
+	});
+
+	it("labels a folder named worktrees outside .claude as it did before", () => {
+		renderSection([total("/home/me/notes/worktrees/x", { notionalCost: 1 })]);
+		expect(screen.getByText("worktrees/x")).toBeTruthy();
+	});
+
 	it("shows no share when nothing in the window had a cost", () => {
 		renderSection([total("/a/x"), total("/a/y")]);
 		expect(
@@ -265,6 +300,30 @@ describe("ProjectsSection, show all", () => {
 			total("/elsewhere/w/p00", { notionalCost: 1 }),
 		]);
 		expect(showAll().textContent).toBe("Show all 12 projects");
+	});
+
+	it("counts a repository's worktrees as one project, not one each", () => {
+		// Nine repositories with a worktree apiece are eighteen folders but nine projects.
+		renderSection(
+			Array.from({ length: PROJECT_TOP_N + 1 }, (_, i) => [
+				total(`/w/p${i}`, { notionalCost: 10 - i }),
+				total(`/w/p${i}/.claude/worktrees/t`, { notionalCost: 1 }),
+			]).flat(),
+		);
+		expect(showAll().textContent).toBe("Show all 9 projects");
+	});
+
+	it("shows no button when worktrees merge the window down to eight projects", () => {
+		renderSection(
+			Array.from({ length: PROJECT_TOP_N }, (_, i) => [
+				total(`/w/p${i}`, { notionalCost: 10 - i }),
+				total(`/w/p${i}/.claude/worktrees/t`, { notionalCost: 1 }),
+			]).flat(),
+		);
+		expect(
+			within(section()).queryByRole("button", { name: /Show (all|top)/ }),
+		).toBeNull();
+		expect(screen.queryByText("Other")).toBeNull();
 	});
 
 	it("shows no button when the window has eight projects or fewer", () => {

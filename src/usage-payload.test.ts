@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
 	type DayBucket,
 	efficiencyOf,
+	latencyBucketIndex,
 	periodTotals,
 	skillCoverage,
 	type TokenMix,
@@ -93,6 +94,7 @@ describe("usagePayloadJson", () => {
 					},
 				],
 				overall: { responses: 2, p50: 1_500, p95: 1_950, p99: 1_990 },
+				buckets: [0, 2, 0, 0, 0, 0, 0],
 			},
 			projects: [
 				{ project: "/work/a", responses: 2, tokens: 30, notionalCost: 0.5 },
@@ -376,5 +378,23 @@ describe("skillCoverage", () => {
 
 	it("is null when no source recorded skills, so there is nothing to divide by", () => {
 		expect(skillCoverage({ reportingResponses: 0, bySkill: [] })).toBeNull();
+	});
+});
+
+describe("latencyBucketIndex", () => {
+	it("puts a response on an edge in the higher bucket", () => {
+		expect(
+			[1_999, 2_000, 4_999, 5_000, 79_999, 80_000].map(latencyBucketIndex),
+		).toEqual([0, 1, 1, 2, 5, 6]);
+	});
+
+	it("puts the quickest response in the first bucket and a very slow one in the last", () => {
+		expect([0, 600_000].map(latencyBucketIndex)).toEqual([0, 6]);
+	});
+
+	it("puts a response just under and just on the 10, 20 and 40 s edges in the buckets either side", () => {
+		expect(
+			[9_999, 10_000, 19_999, 20_000, 39_999, 40_000].map(latencyBucketIndex),
+		).toEqual([2, 3, 3, 4, 4, 5]);
 	});
 });

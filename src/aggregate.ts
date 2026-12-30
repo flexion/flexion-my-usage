@@ -3,8 +3,10 @@ import type { PricedRow } from "./pricing.js";
 import {
 	type DayBucket,
 	type DayToolCounts,
+	LATENCY_BUCKET_BOUNDS_MS,
 	type LatencySource,
 	type LatencyUsage,
+	latencyBucketIndex,
 	type ModelLatency,
 	type ModelTotals,
 	type OverallLatency,
@@ -692,6 +694,9 @@ function latencyCollector(t: RowTable): Collector<LatencyUsage> {
 	// The durations of each model with at least one, by series id: a model with none leaves a
 	// hole, which `forEach` skips.
 	const durations: number[][] = [];
+	const buckets = new Array<number>(LATENCY_BUCKET_BOUNDS_MS.length + 1).fill(
+		0,
+	);
 	return {
 		add(i) {
 			const source = t.source[i] as number;
@@ -706,6 +711,7 @@ function latencyCollector(t: RowTable): Collector<LatencyUsage> {
 				durations[series] = values;
 			}
 			values.push(t.durationMs[i] as number);
+			(buckets[latencyBucketIndex(t.durationMs[i] as number)] as number)++;
 		},
 		finish() {
 			const sources: LatencySource[] = [];
@@ -746,6 +752,7 @@ function latencyCollector(t: RowTable): Collector<LatencyUsage> {
 			}
 			return {
 				overall,
+				buckets,
 				sources: sources.sort((a, b) => a.source.localeCompare(b.source)),
 				byModel: byModel.sort(
 					(a, b) =>

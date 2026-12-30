@@ -962,6 +962,7 @@ describe("runCli: the happy path", () => {
 			sources: [],
 			byModel: [],
 			overall: null,
+			buckets: [0, 0, 0, 0, 0, 0, 0],
 		});
 	});
 

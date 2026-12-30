@@ -46,7 +46,12 @@ const EMPTY: UsagePayload = {
 		toolCalls: [],
 	},
 	skills: { reportingResponses: 0, bySkill: [] },
-	latency: { sources: [], byModel: [], overall: null },
+	latency: {
+		sources: [],
+		byModel: [],
+		overall: null,
+		buckets: [0, 0, 0, 0, 0, 0, 0],
+	},
 	projects: [],
 	sessions: [],
 	breakdown: [],

@@ -1,17 +1,29 @@
 // Response latency for the window: how long a model took to answer, as p50, p95 and p99 per
 // model, then the same three over every timed response of the window with the models pooled, as
-// tiles above the table. A source that does not record response times is listed as "not reported" beside the
+// tiles above the table, and a chart of the timed responses by how long they took (seven fixed
+// buckets, counted by the server). A source that does not record response times is listed as "not reported" beside the
 // ones that do, never as a zero, and a window where none does says so instead of drawing an
 // empty table. Sources time a response differently (see the caption), so the figures pool them
 // and say that they do.
 import { type CSSProperties, useState } from "react";
+import {
+	Bar,
+	BarChart,
+	CartesianGrid,
+	LabelList,
+	ResponsiveContainer,
+	XAxis,
+	YAxis,
+} from "recharts";
 import type { LatencyUsage } from "../../usage-payload";
 import { sourceLabel } from "../../usage-source";
 import { Card } from "../components/Card";
+import { ChartTable } from "../components/ChartTable";
 import { KpiCard } from "../components/KpiCard";
 import { SectionHeader } from "../components/SectionHeader";
 import { SortHeader } from "../components/SortHeader";
 import { TableScroller } from "../components/TableScroller";
+import { AXIS_STYLE, CHART_COLORS, GRID_STYLE } from "../lib/chartTheme";
 import { formatDuration, formatInt } from "../lib/formatters";
 import {
 	type LatencySort,
@@ -19,6 +31,12 @@ import {
 	nextLatencySort,
 	sortModelLatency,
 } from "../lib/latency";
+import {
+	LATENCY_BUCKET_LABELS,
+	LATENCY_BUCKET_TITLE,
+	latencyBucketSummary,
+	latencyBucketTable,
+} from "../lib/latencyBuckets";
 import { modelKey } from "../lib/modelStacks";
 import { SECTION_IDS } from "../sections";
 
@@ -49,6 +67,67 @@ const SOURCES: CSSProperties = {
 	paddingLeft: "1rem",
 };
 
+const CHART_HEIGHT = 240;
+
+/** Rendered size before the browser reports the real one - and the size under test. */
+const INITIAL_DIMENSION = { width: 720, height: CHART_HEIGHT };
+
+const CHART_MARGIN = { top: 20, right: 8, left: 0, bottom: 4 };
+
+/** The timed responses by how long they took: one bar per bucket, all seven always drawn. */
+function ResponseTimeDistribution({ counts }: { counts: number[] }) {
+	return (
+		<section aria-label={LATENCY_BUCKET_TITLE} style={{ marginTop: "1.25rem" }}>
+			<p
+				style={{
+					margin: "0 0 0.5rem",
+					fontSize: "0.8125rem",
+					color: "var(--color-text-subtle)",
+				}}
+			>
+				{LATENCY_BUCKET_TITLE}
+			</p>
+			<div role="img" aria-label={latencyBucketSummary(counts)}>
+				<ResponsiveContainer
+					width="100%"
+					height={CHART_HEIGHT}
+					initialDimension={INITIAL_DIMENSION}
+				>
+					<BarChart
+						accessibilityLayer={false}
+						data={counts.map((count, i) => ({
+							bucket: LATENCY_BUCKET_LABELS[i],
+							Responses: count,
+						}))}
+						margin={CHART_MARGIN}
+					>
+						<CartesianGrid {...GRID_STYLE} vertical={false} />
+						<XAxis dataKey="bucket" interval={0} {...AXIS_STYLE} />
+						<YAxis allowDecimals={false} {...AXIS_STYLE} width={44} />
+						<Bar
+							dataKey="Responses"
+							fill={CHART_COLORS.accent}
+							radius={[3, 3, 0, 0]}
+							isAnimationActive={false}
+						>
+							<LabelList
+								dataKey="Responses"
+								position="top"
+								fill={CHART_COLORS.tickText}
+								fontSize={11}
+							/>
+						</Bar>
+					</BarChart>
+				</ResponsiveContainer>
+			</div>
+			<ChartTable
+				title={`${LATENCY_BUCKET_TITLE} data table`}
+				table={() => latencyBucketTable(counts)}
+			/>
+		</section>
+	);
+}
+
 export function LatencySection({
 	latency,
 	labelFor,
@@ -58,7 +137,7 @@ export function LatencySection({
 	labelFor: (key: string) => string;
 	windowLabel: string;
 }) {
-	const { sources, byModel, overall } = latency;
+	const { sources, byModel, overall, buckets } = latency;
 	const [sort, setSort] = useState<LatencySort | null>(null);
 	const sourceList = (
 		<ul style={SOURCES}>
@@ -121,6 +200,7 @@ export function LatencySection({
 							/>
 						))}
 					</div>
+					<ResponseTimeDistribution counts={buckets} />
 					<TableScroller name="Response latency by model">
 						<table
 							aria-label="Response latency by model"

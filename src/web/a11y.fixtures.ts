@@ -190,6 +190,7 @@ export const FULL_PAYLOAD: UsagePayload = {
 			},
 		],
 		overall: { responses: 8, p50: 2_500, p95: 3_800, p99: 3_970 },
+		buckets: [0, 5, 3, 0, 0, 0, 0],
 	},
 	projects: [
 		{

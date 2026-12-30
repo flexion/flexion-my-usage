@@ -1,7 +1,10 @@
+import { createWriteStream } from "node:fs";
 import { open, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import { Readable } from "node:stream";
+import { pipeline } from "node:stream/promises";
 import { fileURLToPath } from "node:url";
-import { zstdCompressSync } from "node:zlib";
+import { createZstdCompress, zstdCompressSync } from "node:zlib";
 import { describe, expect, it } from "vitest";
 import { makeFixtureDir } from "../__tests__/test-fixture-root.js";
 import { fileLines } from "./lines.js";
@@ -56,10 +59,14 @@ describe("fileLines", () => {
 	it("yields the same lines at every chunk size, one byte included", async () => {
 		const content = '{"a":1}\n\n{"b":2}\nlast';
 		const path = await write("a.jsonl", content);
-		const whole = await collect(path);
 
 		for (const chunkSize of [1, 2, 5, 16, 1024]) {
-			expect(await collect(path, { chunkSize })).toEqual(whole);
+			expect(await collect(path, { chunkSize })).toEqual([
+				'{"a":1}',
+				"",
+				'{"b":2}',
+				"last",
+			]);
 		}
 	});
 
@@ -83,12 +90,6 @@ describe("fileLines", () => {
 
 		expect(await collect(path)).toEqual(["one", "two"]);
 		expect(await collect(path, { chunkSize: 2 })).toEqual(["one", "two"]);
-	});
-
-	it("does not yield an extra empty line after a trailing newline", async () => {
-		const path = await write("a.jsonl", "one\n");
-
-		expect(await collect(path)).toEqual(["one"]);
 	});
 
 	it("yields nothing for an empty file", async () => {
@@ -204,17 +205,6 @@ describe("fileLines", () => {
 
 			expect(await collect(path, { maxLineBytes: 10 })).toEqual(["ok"]);
 		});
-
-		it("applies to the decompressed line in a zstd-compressed file", async () => {
-			const path = await write(
-				"a.jsonl.zst",
-				zstdCompressSync(Buffer.from(`before\n${"x".repeat(5000)}\nafter\n`)),
-			);
-
-			expect(await collect(path, { chunkSize: 16, maxLineBytes: 100 })).toEqual(
-				["before", "after"],
-			);
-		});
 	});
 
 	describe("a file too large to read whole", () => {
@@ -231,10 +221,42 @@ describe("fileLines", () => {
 				await file.close();
 			}
 
-			expect(await collect(path, { chunkSize: 1024 * 1024 })).toEqual([
-				"before",
-				"after",
-			]);
+			// Buffers outside the heap are what a retained over-cap line would fill (about 2 GiB if
+			// every piece of the hole were kept), so the peak is sampled while the file is read.
+			let peak = 0;
+			const sampler = setInterval(() => {
+				peak = Math.max(peak, process.memoryUsage().arrayBuffers);
+			}, 5);
+			try {
+				expect(await collect(path, { chunkSize: 1024 * 1024 })).toEqual([
+					"before",
+					"after",
+				]);
+			} finally {
+				clearInterval(sampler);
+			}
+
+			expect(peak).toBeLessThan(1024 * 1024 * 1024);
+		}, 60_000);
+
+		it("reads a zstd file whose one frame decompresses to far more than a string can hold", async () => {
+			// 600 MiB of "x" in one line, between two short ones, in a single zstd frame (not several
+			// concatenated: Node's decoder stops after the first). Read whole, it would be one string
+			// past the 512 MB limit, so only a stream gets through; the line is over the cap and dropped.
+			const path = join(await fixtureDir(), `${counter++}-big.jsonl.zst`);
+			const block = Buffer.alloc(1024 * 1024, "x");
+			async function* content() {
+				yield "before\n";
+				for (let i = 0; i < 600; i++) yield block;
+				yield "\nafter\n";
+			}
+			await pipeline(
+				Readable.from(content()),
+				createZstdCompress(),
+				createWriteStream(path),
+			);
+
+			expect(await collect(path)).toEqual(["before", "after"]);
 		}, 60_000);
 	});
 

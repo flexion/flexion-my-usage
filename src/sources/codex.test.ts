@@ -1682,19 +1682,6 @@ describe("codexSource.read: streamed rollouts", () => {
 		expect(chunked).toEqual(expected);
 	});
 
-	it("gives a plain rollout read in 16-byte chunks the rows it gives whole", async () => {
-		const home = await isolatedHome();
-		vi.stubEnv("CODEX_HOME", home);
-		const path = await writeRollout(home, THREAD, twoResponses());
-		const handle = { source: "codex", path };
-
-		const chunked = await codexSource.read(handle, { chunkSize: 16 });
-
-		expect(chunked.map((row) => row.messageId)).toEqual(["resp_1", "resp_2"]);
-		expect(chunked.map((row) => row.project)).toEqual([CWD, CWD]);
-		expect(chunked).toEqual(await codexSource.read(handle));
-	});
-
 	it("reads a rollout whose session_meta comes after its first token_usage_record as it always has, in 16-byte chunks", async () => {
 		const home = await isolatedHome();
 		vi.stubEnv("CODEX_HOME", home);

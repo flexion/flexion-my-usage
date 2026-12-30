@@ -765,7 +765,9 @@ describe("claudeSource.read: streamed transcripts", () => {
 	});
 
 	it("reads a multi-byte character cut by a chunk boundary", async () => {
-		const text = "é€😀".repeat(40);
+		// About 72 KB of 2-, 3- and 4-byte characters in each of three fields, so the transcript
+		// spans several 64 KiB reads and one of them ends inside a character.
+		const text = "é€😀".repeat(8000);
 		const lines = [
 			userLine(text, { timestamp: at("00:00.000") }),
 			assistantLine({
@@ -776,13 +778,11 @@ describe("claudeSource.read: streamed transcripts", () => {
 			}),
 		];
 		const path = await pathOf(lines);
-		const handle = { source: "claude", path };
 
-		const chunked = await claudeSource.read(handle, { chunkSize: 16 });
+		const rows = await claudeSource.read({ source: "claude", path });
 
-		expect(chunked).toHaveLength(1);
-		expect(chunked[0]?.project).toBe(`/work/${text}`);
-		expect(chunked).toEqual(await claudeSource.read(handle));
+		expect(rows).toHaveLength(1);
+		expect(rows[0]?.project).toBe(`/work/${text}`);
 	});
 
 	it("passes over a line longer than 64 MiB like one that is not JSON, and reads the rest", async () => {

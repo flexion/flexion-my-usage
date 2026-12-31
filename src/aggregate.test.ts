@@ -2345,6 +2345,51 @@ describe("aggregateWindow: priced tokens (myusage-gow.52)", () => {
 		]);
 	});
 
+	it("lists, per model and threshold, the buckets of the responses priced at a long-context tier, inside the model's totals, and leaves the key off a model with none", () => {
+		const got = pricedOf([
+			made("a", { input: 1, output: 2 }),
+			made("a", { input: 1000 }, { longContextThreshold: 512_000 }),
+			made(
+				"a",
+				{ input: 10, cacheRead: 20, cacheWrite: 30, cacheWrite1h: 5 },
+				{ longContextThreshold: 200_000 },
+			),
+			made(
+				"a",
+				{ input: 100, output: 50, cacheWrite: 7 },
+				{ longContextThreshold: 200_000 },
+			),
+			made(
+				"a",
+				{ input: 9999 },
+				{ longContextThreshold: 200_000, unpriced: true, notionalCost: 0 },
+			),
+			made("b", { input: 3 }),
+		]);
+		const a = got.find((g) => g.model === "a");
+		expect(a).toMatchObject({ input: 1111, output: 52, cacheRead: 20 });
+		expect(a?.tiers).toEqual([
+			{
+				threshold: 200_000,
+				input: 110,
+				output: 50,
+				reasoning: 0,
+				cacheRead: 20,
+				cacheWrite: 37,
+				cacheWrite1h: 5,
+			},
+			{
+				threshold: 512_000,
+				input: 1000,
+				output: 0,
+				reasoning: 0,
+				cacheRead: 0,
+				cacheWrite: 0,
+			},
+		]);
+		expect(got.find((g) => g.model === "b")).not.toHaveProperty("tiers");
+	});
+
 	it("sums the 1-hour part of the cache writes per model over priced responses, capped at each response's writes, and leaves it off a model with none", () => {
 		const got = pricedOf([
 			made("a", { cacheWrite: 1000, cacheWrite1h: 600 }),

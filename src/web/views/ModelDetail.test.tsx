@@ -593,6 +593,83 @@ describe("ModelDetail", () => {
 			]);
 		});
 
+		describe("long-context tiers", () => {
+			const tierCard = card("claude-opus-4-1", {
+				rates: {
+					input: 3,
+					output: 15,
+					cacheRead: 0.3,
+					cacheWrite: 3.75,
+					reasoning: null,
+					tiers: [
+						{
+							threshold: 200_000,
+							input: 6,
+							output: 22.5,
+							cacheRead: 0.6,
+							cacheWrite: 3.75,
+							cacheWrite1h: 12,
+							reasoning: null,
+						},
+						{
+							threshold: 512_000,
+							input: 12,
+							output: 30,
+							cacheRead: null,
+							cacheWrite: null,
+							reasoning: 40,
+						},
+					],
+				},
+			});
+			const tierTable = (threshold: string) =>
+				within(dialog()).getByRole("table", {
+					name: `Rates above ${threshold} tokens for claude-opus-4-1, USD per million tokens`,
+				});
+			const tierRows = (threshold: string) =>
+				[...tierTable(threshold).querySelectorAll("tbody tr")].map((tr) =>
+					[...tr.querySelectorAll("th, td")].map((cell) => cell.textContent),
+				);
+
+			it("lists each tier's rates under the base ones, with its threshold, for a model that has a tier", () => {
+				open("claude-opus-4-1", [OPUS], WINDOW, () => {}, [tierCard]);
+				expect(rateRows("claude-opus-4-1")[0]).toEqual(["Input", "$3.00"]);
+				expect(tierRows("200,000")).toEqual([
+					["Input", "$6.00"],
+					["Cache read", "$0.60"],
+					["Cache write", "$3.75"],
+					["Cache write (1 hour)", "$12.00"],
+					["Output", "$22.50"],
+					["Reasoning", "billed as output"],
+				]);
+				expect(tierRows("512,000")).toEqual([
+					["Input", "$12.00"],
+					["Cache read", "none"],
+					["Cache write", "none"],
+					["Output", "$30.00"],
+					["Reasoning", "$40.00"],
+				]);
+				const note = ratesBlock().textContent ?? "";
+				expect(note).toContain(
+					"A response whose input, cache read and cache write tokens add up to more than 200,000 is priced, all of its tokens, at",
+				);
+				// The base table comes first.
+				expect(
+					block("claude-opus-4-1").compareDocumentPosition(
+						tierTable("200,000"),
+					) & Node.DOCUMENT_POSITION_FOLLOWING,
+				).toBeTruthy();
+			});
+
+			it("shows no tier rows for a model without a tier", () => {
+				open("claude-opus-4-1", [OPUS]);
+				expect(
+					within(dialog()).queryByRole("table", { name: /^Rates above/ }),
+				).toBeNull();
+				expect(ratesBlock().textContent).not.toMatch(/more than/);
+			});
+		});
+
 		it("shows a rate that needs more places than cents as it is, never rounded to one", () => {
 			open("claude-opus-4-1", [OPUS], WINDOW, () => {}, [
 				card("claude-opus-4-1", {

@@ -70,6 +70,103 @@ describe("price overrides: the cache-write rate and 1-hour writes", () => {
 	});
 });
 
+describe("price overrides: long-context tiers", () => {
+	const table = {
+		"claude-sonnet-4-5": {
+			...(LITELLM_FIXTURE["claude-sonnet-4-5"] as Record<string, unknown>),
+			input_cost_per_token_above_200k_tokens: 6e-6,
+			output_cost_per_token_above_200k_tokens: 22.5e-6,
+			cache_read_input_token_cost_above_200k_tokens: 6e-7,
+		},
+	};
+	const run = async (overrides: unknown) => {
+		const cacheDir = await newCacheDir();
+		await writeOverrides(cacheDir, overrides);
+		const [row] = await price(
+			[usageRow({ tokens: { input: 300_000, output: M, cacheRead: M } })],
+			{ cacheDir, fetch: fakeFetch(table), warn: vi.fn() },
+		);
+		return row;
+	};
+
+	it("applies the rates an override gives at every size, in place of the table's tier for them, and keeps the table's tier for the rates it leaves out", async () => {
+		const row = await run({ [SONNET_KEY]: { input: 1, cacheRead: 0.1 } });
+		// input 1 and cache read 0.1 at 300,000+ input side; output stays the tier's 22.5
+		expect(row?.notionalCost).toBeCloseTo(0.3 + 22.5 + 0.1, 9);
+		expect(row?.rateCard).toMatchObject({
+			rates: {
+				input: 1,
+				cacheRead: 0.1,
+				tiers: [{ threshold: 200_000, input: 1, output: 22.5, cacheRead: 0.1 }],
+			},
+			tableKey: "claude-sonnet-4-5",
+		});
+	});
+
+	it("drops the table's tier 1-hour cache-write rate when the override gives a cacheWrite", async () => {
+		const withTier1h = {
+			"claude-sonnet-4-5": {
+				...(table["claude-sonnet-4-5"] as Record<string, unknown>),
+				cache_creation_input_token_cost_above_1hr_above_200k_tokens: 12e-6,
+			},
+		};
+		const cacheDir = await newCacheDir();
+		await writeOverrides(cacheDir, { [SONNET_KEY]: { cacheWrite: 0.5 } });
+		const [row] = await price(
+			[usageRow({ tokens: { cacheWrite: 300_000, cacheWrite1h: 100_000 } })],
+			{ cacheDir, fetch: fakeFetch(withTier1h), warn: vi.fn() },
+		);
+		// All 300,000 writes at the override's 0.5 per million, not 100,000 of them at 12.
+		expect(row?.notionalCost).toBeCloseTo(0.15, 9);
+		for (const tier of row?.rateCard.rates?.tiers ?? []) {
+			expect(tier).not.toHaveProperty("cacheWrite1h");
+		}
+	});
+
+	it("names the table key when only a tier, and no base rate, is still the table's", async () => {
+		const tierOnly = {
+			"claude-sonnet-4-5": {
+				litellm_provider: "anthropic",
+				mode: "chat",
+				input_cost_per_token: 3e-6,
+				output_cost_per_token: 15e-6,
+				cache_read_input_token_cost_above_200k_tokens: 6e-7,
+			},
+		};
+		const cacheDir = await newCacheDir();
+		await writeOverrides(cacheDir, { [SONNET_KEY]: { input: 1, output: 2 } });
+		const [row] = await price([usageRow({ tokens: { input: 1 } })], {
+			cacheDir,
+			fetch: fakeFetch(tierOnly),
+			warn: vi.fn(),
+		});
+		expect(row?.rateCard.tableKey).toBe("claude-sonnet-4-5");
+	});
+
+	it("leaves no tier, and no table key, when the override gives every rate the tier had", async () => {
+		const row = await run({
+			[SONNET_KEY]: { input: 1, output: 2, cacheRead: 0.1, cacheWrite: 0.5 },
+		});
+		expect(row?.notionalCost).toBeCloseTo(0.3 + 2 + 0.1, 9);
+		expect(row?.rateCard.rates).not.toHaveProperty("tiers");
+		expect(row?.rateCard.tableKey).toBeNull();
+		expect(row?.longContextThreshold).toBeUndefined();
+	});
+
+	it("gives a model the table lacks no tier, so its rates apply at every size", async () => {
+		const cacheDir = await newCacheDir();
+		await writeOverrides(cacheDir, {
+			"anthropic/no-such-model": { input: 1, output: 2 },
+		});
+		const [own] = await price(
+			[usageRow({ model: "no-such-model", tokens: { input: 300_000 } })],
+			{ cacheDir, fetch: failingFetch(), warn: vi.fn() },
+		);
+		expect(own?.notionalCost).toBeCloseTo(0.3, 9);
+		expect(own?.rateCard.rates).not.toHaveProperty("tiers");
+	});
+});
+
 describe("price overrides: precedence", () => {
 	it("an override wins over the table for every rate it gives, and the row is marked", async () => {
 		const { priced, warn } = await priceWithOverrides(

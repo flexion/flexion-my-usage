@@ -10,6 +10,7 @@ import {
 	useTempCacheDirs,
 } from "./pricing.fixtures.js";
 import { createPricer, price } from "./pricing.js";
+import type { NormalizedUsageRow } from "./sources/types.js";
 
 const newCacheDir = useTempCacheDirs();
 
@@ -94,6 +95,177 @@ describe("price: 1-hour cache writes", () => {
 		expect(with1h?.rateCard.rates?.cacheWrite).toBe(3.75);
 		expect(with1h?.rateCard.rates?.cacheWrite1h).toBe(6);
 		expect(without?.rateCard.rates).not.toHaveProperty("cacheWrite1h");
+	});
+});
+
+/** An entry with 200k and 512k tiers: rates in USD per token, each tier one step dearer. */
+function tiered(
+	tiers: Record<string, unknown> = {},
+): Record<string, Record<string, unknown>> {
+	return {
+		"claude-sonnet-4-5": {
+			litellm_provider: "anthropic",
+			mode: "chat",
+			input_cost_per_token: 3e-6,
+			output_cost_per_token: 15e-6,
+			cache_read_input_token_cost: 3e-7,
+			cache_creation_input_token_cost: 3.75e-6,
+			input_cost_per_token_above_200k_tokens: 6e-6,
+			output_cost_per_token_above_200k_tokens: 22.5e-6,
+			cache_read_input_token_cost_above_200k_tokens: 6e-7,
+			...tiers,
+		},
+	};
+}
+
+describe("price: long-context tiers", () => {
+	const row = (tokens: Partial<NormalizedUsageRow["tokens"]>) =>
+		usageRow({ tokens });
+
+	it("prices an input side of exactly 200,000 tokens at the base rates and 200,001 at the tier's", async () => {
+		const [at, over] = await priceWith(
+			[
+				row({ input: 200_000, output: 1_000 }),
+				row({ input: 200_001, output: 1_000 }),
+			],
+			tiered(),
+		);
+		expect(at?.notionalCost).toBeCloseTo(200_000 * 3e-6 + 1_000 * 15e-6, 9);
+		expect(at?.longContextThreshold).toBeUndefined();
+		expect(over?.notionalCost).toBeCloseTo(200_001 * 6e-6 + 1_000 * 22.5e-6, 9);
+		expect(over?.longContextThreshold).toBe(200_000);
+	});
+
+	it("counts input, cache read and cache write toward the threshold: 10,000 input and 250,000 cache read cost 0.2325 USD with 1,000 output, not 0.12", async () => {
+		const [long] = await priceWith(
+			[row({ input: 10_000, cacheRead: 250_000, output: 1_000 })],
+			tiered(),
+		);
+		expect(long?.notionalCost).toBeCloseTo(0.06 + 0.15 + 0.0225, 9);
+		const [writes] = await priceWith(
+			[row({ cacheWrite: 200_001 })],
+			tiered({ cache_creation_input_token_cost_above_200k_tokens: 7.5e-6 }),
+		);
+		expect(writes?.notionalCost).toBeCloseTo(200_001 * 7.5e-6, 9);
+	});
+
+	it("counts a non-finite or negative bucket as zero toward the threshold", async () => {
+		const [infinite, negative] = await priceWith(
+			[
+				row({
+					input: 150_000,
+					cacheRead: Number.POSITIVE_INFINITY,
+					output: 1_000,
+				}),
+				row({ input: 250_000, cacheWrite: -100_000 }),
+			],
+			tiered(),
+		);
+		// The infinite cache read counts as zero: 150,000 is not above 200,000, so base rates.
+		expect(infinite?.notionalCost).toBeCloseTo(0.45 + 0.015, 9);
+		expect(infinite?.longContextThreshold).toBeUndefined();
+		// The negative cache write counts as zero: 250,000 is above 200,000, so the tier's.
+		expect(negative?.notionalCost).toBeCloseTo(1.5, 9);
+		expect(negative?.longContextThreshold).toBe(200_000);
+	});
+
+	it("does not count output toward the threshold: 150,000 input and 100,000 output cost 1.95 USD", async () => {
+		const [short] = await priceWith(
+			[row({ input: 150_000, output: 100_000 })],
+			tiered(),
+		);
+		expect(short?.notionalCost).toBeCloseTo(0.45 + 1.5, 9);
+		expect(short?.longContextThreshold).toBeUndefined();
+	});
+
+	it("falls back to the base rate for a bucket the tier lacks", async () => {
+		const [cached] = await priceWith(
+			[row({ input: 1_000, cacheWrite: 300_000 })],
+			tiered(),
+		);
+		// The tier gives no cache-write rate: 3.75e-6 stays.
+		expect(cached?.notionalCost).toBeCloseTo(
+			1_000 * 6e-6 + 300_000 * 3.75e-6,
+			9,
+		);
+	});
+
+	it("applies the largest tier a response exceeds when an entry has two", async () => {
+		const table = tiered({
+			input_cost_per_token_above_512k_tokens: 12e-6,
+		});
+		const [mid, big] = await priceWith(
+			[row({ input: 300_000 }), row({ input: 600_000 })],
+			table,
+		);
+		expect(mid?.notionalCost).toBeCloseTo(300_000 * 6e-6, 9);
+		expect(big?.notionalCost).toBeCloseTo(600_000 * 12e-6, 9);
+		expect(big?.longContextThreshold).toBe(512_000);
+	});
+
+	it("prices the 1-hour cache writes at the tier's 1-hour rate, and at the base 1-hour rate when the tier has none", async () => {
+		const table = tiered({
+			cache_creation_input_token_cost_above_1hr: 6e-6,
+			cache_creation_input_token_cost_above_200k_tokens: 7.5e-6,
+			cache_creation_input_token_cost_above_1hr_above_200k_tokens: 12e-6,
+		});
+		const writes = { cacheWrite: 300_000, cacheWrite1h: 100_000 };
+		const [tierRate] = await priceWith([row(writes)], table);
+		// 200,000 x 7.5e-6 + 100,000 x 12e-6
+		expect(tierRate?.notionalCost).toBeCloseTo(1.5 + 1.2, 9);
+		delete (table["claude-sonnet-4-5"] as Record<string, unknown>)
+			.cache_creation_input_token_cost_above_1hr_above_200k_tokens;
+		const [baseRate] = await priceWith([row(writes)], table);
+		// 200,000 x 7.5e-6 + 100,000 x 6e-6
+		expect(baseRate?.notionalCost).toBeCloseTo(1.5 + 0.6, 9);
+	});
+
+	it("bills reasoning tokens at the base reasoning rate when the entry has one, and at the tier's output rate otherwise", async () => {
+		const tokens = { input: 250_000, reasoning: 1_000 };
+		const [own] = await priceWith(
+			[row(tokens)],
+			tiered({ output_cost_per_reasoning_token: 2e-5 }),
+		);
+		expect(own?.notionalCost).toBeCloseTo(250_000 * 6e-6 + 1_000 * 2e-5, 9);
+		const [asOutput] = await priceWith([row(tokens)], tiered());
+		expect(asOutput?.notionalCost).toBeCloseTo(
+			250_000 * 6e-6 + 1_000 * 22.5e-6,
+			9,
+		);
+	});
+
+	it("leaves a long response unpriced when the base entry has no rate for a bucket it uses", async () => {
+		const table = tiered();
+		delete (table["claude-sonnet-4-5"] as Record<string, unknown>)
+			.cache_creation_input_token_cost;
+		const [unpriced] = await priceWith([row({ cacheWrite: 300_000 })], table);
+		expect(unpriced?.unpriced).toBe(true);
+		expect(unpriced?.longContextThreshold).toBeUndefined();
+	});
+
+	it("prices an entry with no tier keys as before, whatever the size", async () => {
+		const [huge] = await priceWith(
+			[row({ input: 5_000_000 })],
+			LITELLM_FIXTURE,
+		);
+		expect(huge?.notionalCost).toBeCloseTo(15, 9);
+		expect(huge?.longContextThreshold).toBeUndefined();
+		expect(huge?.rateCard.rates).not.toHaveProperty("tiers");
+	});
+
+	it("puts each tier on the rate card in USD per million tokens, with the base rate where the tier has none", async () => {
+		const [priced] = await priceWith([row({ input: 1 })], tiered());
+		expect(priced?.rateCard.rates?.tiers).toEqual([
+			{
+				threshold: 200_000,
+				input: 6,
+				output: 22.5,
+				cacheRead: 0.6,
+				cacheWrite: 3.75,
+				reasoning: null,
+			},
+		]);
+		expect(priced?.rateCard.rates?.input).toBe(3);
 	});
 });
 
@@ -591,6 +763,27 @@ describe("price: first-party fallback for providers without a rule", () => {
 		expect(row?.priceLabel).toBe(LABEL);
 	});
 
+	it("prices the row when first-party keys list the same tier rates in a different key order", async () => {
+		const table = {
+			...LITELLM_FIXTURE,
+			"gpt-5": {
+				...LITELLM_FIXTURE["gpt-5"],
+				input_cost_per_token_above_272k_tokens: 2.5e-6,
+				output_cost_per_token_above_272k_tokens: 2e-5,
+			},
+			"xai/gpt-5": {
+				...LITELLM_FIXTURE["gpt-5"],
+				litellm_provider: "xai",
+				output_cost_per_token_above_272k_tokens: 2e-5,
+				input_cost_per_token_above_272k_tokens: 2.5e-6,
+			},
+		};
+		const [row] = await priceWith([gpt5Row()], table);
+		// One million input tokens is above 272k: the tier's 2.5e-6 applies, not the base 1.25e-6.
+		expect(row?.notionalCost).toBeCloseTo(2.5, 9);
+		expect(row?.priceLabel).toBe(LABEL);
+	});
+
 	it.each<[string, Record<string, unknown>]>([
 		["input", { input_cost_per_token: 2e-6 }],
 		// The reasoning rate is held equal to the other key's, so only output differs.
@@ -605,6 +798,7 @@ describe("price: first-party fallback for providers without a rule", () => {
 		["cache write", { cache_creation_input_token_cost: 1.5e-6 }],
 		// The other key lists a 1-hour write rate and the real OpenAI entry lists none.
 		["1-hour cache write", { cache_creation_input_token_cost_above_1hr: 2e-6 }],
+		["long-context", { input_cost_per_token_above_200k_tokens: 2e-6 }],
 		["reasoning", { output_cost_per_reasoning_token: 2e-5 }],
 	])(
 		"leaves the row unpriced when first-party keys differ in the %s rate",

@@ -2146,6 +2146,7 @@ describe("aggregateBreakdown", () => {
 			pricedRow({
 				model: "known",
 				unpriced: false,
+				toolsReported: true,
 				tokens: { input: 10 },
 				notionalCost: 0,
 			}),

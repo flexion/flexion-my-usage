@@ -20,6 +20,7 @@ describe("parseWindow", () => {
 		["30d", "30d"],
 		["90d", "90d"],
 		["mtd", "mtd"],
+		["last-month", "last-month"],
 	])("%s is a real window", (value, expected) => {
 		expect(parseWindow(value)).toBe(expected);
 	});
@@ -82,6 +83,18 @@ describe("windowDayCount", () => {
 		// 23:55 on 31 January in New York is already 1 February in UTC.
 		expect(windowDayCount("mtd", new Date(2026, 0, 31, 23, 55))).toBe(31);
 	});
+
+	it("last month counts every day of the previous calendar month, whatever day it is now", () => {
+		// 31 March: stepping the month back with setMonth would land in March again.
+		expect(windowDayCount("last-month", new Date(2026, 2, 31, 12))).toBe(28);
+		expect(windowDayCount("last-month", new Date(2028, 2, 31, 12))).toBe(29);
+		expect(windowDayCount("last-month", new Date(2027, 0, 15, 12))).toBe(31);
+		expect(windowDayCount("last-month", new Date(2026, 4, 1, 0, 5))).toBe(30);
+		// 23:55 on 31 March in New York is already 1 April in UTC.
+		expect(windowDayCount("last-month", new Date(2026, 2, 31, 23, 55))).toBe(
+			28,
+		);
+	});
 });
 
 describe("selectionFromSearch: the fixed windows", () => {
@@ -93,6 +106,7 @@ describe("selectionFromSearch: the fixed windows", () => {
 		expect(read("?window=today")).toEqual(chose("today"));
 		expect(read("?window=7d")).toEqual(chose("7d"));
 		expect(read("?a=1&window=mtd&b=2")).toEqual(chose("mtd"));
+		expect(read("?window=last-month")).toEqual(chose("last-month"));
 	});
 
 	it("falls back to the default when it is missing or invalid", () => {
@@ -120,6 +134,7 @@ describe("windowSearch", () => {
 		expect(windowSearch("", "7d")).toBe("?window=7d");
 		expect(windowSearch("?a=1", "90d")).toBe("?a=1&window=90d");
 		expect(windowSearch("?window=7d&a=1", "mtd")).toBe("?window=mtd&a=1");
+		expect(windowSearch("?a=1", "last-month")).toBe("?a=1&window=last-month");
 	});
 
 	it("drops the parameter for the default window, so the URL stays clean", () => {
@@ -315,6 +330,26 @@ describe("custom date ranges", () => {
 			expect(windowSpan("mtd", now)).toEqual({ dayCount: 15, end: now });
 		});
 
+		it.each([
+			["2026-03-31", [2026, 2, 28], 28],
+			["2028-03-31", [2028, 2, 29], 29],
+			["2027-01-15", [2026, 12, 31], 31],
+			["2026-03-01", [2026, 2, 28], 28],
+		])(
+			"is the previous calendar month from %s, ending at noon on its last day",
+			(today, last, dayCount) => {
+				const [y, m, d] = today.split("-").map(Number) as [
+					number,
+					number,
+					number,
+				];
+				const span = windowSpan("last-month", new Date(y, m - 1, d, 20));
+				expect(span.dayCount).toBe(dayCount);
+				expect(dayOf(span.end)).toEqual(last);
+				expect(span.end.getHours()).toBe(12);
+			},
+		);
+
 		it("is a custom range's days, ending on its last day", () => {
 			const span = windowSpan(
 				{ from: "2026-03-04", to: "2026-03-10" },
@@ -443,6 +478,7 @@ describe("custom date ranges", () => {
 			expect(selectionLabel("today")).toBe("Today");
 			expect(selectionLabel("7d")).toBe("Last 7 days");
 			expect(selectionLabel("mtd")).toBe("Month to date");
+			expect(selectionLabel("last-month")).toBe("Last month");
 			expect(selectionLabel({ from: "2026-03-01", to: "2026-03-10" })).toBe(
 				"2026-03-01 to 2026-03-10",
 			);

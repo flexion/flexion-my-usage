@@ -1582,6 +1582,7 @@ const COSTS: Record<UsageWindow, number> = {
 	"30d": 30,
 	"90d": 90,
 	mtd: 15,
+	"last-month": 31,
 };
 
 /** What a window's payload costs: its own figure, and $11 for any custom range. */
@@ -1620,7 +1621,7 @@ function pressed(name: string): string | null {
 }
 
 describe("App: the time-window picker", () => {
-	it("offers Today, 7, 30 and 90 days, month to date and a custom range, with the default (30 days) selected", async () => {
+	it("offers Today, 7, 30 and 90 days, month to date, last month and a custom range, with the default (30 days) selected", async () => {
 		const { requested, load } = recordingLoad();
 		render(<App loadDay={neverLoadDay} save={noSave} load={load} />);
 		const group = screen.getByRole("group", { name: "Time window" });
@@ -1634,6 +1635,7 @@ describe("App: the time-window picker", () => {
 			"30 days",
 			"90 days",
 			"Month to date",
+			"Last month",
 			"Custom",
 		]);
 		expect(pressed("30 days")).toBe("true");
@@ -1732,6 +1734,39 @@ describe("App: the time-window picker", () => {
 		const chart = screen.getByRole("region", { name: "Daily Cost" });
 		expect(chart.textContent).toContain("Month to date");
 		expect(chart.textContent).not.toMatch(/Last \d+ days/);
+	});
+
+	it("starts on last month when the URL says so, and labels it as such", async () => {
+		window.history.replaceState(null, "", "/?window=last-month");
+		const { requested, load } = recordingLoad();
+		render(<App loadDay={neverLoadDay} save={noSave} load={load} />);
+		const cost = await screen.findByRole("region", { name: "Notional Cost" });
+		expect(requested).toEqual(["last-month"]);
+		expect(pressed("Last month")).toBe("true");
+		expect(pressed("30 days")).toBe("false");
+		expect(cost.textContent).toContain("Last month");
+		const chart = screen.getByRole("region", { name: "Daily Cost" });
+		expect(chart.textContent).toContain("Last month");
+		expect(chart.textContent).not.toMatch(/Last \d+ days/);
+	});
+
+	it("choosing Last month asks for it and puts it in the address, where a reload finds it", async () => {
+		const first = recordingLoad();
+		const view = render(
+			<App loadDay={neverLoadDay} save={noSave} load={first.load} />,
+		);
+		await screen.findByRole("region", { name: "Notional Cost" });
+		fireEvent.click(screen.getByRole("button", { name: "Last month" }));
+		await kpiCost("$31.00");
+		expect(first.requested).toEqual(["30d", "last-month"]);
+		expect(window.location.search).toBe("?window=last-month");
+		view.unmount();
+
+		const reloaded = recordingLoad();
+		render(<App loadDay={neverLoadDay} save={noSave} load={reloaded.load} />);
+		await kpiCost("$31.00");
+		expect(reloaded.requested).toEqual(["last-month"]);
+		expect(pressed("Last month")).toBe("true");
 	});
 
 	it("an unknown window in the URL falls back to the default", async () => {
@@ -3600,6 +3635,24 @@ describe("App: the month-to-date projection (myusage-gow.31)", () => {
 		fireEvent.click(screen.getByRole("button", { name: "30 days" }));
 		await kpiCost("$30.00");
 		expect(projectionLine()).toBeNull();
+	});
+
+	it("shows no line for Last month, a finished month with nothing left to project", async () => {
+		window.history.replaceState(null, "", "/?window=last-month");
+		render(
+			<App
+				loadDay={neverLoadDay}
+				save={noSave}
+				load={async (window) =>
+					withDays(payloadFor(window, 0), monthDays(2026, 8, evenCosts(31, 10)))
+				}
+				now={today}
+			/>,
+		);
+		await kpiCost("$310.00");
+		expect(pressed("Last month")).toBe("true");
+		expect(projectionLine()).toBeNull();
+		expect(screen.queryByText(/so far/)).toBeNull();
 	});
 
 	it("follows the source: one source picked shows that source's figures, outside the live announcer", async () => {

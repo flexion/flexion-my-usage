@@ -38,6 +38,7 @@ import { localDay } from "./lib/dailyAverage";
 import { errorText } from "./lib/errorText";
 import { formatInt } from "./lib/formatters";
 import { type PollEnv, startPolling } from "./lib/livePolling";
+import { unreachableText } from "./lib/liveStatus";
 import { modelLabeler, rankModels } from "./lib/modelStacks";
 import { PAGE_TITLE, pageTitle } from "./lib/pageTitle";
 import { monthProjection } from "./lib/projection";
@@ -436,6 +437,8 @@ const NO_RANGE: DateRange = { from: "", to: "" };
 
 /** The baseline before any payload has loaded; a check never runs while it is still the one held. */
 const NO_READING: UsageVersion = { newest: {}, skipped: 0, total: 0 };
+/** No failed checks in a row (myusage-gow.87). */
+const NO_MISSES = { count: 0, since: 0 };
 
 /** One day's individual responses, for one source (null: all of them). */
 type LoadDay = (day: string, source: string | null) => Promise<DayResponses>;
@@ -508,6 +511,9 @@ export function App({
 	const loadedDay = useRef(0);
 	const [loadedAt, setLoadedAt] = useState(0);
 	const [checkedAt, setCheckedAt] = useState(0);
+	// The checks that failed in a row since one last worked, and when the first of them ran
+	// (myusage-gow.87): two or more and the line under the title says the server can't be reached.
+	const [misses, setMisses] = useState(NO_MISSES);
 	useEffect(() => {
 		// A range that can't be shown is explained beside its fields; there is nothing to ask for.
 		if (problem !== null) {
@@ -530,6 +536,7 @@ export function App({
 				const stamp = now().getTime();
 				setLoadedAt(stamp);
 				setCheckedAt(stamp);
+				setMisses(NO_MISSES);
 				setSources(payload.sources);
 				setState(readyState(payload, selection, requestedSource));
 			},
@@ -551,6 +558,7 @@ export function App({
 		};
 	}, [load, selection, problem, requestedSource, now]);
 	const ready = state.status === "ready";
+	const unreachable = unreachableText(misses.count, misses.since);
 	// The tab's title says what is on show (myusage-gow.84): the cost, window and source of the
 	// answer, so a pinned tab shows the latest answer (live polling pauses while the tab is hidden, so
 	// the title catches up once the tab is shown again), and the page's name otherwise.
@@ -567,20 +575,22 @@ export function App({
 		const { env, loadVersion } = live;
 		let active = true;
 		let checking = false;
-		const refresh = async (): Promise<void> => {
+		// Whether the check worked, failed, or was dropped (the tab was hidden or the page went while
+		// it was in flight: nobody is looking, so it counts for neither).
+		const refresh = async (): Promise<"worked" | "failed" | "dropped"> => {
 			try {
 				const version = await loadVersion();
-				// The tab was hidden, or the page went, while this was in flight: nobody is looking.
-				if (!active || env.hidden()) return;
+				if (!active || env.hidden()) return "dropped";
 				// A fixed window ends today, so a new day changes it though no usage landed; a custom
 				// range has fixed days. A refetch that fails leaves loadedDay alone, so the next
 				// check still sees the day change.
 				const day = dayKey(now());
 				const dayMoved =
 					typeof selection === "string" && loadedDay.current !== day;
-				if (!dayMoved && !versionChanged(known.current, version)) return;
+				if (!dayMoved && !versionChanged(known.current, version))
+					return "worked";
 				const payload = await load(selection, requestedSource);
-				if (!active) return;
+				if (!active) return "dropped";
 				known.current = payload.reading;
 				loadedDay.current = day;
 				const stamp = now().getTime();
@@ -588,18 +598,28 @@ export function App({
 				setCheckedAt(stamp);
 				setSources(payload.sources);
 				setState(readyState(payload, selection, requestedSource));
+				return "worked";
 			} catch {
-				// A check or refetch that fails is quiet: the page keeps what it shows and the next
-				// minute asks again. A server that is gone shows up when the reader reloads.
+				// A check or refetch that fails keeps what the page shows and the next minute asks
+				// again; it is the count of them in a row that the page speaks up about.
+				return env.hidden() ? "dropped" : "failed";
 			}
 		};
 		// One check at a time: a resume right after a tick must not refetch twice.
 		const check = () => {
 			if (checking) return;
 			checking = true;
-			void refresh().finally(() => {
+			void refresh().then((outcome) => {
 				checking = false;
-				if (active) setCheckedAt(now().getTime());
+				if (!active) return;
+				const stamp = now().getTime();
+				setCheckedAt(stamp);
+				if (outcome === "worked") setMisses(NO_MISSES);
+				if (outcome === "failed")
+					setMisses((was) => ({
+						count: was.count + 1,
+						since: was.count === 0 ? stamp : was.since,
+					}));
 			});
 		};
 		const stop = startPolling(env, check);
@@ -650,7 +670,11 @@ export function App({
 								color: "var(--color-text-subtle)",
 							}}
 						>
-							{updatedText(checkedAt - loadedAt)}
+							{/* Only the notice is announced: the age changes every minute and is
+							    not live. The region is always mounted, so a screen reader sees it
+							    fill. */}
+							<span role="status">{unreachable}</span>
+							{unreachable === null && updatedText(checkedAt - loadedAt)}
 						</p>
 					)}
 				</div>

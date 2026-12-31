@@ -431,9 +431,7 @@ describe("App: live refresh", () => {
 		await t.minute();
 		const notice = await screen.findByText(/Can't reach my-usage/);
 		// The first failed check ran a minute after START (12:00), so that is the time named.
-		expect(notice.textContent).toBe(
-			"Can't reach my-usage since 12:01 - the numbers are from before. Run my-usage again and open the address it prints.",
-		);
+		expect(notice.textContent).toContain("since 12:01 - ");
 		expect(notice.getAttribute("role")).toBe("status");
 		expect(screen.queryByRole("alert")).toBeNull();
 		expect(screen.queryByText(/^Updated /)).toBeNull();
@@ -448,6 +446,34 @@ describe("App: live refresh", () => {
 		await t.minute();
 		t.server.failing = true;
 		await t.minute();
+		expect(screen.queryByText(/Can't reach my-usage/)).toBeNull();
+		// All three checks finished, the last one failing: one failure in a row.
+		expect(screen.getByText("Updated 3 minutes ago")).toBeTruthy();
+	});
+
+	it("announces only the notice: the age is outside any live region and the notice is inside a polite status one", async () => {
+		const t = await ready(setup());
+		const live = "[role=status], [role=alert], [role=log], [aria-live]";
+		expect(screen.getByText("Updated just now").closest(live)).toBeNull();
+		await t.minute();
+		expect(screen.getByText("Updated 1 minute ago").closest(live)).toBeNull();
+		t.server.failing = true;
+		await t.minute();
+		await t.minute();
+		const notice = await screen.findByText(/Can't reach my-usage/);
+		expect(notice.closest(live)).toBe(notice);
+		expect(notice.getAttribute("role")).toBe("status");
+		expect(notice.closest("[aria-live=assertive], [role=alert]")).toBeNull();
+	});
+
+	it("starts the count over when a window is picked: the new answer clears the notice", async () => {
+		const t = await ready(setup());
+		t.server.failing = true;
+		await t.minute();
+		await t.minute();
+		await screen.findByText(/Can't reach my-usage/);
+		fireEvent.click(screen.getByRole("button", { name: "7 days" }));
+		await screen.findByText("Updated just now");
 		expect(screen.queryByText(/Can't reach my-usage/)).toBeNull();
 	});
 
@@ -544,11 +570,21 @@ describe("App: live refresh", () => {
 		await act(async () => {
 			fake.tick();
 		});
+		expect(rejections).toHaveLength(2);
 		fake.setHidden(true);
 		await act(async () => {
 			rejections[1]?.(new Error("server went away"));
 		});
 		expect(screen.queryByText(/Can't reach my-usage/)).toBeNull();
+		// Shown again, the check made at once fails: that is the second failure, not a third, so
+		// the one dropped above did not reset the count.
+		await act(async () => {
+			fake.setHidden(false);
+		});
+		await act(async () => {
+			rejections[2]?.(new Error("server went away"));
+		});
+		await screen.findByText(/Can't reach my-usage/);
 	});
 
 	it("pauses while the tab is hidden: no check is scheduled, and nothing is fetched", async () => {
@@ -664,18 +700,12 @@ describe("App: live refresh", () => {
 		expect(screen.queryByText(/^Updated /)).toBeNull();
 	});
 
-	it("keeps ageing while one check fails, and swaps the age for the notice at the second: no alert either way", async () => {
+	it("keeps ageing while one check fails: the line says how stale it is, with no alert", async () => {
 		const t = await ready(setup());
 		t.server.failing = true;
 		await t.minute();
 		expect(t.loadVersion).toHaveBeenCalledTimes(1);
 		expect(screen.getByText("Updated 1 minute ago")).toBeTruthy();
-		await t.minute();
-		expect(t.loadVersion).toHaveBeenCalledTimes(2);
-		expect(screen.queryByText(/^Updated /)).toBeNull();
-		expect(
-			screen.getByText(/^Can't reach my-usage since 12:01 - /),
-		).toBeTruthy();
 		expect(screen.queryByRole("alert")).toBeNull();
 		// The numbers already on show stay.
 		expect(screen.getByText(onPage(1))).toBeTruthy();

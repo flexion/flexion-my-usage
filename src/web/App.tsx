@@ -556,6 +556,7 @@ export function App({
 		};
 	}, [load, selection, problem, requestedSource, now]);
 	const ready = state.status === "ready";
+	const unreachable = unreachableText(misses.count, misses.since);
 	// The tab's title says what is on show (myusage-gow.84): the cost, window and source of the
 	// answer, so a pinned tab shows the latest answer (live polling pauses while the tab is hidden, so
 	// the title catches up once the tab is shown again), and the page's name otherwise.
@@ -599,7 +600,7 @@ export function App({
 			} catch {
 				// A check or refetch that fails keeps what the page shows and the next minute asks
 				// again; it is the count of them in a row that the page speaks up about.
-				return active && !env.hidden() ? "failed" : "dropped";
+				return env.hidden() ? "dropped" : "failed";
 			}
 		};
 		// One check at a time: a resume right after a tick must not refetch twice.
@@ -661,15 +662,17 @@ export function App({
 					</p>
 					{live !== undefined && ready && (
 						<p
-							role="status"
 							style={{
 								margin: "0.25rem 0 0",
 								fontSize: "0.8125rem",
 								color: "var(--color-text-subtle)",
 							}}
 						>
-							{unreachableText(misses.count, misses.since) ??
-								updatedText(checkedAt - loadedAt)}
+							{/* Only the notice is announced: the age changes every minute and is
+							    not live. The region is always mounted, so a screen reader sees it
+							    fill. */}
+							<span role="status">{unreachable}</span>
+							{unreachable === null && updatedText(checkedAt - loadedAt)}
 						</p>
 					)}
 				</div>

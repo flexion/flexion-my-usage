@@ -2,8 +2,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { SessionTotals } from "../../usage-payload";
 import {
 	formatStart,
-	sessionButtonNames,
 	nextSessionSort,
+	sessionButtonNames,
 	sessionKey,
 	sessionModelRows,
 	sortSessions,

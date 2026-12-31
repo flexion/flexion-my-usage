@@ -22,6 +22,33 @@ export function formatStart(iso: string): string {
 	return `${start.getFullYear()}-${pad(start.getMonth() + 1)}-${pad(start.getDate())} ${pad(start.getHours())}:${pad(start.getMinutes())}`;
 }
 
+/**
+ * The accessible name of each session's open button, by `sessionKey`: "<start>, <source>, <project
+ * label>, show session details". The visible text is the start alone, which two sessions of one
+ * minute share, so a name that two rows in `sessions` would share gets the first 8 characters of
+ * the session's id before "show session details". A name that is already unique carries no id.
+ */
+export function sessionButtonNames(
+	sessions: readonly SessionTotals[],
+): Map<string, string> {
+	const heads = sessions.map(
+		(session) =>
+			`${formatStart(session.start)}, ${sourceLabel(session.source)}, ${projectLabel(session.project)}`,
+	);
+	const uses = new Map<string, number>();
+	for (const head of heads) uses.set(head, (uses.get(head) ?? 0) + 1);
+	const names = new Map<string, string>();
+	sessions.forEach((session, i) => {
+		const head = heads[i] as string;
+		const id =
+			(uses.get(head) as number) > 1
+				? `, ${session.sessionId.slice(0, 8)}`
+				: "";
+		names.set(sessionKey(session), `${head}${id}, show session details`);
+	});
+	return names;
+}
+
 /** The session's models as table rows, in the payload's order (costliest first). */
 export function sessionModelRows(session: SessionTotals): ModelRow[] {
 	return session.models.map((totals) => ({ ...totals, key: modelKey(totals) }));

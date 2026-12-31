@@ -306,20 +306,25 @@ describe("App", () => {
 		expect(screen.queryByRole("status")).toBeNull();
 	});
 
-	it("says in the Sessions note how many sessions the payload says the window had, beside the ones listed", async () => {
+	it("says in the Sessions note how many sessions the payload says the window had, beside the ten it lists", async () => {
+		const listed = Array.from({ length: 10 }, (_, i) => ({
+			...(PAYLOAD.sessions[0] as SessionTotals),
+			sessionId: `ses_${i}`,
+		}));
 		render(
 			<App
 				loadDay={neverLoadDay}
 				save={noSave}
-				load={async () => ({ ...PAYLOAD, sessionCount: 1_143 })}
+				load={async () => ({
+					...PAYLOAD,
+					sessions: listed,
+					sessionCount: 1_143,
+				})}
 			/>,
 		);
 		const sessions = await screen.findByRole("region", { name: "Sessions" });
 		expect(sessions.textContent).toContain(
-			"the 1 costliest of 1,143 sessions, counting only the responses inside the window",
-		);
-		expect(sessions.textContent).toContain(
-			"A sort reorders only the 1 listed.",
+			"the 10 costliest of 1,143 sessions, counting only the responses inside the window",
 		);
 	});
 

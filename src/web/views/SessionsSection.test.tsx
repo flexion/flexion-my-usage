@@ -174,11 +174,12 @@ describe("SessionsSection", () => {
 		);
 	});
 
-	it("says there is nothing to show when the window has no sessions", () => {
-		renderSection([]);
+	it("says there is nothing to show when the window has no sessions, and nothing more: only the heading and that one line", () => {
+		renderSection([], 0);
 		expect(screen.queryByRole("table")).toBeNull();
-		expect(section().textContent).toContain(
-			"No usage recorded in this window.",
+		expect(section().querySelectorAll("p")).toHaveLength(1);
+		expect(section().textContent).toBe(
+			"SessionsNo usage recorded in this window.",
 		);
 	});
 
@@ -203,7 +204,9 @@ describe("SessionsSection", () => {
 
 		it("says a sort reorders only the ten listed when the table is cut", () => {
 			renderSection(many(10), 14);
-			expect(note()).toContain("A sort reorders only the 10 listed.");
+			expect(note()).toContain(
+				"inside the window. A sort reorders only the 10 listed. Click a row",
+			);
 		});
 
 		it("says all of them, and nothing about a sort, when the window had no more than the ten", () => {
@@ -213,6 +216,7 @@ describe("SessionsSection", () => {
 			);
 			expect(note()).not.toContain("costliest of");
 			expect(note()).not.toContain("reorders");
+			expect(note()).toContain("inside the window. Click a row");
 			cleanup();
 			renderSection(many(10), 10);
 			expect(note()).toContain("Last 30 days: all 10 sessions, counting");
@@ -227,15 +231,6 @@ describe("SessionsSection", () => {
 		it("prints the count with thousands separators", () => {
 			renderSection(many(10), 1_234);
 			expect(note()).toContain("the 10 costliest of 1,234 sessions");
-		});
-
-		it("adds nothing to the empty state", () => {
-			renderSection([], 0);
-			expect(section().textContent).not.toContain("sessions,");
-			expect(section().textContent).not.toContain("reorders");
-			expect(section().textContent).toContain(
-				"No usage recorded in this window.",
-			);
 		});
 	});
 

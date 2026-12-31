@@ -2651,10 +2651,14 @@ describe("aggregateWindow", () => {
 			).toBe(2);
 		});
 
-		it("is 0 for a window with no responses", () => {
-			expect(
-				aggregateWindow(tabulate([]), WINDOW, NOW(), null).sessionCount,
-			).toBe(0);
+		it("is 0 for a window with no responses, even when the table holds sessions from before it", () => {
+			const before = sessionRows().filter((row) =>
+				String(row.sessionId).startsWith("old"),
+			);
+			expect(before).toHaveLength(3);
+			const got = aggregateWindow(tabulate(before), WINDOW, NOW(), null);
+			expect(got.sessionCount).toBe(0);
+			expect(got.sessions).toHaveLength(0);
 		});
 	});
 

@@ -1416,6 +1416,7 @@ describe("App", () => {
 		);
 
 		it("catches a failure outside any section in one outer message, keeping the header and the pickers, and draws the sections once a window answers well", async () => {
+			document.title = "left over";
 			render(
 				<App
 					loadDay={neverLoadDay}
@@ -1436,9 +1437,12 @@ describe("App", () => {
 			).toBeNull();
 			expect(screen.getByRole("heading", { name: "my-usage" })).toBeTruthy();
 			expect(screen.getByRole("group", { name: "Time window" })).toBeTruthy();
+			// Days which cannot be summed are no answer to name: the tab keeps the page's name.
+			expect(document.title).toBe("my-usage");
 
 			fireEvent.click(screen.getByRole("button", { name: "7 days" }));
 			await kpiCost("$7.00");
+			expect(document.title).toBe("$7.00 · Last 7 days - my-usage");
 			expect(screen.queryByRole("alert")).toBeNull();
 			expect(
 				within(screen.getByRole("region", { name: "By model" })).getByRole(
@@ -2574,6 +2578,108 @@ describe("App: the tables' sorts", () => {
 			expect(cell.getAttribute("aria-sort")).toBeNull();
 		}
 		expect(window.location.search).toBe("?sessions=bogus.up");
+	});
+});
+
+// The tab's title (myusage-gow.84): the window's notional cost, the window and the source, so a
+// pinned tab or two tabs on different windows read differently. "my-usage" whenever no answer is on show.
+describe("App: the page title", () => {
+	const clock = () => new Date(2026, 2, 15, 13);
+
+	it("is the page's name while the first answer loads, then names the cost and window", async () => {
+		let resolve: (payload: UsagePayload) => void = () => {};
+		const pending = new Promise<UsagePayload>((r) => {
+			resolve = r;
+		});
+		document.title = "left over";
+		render(<App loadDay={neverLoadDay} save={noSave} load={() => pending} />);
+		expect(document.title).toBe("my-usage");
+		resolve(PAYLOAD);
+		await kpiCost("$1.25");
+		expect(document.title).toBe("$1.25 · Last 30 days - my-usage");
+	});
+
+	it("follows a window pick, and is the page's name while the new window loads", async () => {
+		let release: () => void = () => {};
+		const held = new Promise<void>((r) => {
+			release = r;
+		});
+		const load = async (window: WindowSelection) => {
+			if (window === "7d") await held;
+			return payloadFor(window, costFor(window));
+		};
+		render(<App loadDay={neverLoadDay} save={noSave} load={load} />);
+		await kpiCost("$30.00");
+		expect(document.title).toBe("$30.00 · Last 30 days - my-usage");
+		fireEvent.click(screen.getByRole("button", { name: "7 days" }));
+		await waitFor(() => expect(document.title).toBe("my-usage"));
+		release();
+		await kpiCost("$7.00");
+		expect(document.title).toBe("$7.00 · Last 7 days - my-usage");
+	});
+
+	it("follows a source pick, naming the source", async () => {
+		const { load } = sourceLoad();
+		render(<App loadDay={neverLoadDay} save={noSave} load={load} />);
+		await kpiCost("$10.00");
+		expect(document.title).toBe("$10.00 · Last 30 days - my-usage");
+		fireEvent.click(screen.getByRole("button", { name: "Claude Code" }));
+		await kpiCost("$6.00");
+		expect(document.title).toBe(
+			"$6.00 · Last 30 days · Claude Code - my-usage",
+		);
+		fireEvent.click(screen.getByRole("button", { name: "All" }));
+		await kpiCost("$10.00");
+		expect(document.title).toBe("$10.00 · Last 30 days - my-usage");
+	});
+
+	it("names a custom range by its two days", async () => {
+		window.history.replaceState(
+			null,
+			"",
+			"/?window=custom&from=2026-03-01&to=2026-03-10",
+		);
+		const { load } = recordingLoad();
+		render(
+			<App loadDay={neverLoadDay} save={noSave} load={load} now={clock} />,
+		);
+		await kpiCost("$11.00");
+		expect(document.title).toBe("$11.00 · 2026-03-01 to 2026-03-10 - my-usage");
+	});
+
+	it("is the page's name when a load fails, not the last answer's", async () => {
+		const load = async (window: WindowSelection) => {
+			if (window === "7d") throw new Error("couldn't load (HTTP 500)");
+			return payloadFor(window, costFor(window));
+		};
+		render(<App loadDay={neverLoadDay} save={noSave} load={load} />);
+		await kpiCost("$30.00");
+		expect(document.title).toBe("$30.00 · Last 30 days - my-usage");
+		fireEvent.click(screen.getByRole("button", { name: "7 days" }));
+		await screen.findByRole("alert");
+		expect(document.title).toBe("my-usage");
+	});
+
+	it("is the page's name for a date range which cannot be read, once an answer was on show", async () => {
+		window.history.replaceState(
+			null,
+			"",
+			"/?window=custom&from=2026-03-10&to=2026-03-01",
+		);
+		const { requested, load } = recordingLoad();
+		render(
+			<App loadDay={neverLoadDay} save={noSave} load={load} now={clock} />,
+		);
+		await screen.findByRole("alert");
+		expect(requested).toEqual([]);
+		fireEvent.click(screen.getByRole("button", { name: "30 days" }));
+		await kpiCost("$30.00");
+		expect(document.title).toBe("$30.00 · Last 30 days - my-usage");
+		await act(async () => {
+			window.history.back();
+		});
+		await screen.findByRole("alert");
+		expect(document.title).toBe("my-usage");
 	});
 });
 

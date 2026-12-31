@@ -283,11 +283,14 @@ export function heavyYearPayload(): UsagePayload {
 			}),
 		},
 		projects,
+		// The ten costliest of a year of sessions.
+		sessionCount: 143,
 		sessions: Array.from({ length: 10 }, (_, i) => ({
 			sessionId: `claude-session-${i}`,
 			source: "claude",
 			project: `/home/dev/work/project-${i}`,
 			start: new Date(2026, 0, 5 + i, 9).toISOString(),
+			end: new Date(2026, 0, 5 + i, 17, 30).toISOString(),
 			responses: 600 - i * 20,
 			tokens: 40_000_000 - i * 1_000_000,
 			notionalCost: 300 - i * 10,
@@ -307,6 +310,7 @@ export function heavyYearPayload(): UsagePayload {
 		planMonthlyPrice: 200,
 		skipped: { skipped: 0, total: 3 },
 		oldestDays: {},
+		timeZone: "UTC",
 		reading: { newest: {}, skipped: 0, total: 3 },
 	};
 }

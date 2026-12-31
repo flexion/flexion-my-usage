@@ -23,6 +23,31 @@ export function formatStart(iso: string): string {
 }
 
 /**
+ * How long a session ran, from its length in milliseconds: "under a minute", "27 min" or, from one
+ * hour up, "2 h 27 min" (hours keep counting past a day; the minutes stay even at zero). Whole
+ * minutes: the seconds are dropped, not rounded.
+ */
+export function formatLength(ms: number): string {
+	const minutes = Math.floor(ms / 60_000);
+	if (minutes < 1) return "under a minute";
+	if (minutes < 60) return `${minutes} min`;
+	return `${Math.floor(minutes / 60)} h ${minutes % 60} min`;
+}
+
+/**
+ * A session's start to its end as "YYYY-MM-DD HH:MM to HH:MM (2 h 27 min)", in local time. The end
+ * carries its date when its local day is not the start's. The length comes from the two instants,
+ * not from the minutes shown, so 09:05:50 to 09:06:10 reads "under a minute".
+ */
+export function formatSpan(start: string, end: string): string {
+	const from = formatStart(start);
+	const to = formatStart(end);
+	const sameDay = from.slice(0, 10) === to.slice(0, 10);
+	const length = formatLength(Date.parse(end) - Date.parse(start));
+	return `${from} to ${sameDay ? to.slice(11) : to} (${length})`;
+}
+
+/**
  * The accessible name of each session's open button, by `sessionKey`: "<start>, <source>, <project
  * label>, show session details". The visible text is the start alone, which two sessions of one
  * minute share, so rows whose name would otherwise be shared get a short form of the session id

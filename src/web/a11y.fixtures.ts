@@ -265,6 +265,7 @@ export const FULL_PAYLOAD: UsagePayload = {
 			source: "claude",
 			project: "/home/me/code/app",
 			start: new Date(2026, 8, 1, 9, 5).toISOString(),
+			end: new Date(2026, 8, 1, 11, 42).toISOString(),
 			responses: 6,
 			tokens: 2800,
 			notionalCost: 7.75,
@@ -288,6 +289,7 @@ export const FULL_PAYLOAD: UsagePayload = {
 			],
 		},
 	],
+	sessionCount: 1,
 	breakdown: [
 		{
 			day: "2026-09-01",
@@ -307,6 +309,7 @@ export const FULL_PAYLOAD: UsagePayload = {
 	planMonthlyPrice: 20,
 	skipped: { skipped: 1, total: 3 },
 	oldestDays: {},
+	timeZone: "UTC",
 	reading: {
 		newest: { claude: "2026-09-23T14:00:00.000Z" },
 		skipped: 1,

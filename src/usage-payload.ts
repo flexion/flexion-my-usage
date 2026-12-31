@@ -499,6 +499,8 @@ export interface SessionTotals {
 	project: string;
 	/** When its earliest response in the window completed, as an ISO 8601 timestamp. */
 	start: string;
+	/** When its latest response in the window completed, as an ISO 8601 timestamp. */
+	end: string;
 	responses: number;
 	tokens: number;
 	notionalCost: number;
@@ -576,6 +578,11 @@ export interface UsagePayload {
 	/** The window's costliest sessions, at most TOP_SESSIONS, costliest first (myusage-gow.22). */
 	sessions: SessionTotals[];
 	/**
+	 * How many sessions had a response in the window, for the chosen source: the whole the ten
+	 * listed above were cut from, so the Sessions note can say so (myusage-gow.78).
+	 */
+	sessionCount: number;
+	/**
 	 * The window's usage per day, source, provider and model, oldest day first, for the CSV export
 	 * (myusage-gow.18). Quiet days have no row, unlike `days`.
 	 */
@@ -602,6 +609,15 @@ export interface UsagePayload {
 	 * same: the page compares it with the window's first day (see usage-coverage.ts).
 	 */
 	oldestDays: Record<string, string>;
+	/**
+	 * The IANA name of the time zone of the my-usage process (myusage-gow.92), e.g. "Europe/Berlin":
+	 * the zone the days above are counted in. The page draws times in the browser's zone, so when the
+	 * two are at different offsets (a page reached through a forwarded port from another zone, a run
+	 * with TZ set) a line under the title says which zone the days follow. Null when Node cannot
+	 * name the zone (a TZ it applies but cannot name, such as JST-9 or an unknown Foo/Bar) or names it with something Intl rejects; the page then
+	 * says nothing. A server older than this field leaves it out, which the page treats the same.
+	 */
+	timeZone: string | null;
 	/**
 	 * The reading (the version route's answer: newest response time per source, and the skipped and
 	 * total database counts) of the look this payload was built from (myusage-gow.63). The page

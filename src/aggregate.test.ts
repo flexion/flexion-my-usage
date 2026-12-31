@@ -1831,6 +1831,7 @@ describe("aggregateSessions", () => {
 				source: "claude",
 				project: "/work/a",
 				start: at(2026, 9, 18, 10, 30).toISOString(),
+				end: at(2026, 9, 18, 11, 0).toISOString(),
 				responses: 2,
 				tokens: 115,
 				notionalCost: 1.5,
@@ -1855,6 +1856,51 @@ describe("aggregateSessions", () => {
 			inSession("s1", { timestamp: at(2026, 9, 19, 7) }),
 		]);
 		expect(session?.start).toBe(at(2026, 9, 18, 8).toISOString());
+	});
+
+	describe("end (myusage-gow.79)", () => {
+		it("is the latest response's completion, whatever order the rows are read in: 11:42, 09:15, 10:30 gives 09:15 to 11:42", () => {
+			const [session] = sessions([
+				inSession("s1", { timestamp: at(2026, 9, 18, 11, 42) }),
+				inSession("s1", { timestamp: at(2026, 9, 18, 9, 15) }),
+				inSession("s1", { timestamp: at(2026, 9, 18, 10, 30) }),
+			]);
+			expect(session?.start).toBe(at(2026, 9, 18, 9, 15).toISOString());
+			expect(session?.end).toBe(at(2026, 9, 18, 11, 42).toISOString());
+		});
+
+		it("is kept apart for each session, even when their rows are interleaved", () => {
+			const got = Object.fromEntries(
+				sessions([
+					inSession("a", { timestamp: at(2026, 9, 18, 10) }),
+					inSession("b", { timestamp: at(2026, 9, 18, 8) }),
+					inSession("a", { timestamp: at(2026, 9, 18, 12) }),
+					inSession("b", { timestamp: at(2026, 9, 18, 9) }),
+				]).map((entry) => [entry.sessionId, [entry.start, entry.end]]),
+			);
+			expect(got).toEqual({
+				a: [
+					at(2026, 9, 18, 10).toISOString(),
+					at(2026, 9, 18, 12).toISOString(),
+				],
+				b: [at(2026, 9, 18, 8).toISOString(), at(2026, 9, 18, 9).toISOString()],
+			});
+		});
+
+		it("is not moved by a row after the window or one before it", () => {
+			const [session] = sessions(
+				[
+					inSession("s1", { timestamp: at(2026, 9, 16, 23) }),
+					inSession("s1", { timestamp: at(2026, 9, 18, 9) }),
+					inSession("s1", { timestamp: at(2026, 9, 19, 10) }),
+					inSession("s1", { timestamp: at(2026, 9, 20, 0, 30) }),
+					inSession("s1", { timestamp: at(2026, 9, 25, 12) }),
+				],
+				3,
+			);
+			expect(session?.start).toBe(at(2026, 9, 18, 9).toISOString());
+			expect(session?.end).toBe(at(2026, 9, 19, 10).toISOString());
+		});
 	});
 
 	it("takes the project from the earliest response that names one, else 'unknown'", () => {
@@ -1949,13 +1995,30 @@ describe("aggregateSessions", () => {
 	it("keeps the same session id from two sources apart, even when their rows are interleaved", () => {
 		expect(
 			sessions([
-				inSession("s1", { source: "claude", notionalCost: 1 }),
-				inSession("s1", { source: "codex", notionalCost: 2 }),
-				inSession("s1", { source: "claude", notionalCost: 1.5 }),
-			]).map((entry) => [entry.source, entry.responses, entry.notionalCost]),
+				inSession("s1", {
+					source: "claude",
+					notionalCost: 1,
+					timestamp: at(2026, 9, 18, 9),
+				}),
+				inSession("s1", {
+					source: "codex",
+					notionalCost: 2,
+					timestamp: at(2026, 9, 18, 15),
+				}),
+				inSession("s1", {
+					source: "claude",
+					notionalCost: 1.5,
+					timestamp: at(2026, 9, 18, 10),
+				}),
+			]).map((entry) => [
+				entry.source,
+				entry.responses,
+				entry.notionalCost,
+				entry.end,
+			]),
 		).toEqual([
-			["claude", 2, 2.5],
-			["codex", 1, 2],
+			["claude", 2, 2.5, at(2026, 9, 18, 10).toISOString()],
+			["codex", 1, 2, at(2026, 9, 18, 15).toISOString()],
 		]);
 	});
 
@@ -2574,6 +2637,92 @@ describe("aggregateWindow", () => {
 		expect(got.projects.length).toBeGreaterThan(1);
 		expect(got.sessions).toHaveLength(TOP_SESSIONS);
 		expect(got.breakdown.length).toBeGreaterThan(WINDOW);
+	});
+
+	describe("sessionCount", () => {
+		// 12 sessions of source A and 2 of B with a response in the 5-day window, and 3 sessions
+		// whose only responses fall before it: a count of the sessions listed gives 10, one of every
+		// session in the table gives 17.
+		const sessionRows = () => {
+			const inWindow = (source: string, id: string, cost: number) =>
+				pricedRow({
+					source,
+					sessionId: id,
+					timestamp: at(2026, 9, 18, 10),
+					notionalCost: cost,
+					tokens: { input: 1 },
+				});
+			return [
+				...Array.from({ length: 12 }, (_, i) =>
+					inWindow("claude", `a${i}`, i + 1),
+				),
+				inWindow("codex", "b0", 20),
+				inWindow("codex", "b1", 21),
+				...Array.from({ length: 3 }, (_, i) =>
+					pricedRow({
+						source: "claude",
+						sessionId: `old${i}`,
+						timestamp: at(2026, 9, 1, 10),
+						notionalCost: 100,
+					}),
+				),
+				// One session with a response before the window and one inside counts once.
+				pricedRow({
+					source: "claude",
+					sessionId: "a0",
+					timestamp: at(2026, 9, 1, 10),
+				}),
+				pricedRow({
+					source: "claude",
+					sessionId: "a0",
+					timestamp: at(2026, 9, 18, 11),
+				}),
+			];
+		};
+
+		it("counts the sessions with a response in the window, not the ones listed and not every session in the table", () => {
+			const all = aggregateWindow(tabulate(sessionRows()), WINDOW, NOW(), null);
+			expect(all.sessionCount).toBe(14);
+			expect(all.sessions).toHaveLength(TOP_SESSIONS);
+		});
+
+		it("counts only the chosen source's sessions", () => {
+			const claude = aggregateWindow(
+				tabulate(sessionRows()),
+				WINDOW,
+				NOW(),
+				"claude",
+			);
+			expect(claude.sessionCount).toBe(12);
+			expect(claude.sessions).toHaveLength(TOP_SESSIONS);
+			const codex = aggregateWindow(
+				tabulate(sessionRows()),
+				WINDOW,
+				NOW(),
+				"codex",
+			);
+			expect(codex.sessionCount).toBe(2);
+			expect(codex.sessions).toHaveLength(2);
+		});
+
+		it("counts a session id used by two sources as two sessions", () => {
+			const rows = ["claude", "codex"].map((source) =>
+				pricedRow({ source, sessionId: "same", timestamp: at(2026, 9, 18) }),
+			);
+			expect(
+				aggregateWindow(tabulate(rows), WINDOW, NOW(), null).sessionCount,
+			).toBe(2);
+		});
+
+		it("is 0 for a window with no responses, even when the table holds sessions from before it", () => {
+			const before = sessionRows().filter((row) =>
+				String(row.sessionId).startsWith("old"),
+			);
+			expect(before).toHaveLength(3);
+			const got = aggregateWindow(tabulate(before), WINDOW, NOW(), null);
+			expect(got.sessionCount).toBe(0);
+			expect(got.sessions).toHaveLength(0);
+		});
 	});
 
 	it("sends each day's tool counts beside the days, the same as aggregateToolDays alone, and they add up to the window's tool counts", () => {

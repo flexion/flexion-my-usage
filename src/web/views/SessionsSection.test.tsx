@@ -48,6 +48,8 @@ const session = (
 	source: "claude",
 	project: "/home/me/code/app",
 	start: new Date(2026, 8, 19, 9, 5).toISOString(),
+	// One response unless a test says otherwise: it ended when it started.
+	end: over.start ?? new Date(2026, 8, 19, 9, 5).toISOString(),
 	responses: 1,
 	tokens: 1,
 	notionalCost: 0,
@@ -60,6 +62,7 @@ const SESSIONS: SessionTotals[] = [
 		source: "claude",
 		project: "/home/me/deep/code/app",
 		start: new Date(2026, 8, 19, 9, 5).toISOString(),
+		end: new Date(2026, 8, 19, 11, 42).toISOString(),
 		responses: 1_234,
 		tokens: 2_500_000,
 		notionalCost: 7.5,
@@ -82,6 +85,7 @@ const SESSIONS: SessionTotals[] = [
 		source: "codex",
 		project: "unknown",
 		start: new Date(2026, 8, 18, 14, 30).toISOString(),
+		end: new Date(2026, 8, 18, 14, 30).toISOString(),
 		responses: 3,
 		tokens: 900,
 		notionalCost: 0.25,
@@ -92,10 +96,14 @@ const SESSIONS: SessionTotals[] = [
 // Brackets tell the page key (what labelFor receives) from the bare model name.
 const labelFor = (key: string) => `[${key}]`;
 
-const renderSection = (sessions: SessionTotals[] = SESSIONS) =>
+const renderSection = (
+	sessions: SessionTotals[] = SESSIONS,
+	sessionCount = sessions.length,
+) =>
 	render(
 		<SessionsSection
 			sessions={sessions}
+			sessionCount={sessionCount}
 			labelFor={labelFor}
 			windowLabel="Last 30 days"
 		/>,
@@ -170,11 +178,12 @@ describe("SessionsSection", () => {
 		);
 	});
 
-	it("says there is nothing to show when the window has no sessions", () => {
-		renderSection([]);
+	it("says there is nothing to show when the window has no sessions, and nothing more: only the heading and that one line", () => {
+		renderSection([], 0);
 		expect(screen.queryByRole("table")).toBeNull();
-		expect(section().textContent).toContain(
-			"No usage recorded in this window.",
+		expect(section().querySelectorAll("p")).toHaveLength(1);
+		expect(section().textContent).toBe(
+			"SessionsNo usage recorded in this window.",
 		);
 	});
 
@@ -182,6 +191,51 @@ describe("SessionsSection", () => {
 		renderSection();
 		expect(section().textContent).toContain("Last 30 days");
 		expect(section().textContent).toContain("never message text");
+	});
+
+	describe("the note says how many sessions the window had", () => {
+		const many = (n: number) =>
+			Array.from({ length: n }, (_, i) => session(`ses_${i}`));
+		const note = () =>
+			screen.getByText(/counting only the responses/).textContent ?? "";
+
+		it("names the ten listed and the sessions the window had when the table is cut", () => {
+			renderSection(many(10), 14);
+			expect(note()).toContain(
+				"Last 30 days: the 10 costliest of 14 sessions, counting only the responses inside the window.",
+			);
+		});
+
+		it("says a sort reorders only the ten listed when the table is cut", () => {
+			renderSection(many(10), 14);
+			expect(note()).toContain(
+				"inside the window. A sort reorders only the 10 listed. Click a row",
+			);
+		});
+
+		it("says all of them, and nothing about a sort, when the window had no more than the ten", () => {
+			renderSection(many(7), 7);
+			expect(note()).toContain(
+				"Last 30 days: all 7 sessions, counting only the responses inside the window.",
+			);
+			expect(note()).not.toContain("costliest of");
+			expect(note()).not.toContain("reorders");
+			expect(note()).toContain("inside the window. Click a row");
+			cleanup();
+			renderSection(many(10), 10);
+			expect(note()).toContain("Last 30 days: all 10 sessions, counting");
+			expect(note()).not.toContain("reorders");
+		});
+
+		it("says a window of one session had one session", () => {
+			renderSection(many(1), 1);
+			expect(note()).toContain("Last 30 days: all 1 session, counting");
+		});
+
+		it("prints the count with thousands separators", () => {
+			renderSection(many(10), 1_234);
+			expect(note()).toContain("the 10 costliest of 1,234 sessions");
+		});
 	});
 
 	it("names each source as the rest of the page does, one name per source", () => {
@@ -235,6 +289,38 @@ describe("SessionsSection", () => {
 				"[p/alpha]1,000 responses2.00M tokens$7.00",
 				"[p/beta]234 responses500.0k tokens (500.0k unpriced)$0.50",
 			]);
+		});
+
+		describe("when the session started and ended (myusage-gow.79)", () => {
+			// The wording of the range is formatSpan's (sessions.test.ts); the drawer shows it.
+			const drawerText = (sessions: SessionTotals[], index = 0) => {
+				renderSection(sessions);
+				open(index);
+				return screen.getByRole("dialog").textContent ?? "";
+			};
+
+			it("reads start, the end's time and the length for a session with several responses", () => {
+				// SESSIONS[0] runs 09:05 to 11:42 on 2026-09-19.
+				expect(drawerText(SESSIONS)).toContain(
+					"2026-09-19 09:05 to 11:42 (2 h 37 min)",
+				);
+			});
+
+			it("still reads the range when its latest response is the first one's minute: the rule keys on responses, not on the end", () => {
+				// Two responses, the end defaulting to the start.
+				expect(drawerText([session("ses_two", { responses: 2 })])).toContain(
+					"2026-09-19 09:05 to 09:05 (under a minute)",
+				);
+			});
+
+			it("shows the start alone, with no end and no length, for a session with one response", () => {
+				const text = drawerText([session("ses_one", { responses: 1 })]);
+				expect(text).toContain("2026-09-19 09:05");
+				expect(text).not.toContain(" to ");
+				expect(text).not.toContain("under a minute");
+				expect(text).not.toMatch(/\d+ min\b/);
+				expect(text).not.toMatch(/\d+ h\b/);
+			});
 		});
 
 		it("opens from a click anywhere on the row", () => {
@@ -349,6 +435,7 @@ describe("SessionsSection", () => {
 				<StrictMode>
 					<SessionsSection
 						sessions={SESSIONS}
+						sessionCount={SESSIONS.length}
 						labelFor={labelFor}
 						windowLabel="Last 30 days"
 					/>
@@ -393,6 +480,7 @@ describe("SessionsSection", () => {
 			view.rerender(
 				<SessionsSection
 					sessions={[SESSIONS[1] as SessionTotals]}
+					sessionCount={1}
 					labelFor={labelFor}
 					windowLabel="Last 7 days"
 				/>,

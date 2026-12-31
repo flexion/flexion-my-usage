@@ -1416,6 +1416,7 @@ describe("App", () => {
 		);
 
 		it("catches a failure outside any section in one outer message, keeping the header and the pickers, and draws the sections once a window answers well", async () => {
+			document.title = "left over";
 			render(
 				<App
 					loadDay={neverLoadDay}
@@ -1436,9 +1437,12 @@ describe("App", () => {
 			).toBeNull();
 			expect(screen.getByRole("heading", { name: "my-usage" })).toBeTruthy();
 			expect(screen.getByRole("group", { name: "Time window" })).toBeTruthy();
+			// Days which cannot be summed are no answer to name: the tab keeps the page's name.
+			expect(document.title).toBe("my-usage");
 
 			fireEvent.click(screen.getByRole("button", { name: "7 days" }));
 			await kpiCost("$7.00");
+			expect(document.title).toBe("$7.00 · Last 7 days - my-usage");
 			expect(screen.queryByRole("alert")).toBeNull();
 			expect(
 				within(screen.getByRole("region", { name: "By model" })).getByRole(

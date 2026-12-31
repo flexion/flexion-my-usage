@@ -39,6 +39,7 @@ import { errorText } from "./lib/errorText";
 import { formatInt } from "./lib/formatters";
 import { type PollEnv, startPolling } from "./lib/livePolling";
 import { modelLabeler, rankModels } from "./lib/modelStacks";
+import { PAGE_TITLE, pageTitle } from "./lib/pageTitle";
 import { monthProjection } from "./lib/projection";
 import { updatedText } from "./lib/updatedAge";
 import { useScrollToHash } from "./lib/useScrollToHash";
@@ -321,6 +322,24 @@ export function announcement(state: State): string {
 	return `Usage loaded: ${[selectionLabel(state.window), which].filter(Boolean).join(", ")}`;
 }
 
+/**
+ * The tab's title for what the page shows: the answer's cost, window and source, or the page's name
+ * when no answer is on show. An answer whose days cannot be summed (the page's sections catch such
+ * a payload one by one, each in its own boundary) is no answer to name, so the title stays the page's.
+ */
+function titleOf(state: State): string {
+	if (state.status !== "ready") return PAGE_TITLE;
+	try {
+		return pageTitle(
+			periodTotals(state.payload.days).notionalCost,
+			state.window,
+			state.source,
+		);
+	} catch {
+		return PAGE_TITLE;
+	}
+}
+
 /** Whether two selections are the same window, or the same date range. */
 function sameWindow(a: WindowSelection, b: WindowSelection): boolean {
 	return typeof a === "string" || typeof b === "string"
@@ -529,6 +548,12 @@ export function App({
 		};
 	}, [load, selection, problem, requestedSource, now]);
 	const ready = state.status === "ready";
+	// The tab's title says what is on show (myusage-gow.84): the cost, window and source of the
+	// answer, so a pinned tab shows each live refresh, and the page's name otherwise.
+	const title = titleOf(state);
+	useEffect(() => {
+		document.title = title;
+	}, [title]);
 	// Live refresh: while the answer is on show and the tab is visible, look every minute for
 	// new usage. Starts over with the selection (the effect's own cleanup retires the old one), so
 	// a check always asks for the window and source being shown now, and an answer to one the

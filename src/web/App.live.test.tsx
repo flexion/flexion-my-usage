@@ -129,6 +129,7 @@ function setup(
 		day: string,
 		source: string | null,
 	) => Promise<DayResponses> = neverLoadDay,
+	cost = 0,
 ) {
 	const fake = fakePollEnv(startHidden);
 	const server = {
@@ -137,7 +138,7 @@ function setup(
 		/** How many responses the answer's second day holds: what a test moves to change that day. */
 		laterDayResponses: 0,
 		/** What the answer's second day cost: the window's notional cost, as its first day is quiet. */
-		cost: 0,
+		cost,
 		/** The change check throws while this is set. */
 		failing,
 		/** A check that has read the version waits for this before answering. */
@@ -213,8 +214,7 @@ async function ready(t: ReturnType<typeof setup>, generation = 1) {
 
 describe("App: live refresh", () => {
 	it("moves the tab's title with a refresh, with no reload, and with a window pick", async () => {
-		const t = setup();
-		t.server.cost = 11;
+		const t = setup(false, false, neverLoadDay, 11);
 		await ready(t);
 		expect(document.title).toBe("$11.00 · Last 30 days - my-usage");
 		t.server.cost = 12.5;

@@ -84,6 +84,7 @@ function responseAt(table: RowTable, i: number): DayResponse {
 		cost: row.unpriced ? null : row.notionalCost,
 		// A source that reads tool calls and saw none called none; one that does not read them says nothing.
 		tools: row.toolsReported ? (row.toolCalls?.length ?? 0) : null,
+		stopReason: row.stopReason ?? null,
 		responseMs: row.durationMs ?? null,
 	};
 }

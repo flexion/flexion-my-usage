@@ -33,6 +33,11 @@ export interface DayResponse {
 	cost: number | null;
 	/** How many tools it called; null for a source whose tool calls are not read, 0 for none. */
 	tools: number | null;
+	/**
+	 * Why it ended ("tool_use", "end_turn", "max_tokens", ...), a lowercase word; null for a source
+	 * that reports none (Codex, opencode).
+	 */
+	stopReason: string | null;
 	/** How long the response took, in milliseconds; null when the source does not report one. */
 	responseMs: number | null;
 }

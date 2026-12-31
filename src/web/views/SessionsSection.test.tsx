@@ -284,6 +284,39 @@ describe("SessionsSection", () => {
 			);
 		});
 
+		it("names each row's button by its start, source, project and action, and shows only the start", () => {
+			renderSection();
+			const names = bodyRows().map((row) =>
+				within(row).getByRole("button").getAttribute("aria-label"),
+			);
+			expect(names).toEqual([
+				"2026-09-19 09:05, Claude Code, code/app, show session details",
+				"2026-09-18 14:30, Codex, unknown, show session details",
+			]);
+			expect(
+				bodyRows().map((row) => within(row).getByRole("button").textContent),
+			).toEqual(["2026-09-19 09:05", "2026-09-18 14:30"]);
+		});
+
+		it("finds each of two clashing rows by its own name and opens its own drawer", () => {
+			const clashing = [session("aaaa1111-0000"), session("bbbb2222-0000")];
+			renderSection(clashing);
+			const nameFor = (id: string) =>
+				`2026-09-19 09:05, Claude Code, code/app, ${id}, show session details`;
+			fireEvent.click(
+				screen.getByRole("button", { name: nameFor("bbbb2222") }),
+			);
+			expect(
+				screen.getByRole("dialog", { name: "Session bbbb2222-0000" }),
+			).toBeTruthy();
+			fireEvent.click(
+				screen.getByRole("button", { name: nameFor("aaaa1111") }),
+			);
+			expect(
+				screen.getByRole("dialog", { name: "Session aaaa1111-0000" }),
+			).toBeTruthy();
+		});
+
 		it("swaps to another session, and closes when the open one is clicked again", () => {
 			renderSection();
 			open(0);

@@ -540,7 +540,7 @@ describe("keyboard", () => {
 		await renderApp();
 		expect(
 			screen.getByRole("button", {
-				name: "2026-09-01 09:05, show session details",
+				name: "2026-09-01 09:05, Claude Code, code/app, show session details",
 			}),
 		).toBeTruthy();
 	});

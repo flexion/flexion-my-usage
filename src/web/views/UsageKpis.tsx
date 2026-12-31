@@ -5,7 +5,9 @@
 // tokens is just a number. When a monthly plan price was given (`--plan`, myusage-gow.23) a
 // fourth tile shows the cost as a multiple of that price prorated to the window; without one
 // there is no tile. With Month to date selected, a plain line after the tiles says where the
-// month lands at the current pace (myusage-gow.31).
+// month lands at the current pace (myusage-gow.31); when the files behind the month's early days
+// are gone, a sentence says so in its place. A note under the tiles says when the window reaches
+// back past the oldest session file still on disk (myusage-gow.72).
 import type { PeriodTotals } from "../../usage-payload";
 import { KpiCard } from "../components/KpiCard";
 import { TrendBadge } from "../components/TrendBadge";
@@ -21,6 +23,8 @@ export function UsageKpis({
 	planMonthlyPrice,
 	windowLabel,
 	projection,
+	projectionIncomplete,
+	coverageNote,
 }: {
 	totals: PeriodTotals;
 	/** The window of the same length just before this one. */
@@ -32,6 +36,10 @@ export function UsageKpis({
 	windowLabel: string;
 	/** Where the month lands at this pace, or null when there is nothing to project. */
 	projection: MonthProjection | null;
+	/** True when the month's first day is before the oldest day a source on show goes back to. */
+	projectionIncomplete: boolean;
+	/** What to say about how far back the session files reach, or null when nothing. */
+	coverageNote: string | null;
 }) {
 	const comparedTo = previousLabel(previousDays);
 	const plan = planValue(totals.notionalCost, planMonthlyPrice, previousDays);
@@ -84,19 +92,29 @@ export function UsageKpis({
 				/>
 			</div>
 			{projection && (
-				<p
-					style={{
-						margin: "0.75rem 0 0",
-						fontSize: "0.8125rem",
-						color: "var(--color-text-muted)",
-					}}
-				>
-					{projectionLine(projection)}
+				<p style={PLAIN_LINE}>
+					{projectionIncomplete ? INCOMPLETE_MONTH : projectionLine(projection)}
+				</p>
+			)}
+			{coverageNote && (
+				<p role="note" style={PLAIN_LINE}>
+					{coverageNote}
 				</p>
 			)}
 		</>
 	);
 }
+
+/** A line of plain text under the tiles: not a tile, not a live region. */
+const PLAIN_LINE = {
+	margin: "0.75rem 0 0",
+	fontSize: "0.8125rem",
+	color: "var(--color-text-muted)",
+} as const;
+
+/** What stands where the projection would, when the files behind the month's early days are gone. */
+const INCOMPLETE_MONTH =
+	"The month's early days are incomplete, so there is no projection for this month.";
 
 /** "$412.10 so far (18 of 31 days, today included) - on pace for $709.73 this month, 13 days left". */
 function projectionLine(p: MonthProjection): string {

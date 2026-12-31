@@ -5,6 +5,13 @@
 		<meta name="viewport" content="width=device-width, initial-scale=1" />
 		<meta name="color-scheme" content="dark" />
 		<title>my-usage</title>
+		<!-- Inline, so the page makes no request for an icon file: the build holds none, and the
+		     server would answer a /favicon.ico with 404. The CSP's img-src data: allows it. -->
+		<link
+			rel="icon"
+			type="image/svg+xml"
+			href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%23111827'/%3E%3Cpath d='M8 24V16M16 24V8M24 24V12' stroke='%2338bdf8' stroke-width='4' stroke-linecap='round'/%3E%3C/svg%3E"
+		/>
 	</head>
 	<body>
 		<div id="root"></div>

@@ -3,6 +3,7 @@ import type { SessionTotals } from "../../usage-payload";
 import {
 	formatStart,
 	nextSessionSort,
+	sessionButtonNames,
 	sessionKey,
 	sessionModelRows,
 	sortSessions,
@@ -49,6 +50,156 @@ describe("formatStart", () => {
 		expect(formatStart(new Date(2026, 11, 31, 23, 59).toISOString())).toBe(
 			"2026-12-31 23:59",
 		);
+	});
+});
+
+describe("sessionButtonNames", () => {
+	const claude = (over: Partial<SessionTotals> = {}) =>
+		session({
+			source: "claude",
+			project: "/home/me/code/app",
+			start: new Date(2026, 2, 4, 9, 15).toISOString(),
+			...over,
+		});
+	const nameOf = (
+		names: ReadonlyMap<string, string>,
+		one: SessionTotals,
+	): string | undefined => names.get(sessionKey(one));
+
+	it("names a session by its start, source name, project label and what the button does", () => {
+		const only = claude({ sessionId: "aaaa1111-0000" });
+		expect(nameOf(sessionButtonNames([only]), only)).toBe(
+			"2026-03-04 09:15, Claude Code, code/app, show session details",
+		);
+	});
+
+	it("tells two sessions of one minute, source and folder apart by the first 8 characters of each id", () => {
+		const a = claude({ sessionId: "aaaa1111-0000" });
+		const b = claude({
+			sessionId: "bbbb2222-0000",
+			// The same minute, though not the same second.
+			start: new Date(2026, 2, 4, 9, 15, 40).toISOString(),
+		});
+		const names = sessionButtonNames([a, b]);
+		expect(nameOf(names, a)).toBe(
+			"2026-03-04 09:15, Claude Code, code/app, aaaa1111, show session details",
+		);
+		expect(nameOf(names, b)).toBe(
+			"2026-03-04 09:15, Claude Code, code/app, bbbb2222, show session details",
+		);
+	});
+
+	it("lengthens the id past 8 characters when two ids share their first 8", () => {
+		// Time-ordered ids (Codex's UUIDv7, opencode's) share their leading characters.
+		const a = claude({ sessionId: "aaaa1111-0001-7000-x" });
+		const b = claude({ sessionId: "aaaa1111-0002-7000-x" });
+		const names = sessionButtonNames([a, b]);
+		expect(nameOf(names, a)).toBe(
+			"2026-03-04 09:15, Claude Code, code/app, aaaa1111-0001, show session details",
+		);
+		expect(nameOf(names, b)).toBe(
+			"2026-03-04 09:15, Claude Code, code/app, aaaa1111-0002, show session details",
+		);
+		expect(nameOf(names, a)).not.toBe(nameOf(names, b));
+	});
+
+	it("gives a group of three the one length that parts them all, and no more", () => {
+		const a = claude({ sessionId: "aaaa1111-0001-7000-x" });
+		const b = claude({ sessionId: "aaaa1111-0002-7000-x" });
+		const c = claude({ sessionId: "cccc3333-0001-7000-x" });
+		const names = sessionButtonNames([a, b, c]);
+		expect(nameOf(names, a)).toContain(", aaaa1111-0001, ");
+		expect(nameOf(names, b)).toContain(", aaaa1111-0002, ");
+		expect(nameOf(names, c)).toContain(", cccc3333-0001, ");
+		expect(new Set(names.values()).size).toBe(3);
+	});
+
+	it("sizes each group of clashing rows by itself", () => {
+		const a = claude({ sessionId: "aaaa1111-0001-7000-x" });
+		const b = claude({ sessionId: "aaaa1111-0002-7000-x" });
+		const other = claude({
+			sessionId: "dddd4444-0001-7000-x",
+			project: "/x/y/z",
+		});
+		const twin = claude({
+			sessionId: "eeee5555-0001-7000-x",
+			project: "/x/y/z",
+		});
+		const names = sessionButtonNames([a, b, other, twin]);
+		expect(nameOf(names, other)).toContain(", dddd4444, ");
+		expect(nameOf(names, twin)).toContain(", eeee5555, ");
+		expect(nameOf(names, a)).toContain(", aaaa1111-0001, ");
+	});
+
+	it("tells an id that starts another apart by one more character, and uses the whole of two equal ids, without throwing", () => {
+		const short = claude({ sessionId: "abcdefgh" });
+		const long = claude({ sessionId: "abcdefghij" });
+		const names = sessionButtonNames([short, long]);
+		expect(nameOf(names, short)).not.toBe(nameOf(names, long));
+		expect(nameOf(names, short)).toContain(", abcdefgh, ");
+		expect(nameOf(names, long)).toContain(", abcdefghi, ");
+
+		const one = claude({ sessionId: "same-same-same" });
+		const same = claude({
+			sessionId: "same-same-same",
+			project: "/z/code/app",
+		});
+		const both = sessionButtonNames([one, same]);
+		expect(nameOf(both, one)).toContain(", same-same-same, ");
+		expect(nameOf(both, same)).toContain(", same-same-same, ");
+	});
+
+	it("puts an id only on the rows whose name would repeat", () => {
+		const a = claude({ sessionId: "aaaa1111-0000" });
+		const b = claude({ sessionId: "bbbb2222-0000" });
+		const apart = claude({
+			sessionId: "cccc3333-0000",
+			start: new Date(2026, 2, 4, 9, 16).toISOString(),
+		});
+		const names = sessionButtonNames([a, apart, b]);
+		expect(nameOf(names, apart)).toBe(
+			"2026-03-04 09:16, Claude Code, code/app, show session details",
+		);
+		expect(nameOf(names, a)).toContain("aaaa1111");
+		expect(nameOf(names, b)).toContain("bbbb2222");
+	});
+
+	it("needs no id where the source, the folder or the minute differs", () => {
+		const base = claude({ sessionId: "aaaa1111-0000" });
+		const others = [
+			claude({ sessionId: "bbbb2222-0000", source: "codex" }),
+			claude({ sessionId: "cccc3333-0000", project: "/home/me/code/other" }),
+			claude({
+				sessionId: "dddd4444-0000",
+				start: new Date(2026, 2, 4, 9, 16).toISOString(),
+			}),
+		];
+		const names = sessionButtonNames([base, ...others]);
+		for (const one of [base, ...others]) {
+			expect(nameOf(names, one)).not.toMatch(/[a-d]{4}\d{4}/);
+		}
+		expect(new Set(names.values()).size).toBe(4);
+	});
+
+	it("keeps two sources' sessions with one id apart, and names a project by its label", () => {
+		// Two folders under different parents share a label, so the names clash and the ids tell them apart.
+		const a = claude({ sessionId: "same0000-a", project: "/x/code/app" });
+		const b = claude({ sessionId: "diff1111-b", project: "/y/code/app" });
+		const twin = claude({ sessionId: "same0000-a", source: "codex" });
+		const names = sessionButtonNames([a, b, twin]);
+		expect(nameOf(names, a)).toBe(
+			"2026-03-04 09:15, Claude Code, code/app, same0000, show session details",
+		);
+		expect(nameOf(names, b)).toBe(
+			"2026-03-04 09:15, Claude Code, code/app, diff1111, show session details",
+		);
+		expect(nameOf(names, twin)).toBe(
+			"2026-03-04 09:15, Codex, code/app, show session details",
+		);
+	});
+
+	it("names no session when there are none", () => {
+		expect(sessionButtonNames([]).size).toBe(0);
 	});
 });
 

@@ -2138,6 +2138,8 @@ describe("ModelTableSection: non-Claude families", () => {
 	const GPT5 = "gpt-5";
 	const CODEX = "gpt-5-codex";
 	const DATED = "gpt-5-2025-08-07";
+	// What assistive technology says for the family, which has the undated version's id for a name.
+	const FAMILY_NAME = "gpt-5 family";
 	const GEMINI = "gemini-2.5-pro";
 	const SONNET = "claude-sonnet-4-5";
 
@@ -2215,8 +2217,8 @@ describe("ModelTableSection: non-Claude families", () => {
 
 	it("the family's drawer is titled by its id with the summed totals and lists the two versions", () => {
 		sectionOf(window());
-		openModel(GPT5);
-		expect(dialogs()).toEqual([`Model ${GPT5}`]);
+		openModel(FAMILY_NAME);
+		expect(dialogs()).toEqual([`Model ${FAMILY_NAME}`]);
 		expect(drawerHeading()).toBe(`${GPT5} - $6.00, 600 tokens, 3 responses`);
 		expect(
 			within(screen.getByRole("list", { name: "Versions" }))
@@ -2247,6 +2249,153 @@ describe("ModelTableSection: non-Claude families", () => {
 		expect(matches()).toEqual([]);
 		fireEvent.change(field, { target: { value: "gemini" } });
 		expect(matches()).toEqual([GEMINI]);
+	});
+
+	it("tells the gpt-5 family's details button and share bar from its undated version's, though both read 'gpt-5'", () => {
+		sectionOf(window());
+		fireEvent.click(familyButton(GPT5));
+		const names = (role: "button" | "meter") =>
+			screen
+				.getAllByRole(role, {
+					name: (name) => name.startsWith(GPT5) && !name.startsWith(CODEX),
+				})
+				.map((el) => el.getAttribute("aria-label"));
+		expect(
+			screen
+				.getAllByRole("button", { name: /, show model details$/ })
+				.map((b) => b.getAttribute("aria-label")),
+		).toEqual([
+			`${CODEX}, show model details`,
+			`${FAMILY_NAME}, show model details`,
+			`${GPT5}, show model details`,
+			`${DATED}, show model details`,
+			`${GEMINI}, show model details`,
+			`${SONNET}, show model details`,
+		]);
+		expect(names("meter")).toEqual([
+			`${FAMILY_NAME} share of cost`,
+			`${GPT5} share of cost`,
+			`${DATED} share of cost`,
+		]);
+		// What is seen does not change: the label cells still read 'gpt-5' twice.
+		expect(bodyLabels()).toEqual([CODEX, GPT5, GPT5, DATED, GEMINI, SONNET]);
+		// Each name stays unique, so no two controls read alike.
+		for (const role of ["button", "meter"] as const) {
+			const all = screen
+				.getAllByRole(role)
+				.map((el) => el.getAttribute("aria-label"))
+				.filter((label) => label !== null);
+			expect(new Set(all).size, role).toBe(all.length);
+		}
+	});
+
+	it("keeps the visible text of the family's button, bar and drawer heading as the bare id", () => {
+		sectionOf(window());
+		expect(familyButton(GPT5).textContent).toBe(GPT5);
+		openModel(FAMILY_NAME);
+		expect(drawerHeading()).toMatch(new RegExp(`^${GPT5} - `));
+	});
+
+	it("labels the family's drawer 'family' and its undated version's drawer by the bare id", () => {
+		sectionOf(window());
+		fireEvent.click(familyButton(GPT5));
+		openModel(FAMILY_NAME);
+		expect(dialogs()).toEqual([`Model ${FAMILY_NAME}`]);
+		fireEvent.keyDown(document, { key: "Escape" });
+		openModel(GPT5);
+		expect(dialogs()).toEqual([`Model ${GPT5}`]);
+		expect(drawerHeading()).toBe(`${GPT5} - $5.00, 500 tokens, 2 responses`);
+	});
+
+	it("does not add 'family' where no version has the family's name: it is already one of a kind", () => {
+		const days = [
+			bucket("2026-09-01", [
+				totals("gpt-4o-2024-05-13", [2, 200, 1]),
+				totals("gpt-4o-2024-08-06", [1, 100, 1]),
+			]),
+		];
+		sectionOf(days);
+		fireEvent.click(familyButton("gpt-4o"));
+		expect(
+			screen
+				.getAllByRole("button", { name: /, show model details$/ })
+				.map((b) => b.getAttribute("aria-label")),
+		).toEqual([
+			"gpt-4o, show model details",
+			"gpt-4o-2024-05-13, show model details",
+			"gpt-4o-2024-08-06, show model details",
+		]);
+		expect(
+			screen.getAllByRole("meter").map((m) => m.getAttribute("aria-label")),
+		).toEqual([
+			"gpt-4o share of cost",
+			"gpt-4o-2024-05-13 share of cost",
+			"gpt-4o-2024-08-06 share of cost",
+		]);
+		openModel("gpt-4o");
+		expect(dialogs()).toEqual(["Model gpt-4o"]);
+	});
+
+	it("does not call a lone gpt-5 'family': a family of one is that model's plain row", () => {
+		sectionOf([bucket("2026-09-01", [totals(GPT5, [5, 500, 2])])]);
+		expect(
+			screen
+				.getAllByRole("button", { name: /, show model details$/ })
+				.map((b) => b.getAttribute("aria-label")),
+		).toEqual([`${GPT5}, show model details`]);
+		expect(
+			screen.getAllByRole("meter").map((m) => m.getAttribute("aria-label")),
+		).toEqual([`${GPT5} share of cost`]);
+	});
+
+	it("tells the family from its undated version in the drawer's matches: same text, two names, and each opens its own drawer", () => {
+		sectionOf(window());
+		openModel(SONNET);
+		const search = (query: string) =>
+			fireEvent.change(
+				within(screen.getByRole("dialog")).getByLabelText("Find a model"),
+				{ target: { value: query } },
+			);
+		const matches = () =>
+			within(
+				within(screen.getByRole("dialog")).getByRole("list", {
+					name: "Matching models",
+				}),
+			).getAllByRole("button");
+		search("gpt 5");
+		expect(matches().map((b) => b.textContent)).toEqual([
+			CODEX,
+			GPT5,
+			GPT5,
+			DATED,
+		]);
+		expect(
+			matches().map((b) => b.getAttribute("aria-label") ?? b.textContent),
+		).toEqual([CODEX, FAMILY_NAME, GPT5, DATED]);
+		fireEvent.click(
+			within(screen.getByRole("dialog")).getByRole("button", {
+				name: FAMILY_NAME,
+			}),
+		);
+		expect(dialogs()).toEqual([`Model ${FAMILY_NAME}`]);
+		fireEvent.keyDown(document, { key: "Escape" });
+		openModel(SONNET);
+		search("gpt 5");
+		fireEvent.click(
+			within(screen.getByRole("dialog")).getByRole("button", { name: GPT5 }),
+		);
+		expect(dialogs()).toEqual([`Model ${GPT5}`]);
+	});
+
+	it("leaves axe nothing to report with the family's drawer open beside its expanded versions, and its matches listed", async () => {
+		sectionOf(window());
+		fireEvent.click(familyButton(GPT5));
+		openModel(FAMILY_NAME);
+		fireEvent.change(
+			within(screen.getByRole("dialog")).getByLabelText("Find a model"),
+			{ target: { value: "gpt 5" } },
+		);
+		await expectNoAxeViolations(document.body);
 	});
 
 	it("'vs previous' compares a non-Claude family with the same family before, a version the window no longer lists included", () => {

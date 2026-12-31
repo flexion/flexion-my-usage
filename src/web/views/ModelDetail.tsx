@@ -96,6 +96,7 @@ const DD: CSSProperties = { margin: 0, fontFamily: "var(--font-mono)" };
 
 export function ModelDetail({
 	title,
+	spokenTitle = title,
 	rows,
 	days,
 	rates,
@@ -107,6 +108,8 @@ export function ModelDetail({
 }: {
 	/** The row's visible label: the model's label, or the family's name. */
 	title: string;
+	/** What assistive technology calls the drawer: the title, or the title and "family" where a version has the same one. */
+	spokenTitle?: string;
 	/** The model's row, or a family's version rows. */
 	rows: ModelRow[];
 	/** Every day of the window. */
@@ -177,7 +180,7 @@ export function ModelDetail({
 	];
 	return (
 		<Drawer
-			ariaLabel={`Model ${title}`}
+			ariaLabel={`Model ${spokenTitle}`}
 			heading={
 				<>
 					<span style={{ fontFamily: "var(--font-mono)" }}>{title}</span>
@@ -216,6 +219,8 @@ export function ModelDetail({
 									onSwitch(match.id);
 									setQuery("");
 								}}
+								// Named apart from a version of the same text; the text leads the name.
+								aria-label={match.spokenName}
 								style={{
 									...MATCH_BUTTON,
 									fontWeight: match.kind === "family" ? 600 : 400,

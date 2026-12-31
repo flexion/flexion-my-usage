@@ -2,7 +2,7 @@
 // field. The rule is the hosted dashboard's (filterPickerOptions in web/src/lib/familySeries.js):
 // the query is words, each of which has to start a word of the thing searched, in any order, with
 // case ignored and - . _ : / and spaces all the same separator. Only ids and names are searched.
-import type { ModelFamily } from "./modelFamily";
+import { type ModelFamily, spokenFamilyName } from "./modelFamily";
 
 /** One thing the model drawer's search lists: a model (by key) or a family (by name). */
 export interface ModelMatch {
@@ -10,6 +10,8 @@ export interface ModelMatch {
 	id: string;
 	/** What the button reads: the model's label, or the family's name. */
 	label: string;
+	/** What assistive technology says: the label, with "family" after a family that shares it with a version. */
+	spokenName: string;
 	kind: "model" | "family";
 }
 
@@ -46,11 +48,16 @@ export function findModels(
 	const found: ModelMatch[] = [];
 	for (const family of families) {
 		if (family.models.length > 1 && hasAllWords(wanted, family.name))
-			found.push({ id: family.name, label: family.name, kind: "family" });
+			found.push({
+				id: family.name,
+				label: family.name,
+				spokenName: spokenFamilyName(family, labelFor),
+				kind: "family",
+			});
 		for (const row of family.models) {
 			const label = labelFor(row.key);
 			if (hasAllWords(wanted, `${label} ${row.key}`))
-				found.push({ id: row.key, label, kind: "model" });
+				found.push({ id: row.key, label, spokenName: label, kind: "model" });
 		}
 	}
 	return found;

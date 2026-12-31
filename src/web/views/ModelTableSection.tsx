@@ -55,7 +55,11 @@ import {
 	previousOfFamily,
 	previousOfModel,
 } from "../lib/modelChange";
-import { groupModelFamilies, type ModelFamily } from "../lib/modelFamily";
+import {
+	groupModelFamilies,
+	type ModelFamily,
+	spokenFamilyName,
+} from "../lib/modelFamily";
 import {
 	measureTotal,
 	measureValue,
@@ -256,18 +260,27 @@ function opened(
 	families: ModelFamily[],
 	id: string,
 	labelFor: (key: string) => string,
-): { title: string; rows: ModelRow[] } | null {
+): { title: string; spokenTitle: string; rows: ModelRow[] } | null {
 	for (const family of families) {
-		if (family.name === id) return { title: family.name, rows: family.models };
+		if (family.name === id)
+			return {
+				title: family.name,
+				spokenTitle: spokenFamilyName(family, labelFor),
+				rows: family.models,
+			};
 		const row = family.models.find((model) => model.key === id);
-		if (row) return { title: labelFor(row.key), rows: [row] };
+		if (row) {
+			const title = labelFor(row.key);
+			return { title, spokenTitle: title, rows: [row] };
+		}
 	}
 	return null;
 }
 
 /**
  * One table row. `label` is the first cell's content and `name` its plain-text name (for the
- * bar's accessible label); `indent` nests a version under its family.
+ * details button's and the bar's accessible labels; a family's carries "family" where a version
+ * reads the same); `indent` nests a version under its family.
  */
 function FigureRow({
 	label,
@@ -644,7 +657,7 @@ export function ModelTableSection({
 													}
 												/>
 											}
-											name={family.name}
+											name={spokenFamilyName(family, labelFor)}
 											figures={family}
 											details={detailsFor(family.name)}
 											before={previousOfFamily(previous, family.name)}
@@ -675,6 +688,7 @@ export function ModelTableSection({
 				<ModelDetail
 					key={open}
 					title={detail.title}
+					spokenTitle={detail.spokenTitle}
 					rows={detail.rows}
 					days={days}
 					rates={rates}

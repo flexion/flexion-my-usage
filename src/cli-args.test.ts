@@ -331,6 +331,37 @@ describe("USAGE", () => {
 		expect(USAGE.endsWith("\n")).toBe(true);
 	});
 
+	it("ends with an Environment block naming every variable that moves a read or the price fetch", () => {
+		const names = [
+			"OPENCODE_DB",
+			"XDG_DATA_HOME",
+			"CLAUDE_CONFIG_DIR",
+			"CODEX_HOME",
+			"XDG_CACHE_HOME",
+			"HTTPS_PROXY",
+			"HTTP_PROXY",
+			"NO_PROXY",
+		];
+		const block = USAGE.slice(USAGE.indexOf("\nEnvironment:\n"));
+		expect(block.startsWith("\nEnvironment:\n")).toBe(true);
+		expect(USAGE.indexOf("Environment:")).toBeGreaterThan(
+			USAGE.indexOf("Options:"),
+		);
+		for (const name of names) {
+			expect(block, name).toMatch(new RegExp(`^  ${name} {2,}\\S`, "m"));
+		}
+	});
+
+	it("keeps every line of the Environment block within 100 characters", () => {
+		expect(USAGE).toContain("Environment:");
+		const block = USAGE.slice(USAGE.indexOf("Environment:"));
+		for (const line of block.split("\n")) {
+			expect(line.length, line).toBeLessThanOrEqual(100);
+		}
+		expect(USAGE.endsWith("\n")).toBe(true);
+		expect(USAGE.endsWith("\n\n")).toBe(false);
+	});
+
 	it("appears verbatim in README.md's Usage section, so the docs can't drift from --help", async () => {
 		const readme = await readFile(
 			new URL("../README.md", import.meta.url),

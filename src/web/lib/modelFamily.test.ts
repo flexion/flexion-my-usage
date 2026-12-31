@@ -1,5 +1,9 @@
 import { describe, expect, it } from "vitest";
-import { familyOf, groupModelFamilies } from "./modelFamily";
+import {
+	familyOf,
+	groupModelFamilies,
+	spokenFamilyName,
+} from "./modelFamily";
 import type { RankMeasure } from "./modelRanking";
 import type { ModelRow } from "./modelStacks";
 
@@ -363,5 +367,54 @@ describe("groupModelFamilies", () => {
 		expect(sum((f) => f.unpricedTokens)).toBe(10);
 		expect(sum((f) => f.responses)).toBe(3);
 		expect(sum((f) => f.models.length)).toBe(input.length);
+	});
+});
+
+describe("spokenFamilyName", () => {
+	const bare = (key: string) => key.replace(/^[^/]+\//, "");
+	const familyOfRows = (...models: string[]) => {
+		const [family] = groupModelFamilies(
+			models.map((model, i) => ({
+				key: `p/${model}`,
+				provider: "p",
+				model,
+				notionalCost: 10 - i,
+				tokens: 1,
+				unpricedTokens: 0,
+				responses: 1,
+			})),
+			"cost",
+		);
+		return family as ReturnType<typeof groupModelFamilies>[number];
+	};
+
+	it("adds 'family' when a version is labeled exactly as the family is named", () => {
+		expect(
+			spokenFamilyName(familyOfRows("gpt-5", "gpt-5-2025-08-07"), bare),
+		).toBe("gpt-5 family");
+	});
+
+	it("leaves the name when no version is labeled as the family is", () => {
+		expect(
+			spokenFamilyName(
+				familyOfRows("claude-sonnet-4-5", "claude-sonnet-4"),
+				bare,
+			),
+		).toBe("Claude Sonnet");
+		expect(
+			spokenFamilyName(
+				familyOfRows("gpt-4o-2024-05-13", "gpt-4o-2024-08-06"),
+				bare,
+			),
+		).toBe("gpt-4o");
+	});
+
+	it("reads the label the table shows, not the id", () => {
+		const family = familyOfRows("gpt-5", "gpt-5-2025-08-07");
+		expect(spokenFamilyName(family, (key) => `${bare(key)} (x)`)).toBe("gpt-5");
+	});
+
+	it("leaves a family of one model alone: it is the model's plain row", () => {
+		expect(spokenFamilyName(familyOfRows("gpt-5"), bare)).toBe("gpt-5");
 	});
 });

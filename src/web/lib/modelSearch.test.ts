@@ -50,7 +50,12 @@ const ids = (query: string, rows?: ModelRow[]) =>
 describe("findModels", () => {
 	it("returns a model as its key, its label and the kind 'model'", () => {
 		expect(find("gpt")).toEqual([
-			{ id: "openai/gpt-5.1", label: "gpt-5.1", kind: "model" },
+			{
+				id: "openai/gpt-5.1",
+				label: "gpt-5.1",
+				spokenName: "gpt-5.1",
+				kind: "model",
+			},
 		]);
 	});
 
@@ -58,6 +63,7 @@ describe("findModels", () => {
 		expect(find("claude opus")[0]).toEqual({
 			id: "Claude Opus",
 			label: "Claude Opus",
+			spokenName: "Claude Opus",
 			kind: "family",
 		});
 	});
@@ -151,6 +157,49 @@ describe("findModels", () => {
 			expect(ids("300")).toEqual([]);
 			expect(ids("900")).toEqual([]);
 			expect(ids("500")).toEqual([]);
+		});
+	});
+
+	describe("the spoken name of a match", () => {
+		const gpt5 = () => [
+			row("openai", "gpt-5", 2),
+			row("openai", "gpt-5-2025-08-07", 1),
+		];
+
+		it("adds 'family' to a family whose name is also one of its versions' labels, and leaves the label as the id", () => {
+			expect(find("gpt", gpt5())).toEqual([
+				{
+					id: "gpt-5",
+					label: "gpt-5",
+					spokenName: "gpt-5 family",
+					kind: "family",
+				},
+				{
+					id: "openai/gpt-5",
+					label: "gpt-5",
+					spokenName: "gpt-5",
+					kind: "model",
+				},
+				{
+					id: "openai/gpt-5-2025-08-07",
+					label: "gpt-5-2025-08-07",
+					spokenName: "gpt-5-2025-08-07",
+					kind: "model",
+				},
+			]);
+		});
+
+		it("leaves a family no version shares a name with as it is", () => {
+			const rows = [
+				row("openai", "gpt-4o-2024-05-13", 2),
+				row("openai", "gpt-4o-2024-08-06", 1),
+			];
+			expect(find("gpt", rows)[0]).toEqual({
+				id: "gpt-4o",
+				label: "gpt-4o",
+				spokenName: "gpt-4o",
+				kind: "family",
+			});
 		});
 	});
 

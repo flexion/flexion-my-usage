@@ -26,6 +26,7 @@ import {
 	nextSessionSort,
 	SESSION_SORT_PARAM,
 	type SessionSortKey,
+	sessionButtonNames,
 	sessionKey,
 	sessionModelRows,
 	sortSessions,
@@ -158,6 +159,7 @@ export function SessionsSection({
 			onSort={() => chooseSort(nextSessionSort(sort, key), "replace")}
 		/>
 	);
+	const buttonNames = sessionButtonNames(sessions);
 	const closeDetail = useCallback(() => setSelected(null), []);
 	// A click on the row, off its button, focuses nothing, so the table (focusable by script only)
 	// is where focus comes back to on close.
@@ -209,7 +211,7 @@ export function SessionsSection({
 												<button
 													type="button"
 													aria-haspopup="dialog"
-													aria-label={`${formatStart(session.start)}, show session details`}
+													aria-label={buttonNames.get(key)}
 													aria-expanded={key === selected}
 													style={OPEN_BUTTON}
 												>

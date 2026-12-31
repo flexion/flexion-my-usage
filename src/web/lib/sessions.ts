@@ -22,6 +22,56 @@ export function formatStart(iso: string): string {
 	return `${start.getFullYear()}-${pad(start.getMonth() + 1)}-${pad(start.getDate())} ${pad(start.getHours())}:${pad(start.getMinutes())}`;
 }
 
+/**
+ * The accessible name of each session's open button, by `sessionKey`: "<start>, <source>, <project
+ * label>, show session details". The visible text is the start alone, which two sessions of one
+ * minute share, so rows whose name would otherwise be shared get a short form of the session id
+ * before "show session details": the shortest prefix, of at least 8 characters, that parts every
+ * row of the group (ids that start alike, as time-ordered ones do, need more). A name that is
+ * already unique carries no id.
+ */
+export function sessionButtonNames(
+	sessions: readonly SessionTotals[],
+): Map<string, string> {
+	const heads = sessions.map(
+		(session) =>
+			`${formatStart(session.start)}, ${sourceLabel(session.source)}, ${projectLabel(session.project)}`,
+	);
+	const groups = new Map<string, SessionTotals[]>();
+	sessions.forEach((session, i) => {
+		const head = heads[i] as string;
+		groups.set(head, [...(groups.get(head) ?? []), session]);
+	});
+	const names = new Map<string, string>();
+	sessions.forEach((session, i) => {
+		const head = heads[i] as string;
+		const group = groups.get(head) as SessionTotals[];
+		const id =
+			group.length > 1
+				? `, ${session.sessionId.slice(0, idPrefixLength(group))}`
+				: "";
+		names.set(sessionKey(session), `${head}${id}, show session details`);
+	});
+	return names;
+}
+
+/**
+ * How many characters of each id tell a group of sessions apart: 8, or more only as far as the
+ * ids need. Ids that are equal never part, so the count runs to the longest id and shows it whole.
+ */
+function idPrefixLength(group: readonly SessionTotals[]): number {
+	const longest = Math.max(...group.map((one) => one.sessionId.length));
+	let length = 8;
+	while (
+		length < longest &&
+		new Set(group.map((one) => one.sessionId.slice(0, length))).size <
+			group.length
+	) {
+		length++;
+	}
+	return length;
+}
+
 /** The session's models as table rows, in the payload's order (costliest first). */
 export function sessionModelRows(session: SessionTotals): ModelRow[] {
 	return session.models.map((totals) => ({ ...totals, key: modelKey(totals) }));

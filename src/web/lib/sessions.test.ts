@@ -1,6 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { SessionTotals } from "../../usage-payload";
 import {
+	formatLength,
+	formatSpan,
 	formatStart,
 	nextSessionSort,
 	sessionButtonNames,
@@ -28,6 +30,7 @@ const session = (over: Partial<SessionTotals> = {}): SessionTotals => ({
 	source: "claude",
 	project: "/work/a",
 	start: new Date(2026, 8, 19, 9, 5).toISOString(),
+	end: over.start ?? new Date(2026, 8, 19, 9, 5).toISOString(),
 	responses: 1,
 	tokens: 1,
 	notionalCost: 0,
@@ -49,6 +52,58 @@ describe("formatStart", () => {
 		);
 		expect(formatStart(new Date(2026, 11, 31, 23, 59).toISOString())).toBe(
 			"2026-12-31 23:59",
+		);
+	});
+});
+
+describe("formatLength (myusage-gow.79)", () => {
+	const SECOND = 1_000;
+	const MINUTE = 60 * SECOND;
+	const HOUR = 60 * MINUTE;
+
+	it("says 'under a minute' for a session shorter than one", () => {
+		expect(formatLength(45 * SECOND)).toBe("under a minute");
+		expect(formatLength(0)).toBe("under a minute");
+		expect(formatLength(MINUTE - 1)).toBe("under a minute");
+	});
+
+	it("says minutes alone below an hour", () => {
+		expect(formatLength(27 * MINUTE)).toBe("27 min");
+		expect(formatLength(MINUTE)).toBe("1 min");
+		// Whole minutes, the seconds dropped.
+		expect(formatLength(27 * MINUTE + 59 * SECOND)).toBe("27 min");
+		expect(formatLength(HOUR - 1)).toBe("59 min");
+	});
+
+	it("says hours and minutes from one hour up, the minutes kept even at zero", () => {
+		expect(formatLength(2 * HOUR + 27 * MINUTE)).toBe("2 h 27 min");
+		expect(formatLength(HOUR)).toBe("1 h 0 min");
+		expect(formatLength(26 * HOUR)).toBe("26 h 0 min");
+		// Past a day the hours keep counting: there is no day unit.
+		expect(formatLength(50 * HOUR + 5 * MINUTE)).toBe("50 h 5 min");
+	});
+});
+
+describe("formatSpan (myusage-gow.79)", () => {
+	// The file pins America/New_York, four hours behind UTC in September.
+	it("gives the end's time alone when its local day is the start's, though the UTC days differ", () => {
+		// 19:00 to 21:00 EDT on the 19th is 23:00Z on the 19th to 01:00Z on the 20th.
+		expect(formatSpan("2026-09-19T23:00:00Z", "2026-09-20T01:00:00Z")).toBe(
+			"2026-09-19 19:00 to 21:00 (2 h 0 min)",
+		);
+	});
+
+	it("gives the end its date when its local day is not the start's, though the UTC day is the same", () => {
+		// 23:10 on the 19th to 01:40 on the 20th EDT is 03:10Z to 05:40Z, both on the 20th.
+		expect(formatSpan("2026-09-20T03:10:00Z", "2026-09-20T05:40:00Z")).toBe(
+			"2026-09-19 23:10 to 2026-09-20 01:40 (2 h 30 min)",
+		);
+	});
+
+	it("takes the length from the exact instants, not from the minutes shown", () => {
+		// 09:05:50 to 09:06:10 reads as one minute apart, and ran 20 seconds.
+		expect(formatSpan("2026-09-19T13:05:50Z", "2026-09-19T13:06:10Z")).toBe(
+			"2026-09-19 09:05 to 09:06 (under a minute)",
 		);
 	});
 });

@@ -1831,6 +1831,7 @@ describe("aggregateSessions", () => {
 				source: "claude",
 				project: "/work/a",
 				start: at(2026, 9, 18, 10, 30).toISOString(),
+				end: at(2026, 9, 18, 11, 0).toISOString(),
 				responses: 2,
 				tokens: 115,
 				notionalCost: 1.5,
@@ -1855,6 +1856,51 @@ describe("aggregateSessions", () => {
 			inSession("s1", { timestamp: at(2026, 9, 19, 7) }),
 		]);
 		expect(session?.start).toBe(at(2026, 9, 18, 8).toISOString());
+	});
+
+	describe("end (myusage-gow.79)", () => {
+		it("is the latest response's completion, whatever order the rows are read in: 11:42, 09:15, 10:30 gives 09:15 to 11:42", () => {
+			const [session] = sessions([
+				inSession("s1", { timestamp: at(2026, 9, 18, 11, 42) }),
+				inSession("s1", { timestamp: at(2026, 9, 18, 9, 15) }),
+				inSession("s1", { timestamp: at(2026, 9, 18, 10, 30) }),
+			]);
+			expect(session?.start).toBe(at(2026, 9, 18, 9, 15).toISOString());
+			expect(session?.end).toBe(at(2026, 9, 18, 11, 42).toISOString());
+		});
+
+		it("is kept apart for each session, even when their rows are interleaved", () => {
+			const got = Object.fromEntries(
+				sessions([
+					inSession("a", { timestamp: at(2026, 9, 18, 10) }),
+					inSession("b", { timestamp: at(2026, 9, 18, 8) }),
+					inSession("a", { timestamp: at(2026, 9, 18, 12) }),
+					inSession("b", { timestamp: at(2026, 9, 18, 9) }),
+				]).map((entry) => [entry.sessionId, [entry.start, entry.end]]),
+			);
+			expect(got).toEqual({
+				a: [
+					at(2026, 9, 18, 10).toISOString(),
+					at(2026, 9, 18, 12).toISOString(),
+				],
+				b: [at(2026, 9, 18, 8).toISOString(), at(2026, 9, 18, 9).toISOString()],
+			});
+		});
+
+		it("is not moved by a row after the window or one before it", () => {
+			const [session] = sessions(
+				[
+					inSession("s1", { timestamp: at(2026, 9, 16, 23) }),
+					inSession("s1", { timestamp: at(2026, 9, 18, 9) }),
+					inSession("s1", { timestamp: at(2026, 9, 19, 10) }),
+					inSession("s1", { timestamp: at(2026, 9, 20, 0, 30) }),
+					inSession("s1", { timestamp: at(2026, 9, 25, 12) }),
+				],
+				3,
+			);
+			expect(session?.start).toBe(at(2026, 9, 18, 9).toISOString());
+			expect(session?.end).toBe(at(2026, 9, 19, 10).toISOString());
+		});
 	});
 
 	it("takes the project from the earliest response that names one, else 'unknown'", () => {
@@ -1949,13 +1995,30 @@ describe("aggregateSessions", () => {
 	it("keeps the same session id from two sources apart, even when their rows are interleaved", () => {
 		expect(
 			sessions([
-				inSession("s1", { source: "claude", notionalCost: 1 }),
-				inSession("s1", { source: "codex", notionalCost: 2 }),
-				inSession("s1", { source: "claude", notionalCost: 1.5 }),
-			]).map((entry) => [entry.source, entry.responses, entry.notionalCost]),
+				inSession("s1", {
+					source: "claude",
+					notionalCost: 1,
+					timestamp: at(2026, 9, 18, 9),
+				}),
+				inSession("s1", {
+					source: "codex",
+					notionalCost: 2,
+					timestamp: at(2026, 9, 18, 15),
+				}),
+				inSession("s1", {
+					source: "claude",
+					notionalCost: 1.5,
+					timestamp: at(2026, 9, 18, 10),
+				}),
+			]).map((entry) => [
+				entry.source,
+				entry.responses,
+				entry.notionalCost,
+				entry.end,
+			]),
 		).toEqual([
-			["claude", 2, 2.5],
-			["codex", 1, 2],
+			["claude", 2, 2.5, at(2026, 9, 18, 10).toISOString()],
+			["codex", 1, 2, at(2026, 9, 18, 15).toISOString()],
 		]);
 	});
 

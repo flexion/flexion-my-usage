@@ -48,6 +48,8 @@ const session = (
 	source: "claude",
 	project: "/home/me/code/app",
 	start: new Date(2026, 8, 19, 9, 5).toISOString(),
+	// One response unless a test says otherwise: it ended when it started.
+	end: over.start ?? new Date(2026, 8, 19, 9, 5).toISOString(),
 	responses: 1,
 	tokens: 1,
 	notionalCost: 0,
@@ -60,6 +62,7 @@ const SESSIONS: SessionTotals[] = [
 		source: "claude",
 		project: "/home/me/deep/code/app",
 		start: new Date(2026, 8, 19, 9, 5).toISOString(),
+		end: new Date(2026, 8, 19, 11, 42).toISOString(),
 		responses: 1_234,
 		tokens: 2_500_000,
 		notionalCost: 7.5,
@@ -82,6 +85,7 @@ const SESSIONS: SessionTotals[] = [
 		source: "codex",
 		project: "unknown",
 		start: new Date(2026, 8, 18, 14, 30).toISOString(),
+		end: new Date(2026, 8, 18, 14, 30).toISOString(),
 		responses: 3,
 		tokens: 900,
 		notionalCost: 0.25,
@@ -285,6 +289,38 @@ describe("SessionsSection", () => {
 				"[p/alpha]1,000 responses2.00M tokens$7.00",
 				"[p/beta]234 responses500.0k tokens (500.0k unpriced)$0.50",
 			]);
+		});
+
+		describe("when the session started and ended (myusage-gow.79)", () => {
+			// The wording of the range is formatSpan's (sessions.test.ts); the drawer shows it.
+			const drawerText = (sessions: SessionTotals[], index = 0) => {
+				renderSection(sessions);
+				open(index);
+				return screen.getByRole("dialog").textContent ?? "";
+			};
+
+			it("reads start, the end's time and the length for a session with several responses", () => {
+				// SESSIONS[0] runs 09:05 to 11:42 on 2026-09-19.
+				expect(drawerText(SESSIONS)).toContain(
+					"2026-09-19 09:05 to 11:42 (2 h 37 min)",
+				);
+			});
+
+			it("still reads the range when its latest response is the first one's minute: the rule keys on responses, not on the end", () => {
+				// Two responses, the end defaulting to the start.
+				expect(drawerText([session("ses_two", { responses: 2 })])).toContain(
+					"2026-09-19 09:05 to 09:05 (under a minute)",
+				);
+			});
+
+			it("shows the start alone, with no end and no length, for a session with one response", () => {
+				const text = drawerText([session("ses_one", { responses: 1 })]);
+				expect(text).toContain("2026-09-19 09:05");
+				expect(text).not.toContain(" to ");
+				expect(text).not.toContain("under a minute");
+				expect(text).not.toMatch(/\d+ min\b/);
+				expect(text).not.toMatch(/\d+ h\b/);
+			});
 		});
 
 		it("opens from a click anywhere on the row", () => {

@@ -154,6 +154,7 @@ const PAYLOAD: UsagePayload = {
 			source: "claude",
 			project: "/home/me/code/app",
 			start: new Date(2026, 8, 1, 9, 5).toISOString(),
+			end: new Date(2026, 8, 1, 11, 42).toISOString(),
 			responses: 2,
 			tokens: 400,
 			notionalCost: 1.25,
@@ -1006,6 +1007,7 @@ describe("App", () => {
 				...(PAYLOAD.sessions[0] as SessionTotals),
 				sessionId: "ses_other",
 				start: new Date(2026, 8, 2, 10, 30).toISOString(),
+				end: new Date(2026, 8, 2, 10, 30).toISOString(),
 			};
 			await renderApp(async () => ({
 				...PAYLOAD,

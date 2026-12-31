@@ -971,6 +971,7 @@ function sessionsCollector(
 					source: t.sourceNames[from] as string,
 					project: t.projectNames[project[session] as number] as string,
 					start: new Date(startAt[session] as number).toISOString(),
+					end: new Date(latest[session] as number).toISOString(),
 					responses: responses[session] as number,
 					tokens: tokens[session] as number,
 					notionalCost: cost[session] as number,

@@ -22,6 +22,7 @@ import { formatCurrency, formatInt, formatTokens } from "../lib/formatters";
 import { modelKey } from "../lib/modelStacks";
 import { projectLabel } from "../lib/projects";
 import {
+	formatSpan,
 	formatStart,
 	nextSessionSort,
 	SESSION_SORT_PARAM,
@@ -109,6 +110,13 @@ function SessionDetail({
 			onClose={onClose}
 			fallbackFocus={fallbackFocus}
 		>
+			{session.responses >= 2 && (
+				<p style={{ ...NOTE, margin: "0 0 0.25rem" }}>
+					<span style={{ fontFamily: "var(--font-mono)" }}>
+						{formatSpan(session.start, session.end)}
+					</span>
+				</p>
+			)}
 			<p style={{ ...NOTE, margin: "0 0 0.75rem", overflowWrap: "anywhere" }}>
 				{sourceLabel(session.source)} session {session.sessionId} in{" "}
 				{session.project}

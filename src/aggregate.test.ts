@@ -2116,7 +2116,50 @@ describe("aggregateBreakdown", () => {
 				cacheWrite: 3,
 				reasoning: 2,
 				notionalCost: 0.75,
+				unpricedTokens: 0,
 			},
+		]);
+	});
+
+	it("counts only the tokens of an unpriced response as unpriced, beside the cost of the priced one", () => {
+		const [line, ...rest] = breakdown([
+			pricedRow({
+				timestamp: at(2026, 9, 19, 9),
+				notionalCost: 0.5,
+				tokens: { input: 400, output: 600 },
+			}),
+			pricedRow({
+				timestamp: at(2026, 9, 19, 10),
+				notionalCost: 0,
+				unpriced: true,
+				tokens: { input: 1000, cacheRead: 500, reasoning: 500 },
+			}),
+		]);
+		expect(rest).toEqual([]);
+		expect(line?.notionalCost).toBe(0.5);
+		expect(line?.input).toBe(1400);
+		expect(line?.unpricedTokens).toBe(2000);
+	});
+
+	it("keeps each line's unpriced tokens to its own model and day, and 0 where every response was priced", () => {
+		const out = breakdown([
+			pricedRow({ model: "known", tokens: { input: 10 }, notionalCost: 1 }),
+			pricedRow({
+				model: "unknown",
+				unpriced: true,
+				tokens: { input: 7 },
+			}),
+			pricedRow({
+				model: "unknown",
+				timestamp: at(2026, 9, 18),
+				unpriced: true,
+				tokens: { output: 3 },
+			}),
+		]);
+		expect(out.map((r) => [r.day, r.model, r.unpricedTokens])).toEqual([
+			["2026-09-18", "unknown", 3],
+			["2026-09-19", "known", 0],
+			["2026-09-19", "unknown", 7],
 		]);
 	});
 

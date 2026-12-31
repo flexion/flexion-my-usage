@@ -20,6 +20,7 @@ const usageRow = (over: Partial<UsageRow> = {}): UsageRow => ({
 	cacheWrite: 0,
 	reasoning: 0,
 	notionalCost: 0,
+	unpricedTokens: 0,
 	...over,
 });
 
@@ -113,12 +114,13 @@ const COLUMNS = [
 	"cache_write_tokens",
 	"reasoning_tokens",
 	"notional_cost_usd",
+	"unpriced_tokens",
 ] as const;
 
 describe("usageCsv", () => {
-	it("starts with the header: date, source, provider, model, responses, the five token buckets, then notional cost", () => {
+	it("starts with the header: date, source, provider, model, responses, the five token buckets, then notional cost and unpriced tokens", () => {
 		expect(usageCsv([])).toBe(
-			"date,source,provider,model,responses,input_tokens,output_tokens,cache_read_tokens,cache_write_tokens,reasoning_tokens,notional_cost_usd\r\n",
+			"date,source,provider,model,responses,input_tokens,output_tokens,cache_read_tokens,cache_write_tokens,reasoning_tokens,notional_cost_usd,unpriced_tokens\r\n",
 		);
 	});
 
@@ -156,6 +158,7 @@ describe("usageCsv", () => {
 				"40",
 				"50",
 				"1.500000",
+				"0",
 			],
 			[
 				"2026-09-02",
@@ -169,8 +172,38 @@ describe("usageCsv", () => {
 				"0",
 				"0",
 				"0.000000",
+				"0",
 			],
 		]);
+	});
+
+	it("writes how many of a line's tokens had no rate as the last column, and leaves the cost as given", () => {
+		const text = usageCsv([
+			usageRow({
+				model: "mixed",
+				input: 1000,
+				output: 2000,
+				notionalCost: 0.5,
+				unpricedTokens: 2000,
+			}),
+			usageRow({ model: "priced", input: 5, notionalCost: 0.25 }),
+		]);
+		const [, mixed, priced] = parseCsv(text);
+		expect(COLUMNS.at(-1)).toBe("unpriced_tokens");
+		expect(mixed?.at(-1)).toBe("2000");
+		expect(mixed?.[COLUMNS.indexOf("notional_cost_usd")]).toBe("0.500000");
+		expect(priced?.at(-1)).toBe("0");
+		expect(priced?.[COLUMNS.indexOf("notional_cost_usd")]).toBe("0.250000");
+	});
+
+	it("writes 0 unpriced tokens on every line of a window in which every model is priced", () => {
+		const lines = parseCsv(
+			usageCsv([
+				usageRow({ input: 10, notionalCost: 1 }),
+				usageRow({ day: "2026-09-02", model: "n", output: 9, notionalCost: 2 }),
+			]),
+		).slice(1);
+		expect(lines.map((line) => line.at(-1))).toEqual(["0", "0"]);
 	});
 
 	it("quotes and neutralizes the text columns, and a read-back gives the neutralized text", () => {
@@ -191,7 +224,9 @@ describe("usageCsv", () => {
 
 	it("keeps a cost to six places, so a floating sum doesn't print as 0.30000000000000004", () => {
 		const cell = (notionalCost: number) =>
-			parseCsv(usageCsv([usageRow({ notionalCost })]))[1]?.at(-1);
+			parseCsv(usageCsv([usageRow({ notionalCost })]))[1]?.[
+				COLUMNS.indexOf("notional_cost_usd")
+			];
 		expect(cell(0.1 + 0.2)).toBe("0.300000");
 		expect(cell(0.0000045)).toBe("0.000005");
 		expect(cell(12)).toBe("12.000000");
@@ -199,7 +234,9 @@ describe("usageCsv", () => {
 
 	it("writes a cost of a thousand or more with no thousands separator", () => {
 		const cell = (notionalCost: number) =>
-			parseCsv(usageCsv([usageRow({ notionalCost })]))[1]?.at(-1);
+			parseCsv(usageCsv([usageRow({ notionalCost })]))[1]?.[
+				COLUMNS.indexOf("notional_cost_usd")
+			];
 		expect(cell(12345.678)).toBe("12345.678000");
 		expect(cell(1234567.5)).toBe("1234567.500000");
 	});
@@ -294,10 +331,11 @@ const SUMMARY_COLUMNS = [
 	"cache_write_tokens",
 	"reasoning_tokens",
 	"notional_cost_usd",
+	"unpriced_tokens",
 ] as const;
 
 describe("summaryCsv", () => {
-	it("starts with the header: source, provider, model, responses, the five token buckets, then notional cost", () => {
+	it("starts with the header: source, provider, model, responses, the five token buckets, then notional cost and unpriced tokens", () => {
 		expect(parseCsv(summaryCsv([usageRow()]))[0]).toEqual([...SUMMARY_COLUMNS]);
 	});
 
@@ -325,11 +363,54 @@ describe("summaryCsv", () => {
 			}),
 		]);
 		expect(text.split("\r\n")).toEqual([
-			"source,provider,model,responses,input_tokens,output_tokens,cache_read_tokens,cache_write_tokens,reasoning_tokens,notional_cost_usd",
-			"claude,anthropic,claude-sonnet-4-5,5,11,22,33,44,55,0.750000",
-			"TOTAL,,,5,11,22,33,44,55,0.750000",
+			"source,provider,model,responses,input_tokens,output_tokens,cache_read_tokens,cache_write_tokens,reasoning_tokens,notional_cost_usd,unpriced_tokens",
+			"claude,anthropic,claude-sonnet-4-5,5,11,22,33,44,55,0.750000,0",
+			"TOTAL,,,5,11,22,33,44,55,0.750000,0",
 			"",
 		]);
+	});
+
+	it("sums the unpriced tokens of a model's days into its line, and every line into TOTAL, which equals the detail file's column", () => {
+		const rows = [
+			usageRow({ model: "priced", input: 100, notionalCost: 2 }),
+			usageRow({ model: "ghost", output: 300, unpricedTokens: 300 }),
+			usageRow({
+				day: "2026-09-02",
+				model: "ghost",
+				output: 200,
+				unpricedTokens: 200,
+			}),
+			usageRow({
+				model: "mixed",
+				input: 1000,
+				cacheRead: 2000,
+				notionalCost: 0.5,
+				unpricedTokens: 2000,
+			}),
+		];
+		const summary = parseCsv(summaryCsv(rows)).slice(1);
+		const unpriced = (line: string[] | undefined) => line?.at(-1);
+		const byModel = new Map(summary.map((line) => [line[2], unpriced(line)]));
+		expect(byModel.get("priced")).toBe("0");
+		expect(byModel.get("ghost")).toBe("500");
+		expect(byModel.get("mixed")).toBe("2000");
+		expect(summary.at(-1)?.[0]).toBe("TOTAL");
+		expect(unpriced(summary.at(-1))).toBe("2500");
+		const detail = parseCsv(usageCsv(rows)).slice(1);
+		expect(detail.reduce((n, line) => n + Number(line.at(-1)), 0)).toBe(2500);
+		expect(summary.at(-1)?.[SUMMARY_COLUMNS.indexOf("notional_cost_usd")]).toBe(
+			"2.500000",
+		);
+	});
+
+	it("writes 0 unpriced tokens on every line and the TOTAL when every model is priced", () => {
+		const summary = parseCsv(
+			summaryCsv([
+				usageRow({ input: 10, notionalCost: 1 }),
+				usageRow({ model: "n", output: 9, notionalCost: 2 }),
+			]),
+		).slice(1);
+		expect(summary.map((line) => line.at(-1))).toEqual(["0", "0", "0"]);
 	});
 
 	it("keeps the same model under another source or provider as its own line", () => {
@@ -346,11 +427,9 @@ describe("summaryCsv", () => {
 			"codex/anthropic/claude-sonnet-4-5",
 			"claude/bedrock/claude-sonnet-4-5",
 		]);
-		expect(body.map((line) => line.at(-1))).toEqual([
-			"7.000000",
-			"2.000000",
-			"1.000000",
-		]);
+		expect(
+			body.map((line) => line[SUMMARY_COLUMNS.indexOf("notional_cost_usd")]),
+		).toEqual(["7.000000", "2.000000", "1.000000"]);
 	});
 
 	it("orders lines by cost, then tokens, then model, largest first, and leaves the TOTAL line last", () => {
@@ -428,14 +507,15 @@ describe("summaryCsv", () => {
 			usageRow({ day: "2026-09-02", notionalCost: 0.2 }),
 		]);
 		const [, line, total] = parseCsv(text);
-		expect(line?.at(-1)).toBe("0.300000");
-		expect(total?.at(-1)).toBe("0.300000");
+		const at = SUMMARY_COLUMNS.indexOf("notional_cost_usd");
+		expect(line?.[at]).toBe("0.300000");
+		expect(total?.[at]).toBe("0.300000");
 	});
 
 	it("has a TOTAL line of zeros for no rows", () => {
 		expect(summaryCsv([]).split("\r\n")).toEqual([
-			"source,provider,model,responses,input_tokens,output_tokens,cache_read_tokens,cache_write_tokens,reasoning_tokens,notional_cost_usd",
-			"TOTAL,,,0,0,0,0,0,0,0.000000",
+			"source,provider,model,responses,input_tokens,output_tokens,cache_read_tokens,cache_write_tokens,reasoning_tokens,notional_cost_usd,unpriced_tokens",
+			"TOTAL,,,0,0,0,0,0,0,0.000000,0",
 			"",
 		]);
 	});
@@ -500,9 +580,9 @@ describe("usageCsv, unchanged by the summary", () => {
 				usageRow({ day: "2026-09-02", model: "a,b" }),
 			]),
 		).toBe(
-			"date,source,provider,model,responses,input_tokens,output_tokens,cache_read_tokens,cache_write_tokens,reasoning_tokens,notional_cost_usd\r\n" +
-				"2026-09-01,claude,anthropic,claude-sonnet-4-5,2,3,0,0,0,0,0.300000\r\n" +
-				'2026-09-02,claude,anthropic,"a,b",1,0,0,0,0,0,0.000000\r\n',
+			"date,source,provider,model,responses,input_tokens,output_tokens,cache_read_tokens,cache_write_tokens,reasoning_tokens,notional_cost_usd,unpriced_tokens\r\n" +
+				"2026-09-01,claude,anthropic,claude-sonnet-4-5,2,3,0,0,0,0,0.300000,0\r\n" +
+				'2026-09-02,claude,anthropic,"a,b",1,0,0,0,0,0,0.000000,0\r\n',
 		);
 	});
 });

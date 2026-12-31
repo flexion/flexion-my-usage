@@ -509,7 +509,8 @@ export interface SessionTotals {
 /**
  * One day's usage of one model from one source (myusage-gow.18): a row of the CSV export. The
  * five token buckets are kept apart (they are disjoint, see pricing.ts); `notionalCost` is the
- * priced sum, 0 for tokens no published rate covered.
+ * priced sum, 0 for tokens no published rate covered, and `unpricedTokens` says how many of the
+ * line's tokens those were (a response flagged unpriced adds all its tokens).
  */
 export interface UsageRow {
 	/** Local calendar day, YYYY-MM-DD. */
@@ -524,6 +525,8 @@ export interface UsageRow {
 	cacheWrite: number;
 	reasoning: number;
 	notionalCost: number;
+	/** How many of the line's tokens (all five buckets) had no rate, so its cost leaves them out. */
+	unpricedTokens: number;
 }
 
 /**

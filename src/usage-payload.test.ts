@@ -149,6 +149,7 @@ describe("usagePayloadJson", () => {
 					cacheWrite: 40,
 					reasoning: 50,
 					notionalCost: 1.25,
+					unpricedTokens: 0,
 				},
 			],
 			sources: ["opencode"],

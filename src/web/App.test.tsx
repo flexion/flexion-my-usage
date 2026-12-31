@@ -182,6 +182,7 @@ const PAYLOAD: UsagePayload = {
 			cacheWrite: 0,
 			reasoning: 60,
 			notionalCost: 1.25,
+			unpricedTokens: 0,
 		},
 	],
 	sources: [],
@@ -1141,8 +1142,8 @@ describe("App", () => {
 			{
 				filename: "my-usage-30d-2026-09-01-to-2026-09-02.csv",
 				text:
-					"date,source,provider,model,responses,input_tokens,output_tokens,cache_read_tokens,cache_write_tokens,reasoning_tokens,notional_cost_usd\r\n" +
-					"2026-09-01,claude,p,alpha,2,100,240,300,0,60,1.250000\r\n",
+					"date,source,provider,model,responses,input_tokens,output_tokens,cache_read_tokens,cache_write_tokens,reasoning_tokens,notional_cost_usd,unpriced_tokens\r\n" +
+					"2026-09-01,claude,p,alpha,2,100,240,300,0,60,1.250000,0\r\n",
 			},
 		]);
 	});
@@ -1901,6 +1902,7 @@ function payloadForSource(
 				cacheWrite: 0,
 				reasoning: 0,
 				notionalCost: cost,
+				unpricedTokens: 0,
 			},
 		],
 		days: [

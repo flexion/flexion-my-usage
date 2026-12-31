@@ -20,6 +20,7 @@ const usageRow = (over: Partial<UsageRow> = {}): UsageRow => ({
 	cacheWrite: 4,
 	reasoning: 5,
 	notionalCost: 0.5,
+	unpricedTokens: 0,
 	...over,
 });
 
@@ -51,6 +52,32 @@ describe("ExportSection", () => {
 		expect(section().textContent).toContain("nothing is sent anywhere");
 	});
 
+	it("the note names the unpriced_tokens column and says a cost leaves those tokens out", () => {
+		renderSection([usageRow()]);
+		const note = section().textContent ?? "";
+		expect(note).toContain("unpriced_tokens");
+		expect(note).toMatch(
+			/with unpriced tokens has a cost which leaves them out/,
+		);
+	});
+
+	it("hands a line's unpriced tokens to save in the last column of both files", () => {
+		const saved = renderSection([
+			usageRow({ model: "ghost", notionalCost: 0, unpricedTokens: 15 }),
+		]);
+		fireEvent.click(screen.getByRole("button", { name: "Download CSV" }));
+		fireEvent.click(
+			screen.getByRole("button", { name: "Download summary by model CSV" }),
+		);
+		expect(saved[0]?.text.split("\r\n")[1]).toBe(
+			"2026-09-01,claude,anthropic,ghost,1,1,2,3,4,5,0.000000,15",
+		);
+		expect(saved[1]?.text.split("\r\n").slice(1, 3)).toEqual([
+			"claude,anthropic,ghost,1,1,2,3,4,5,0.000000,15",
+			"TOTAL,,,1,1,2,3,4,5,0.000000,15",
+		]);
+	});
+
 	it("hands the CSV of the window's rows and its filename to save when Download CSV is clicked", () => {
 		const saved = renderSection([
 			usageRow(),
@@ -61,9 +88,9 @@ describe("ExportSection", () => {
 		expect(saved).toHaveLength(1);
 		expect(saved[0]?.filename).toBe("my-usage-30d.csv");
 		expect(saved[0]?.text.split("\r\n")).toEqual([
-			"date,source,provider,model,responses,input_tokens,output_tokens,cache_read_tokens,cache_write_tokens,reasoning_tokens,notional_cost_usd",
-			"2026-09-01,claude,anthropic,m,1,1,2,3,4,5,0.500000",
-			"2026-09-02,claude,anthropic,n,1,1,2,3,4,5,0.500000",
+			"date,source,provider,model,responses,input_tokens,output_tokens,cache_read_tokens,cache_write_tokens,reasoning_tokens,notional_cost_usd,unpriced_tokens",
+			"2026-09-01,claude,anthropic,m,1,1,2,3,4,5,0.500000,0",
+			"2026-09-02,claude,anthropic,n,1,1,2,3,4,5,0.500000,0",
 			"",
 		]);
 	});
@@ -103,10 +130,10 @@ describe("ExportSection", () => {
 		expect(saved[0]?.filename).toBe("my-usage-30d-by-model.csv");
 		expect(saved[0]?.text).toBe(summaryCsv(rows));
 		expect(saved[0]?.text.split("\r\n")).toEqual([
-			"source,provider,model,responses,input_tokens,output_tokens,cache_read_tokens,cache_write_tokens,reasoning_tokens,notional_cost_usd",
-			"claude,anthropic,m,1,1,2,3,4,5,4.000000",
-			"claude,anthropic,n,2,2,4,6,8,10,3.000000",
-			"TOTAL,,,3,3,6,9,12,15,7.000000",
+			"source,provider,model,responses,input_tokens,output_tokens,cache_read_tokens,cache_write_tokens,reasoning_tokens,notional_cost_usd,unpriced_tokens",
+			"claude,anthropic,m,1,1,2,3,4,5,4.000000,0",
+			"claude,anthropic,n,2,2,4,6,8,10,3.000000,0",
+			"TOTAL,,,3,3,6,9,12,15,7.000000,0",
 			"",
 		]);
 	});

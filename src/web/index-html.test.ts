@@ -2,10 +2,9 @@
 // Proves the page declares its own icon, inline. The build copies no public folder
 // (`publicDir: false`), so a link to "/favicon.ico" or "./icon.svg" would name a file the server
 // does not hold and each load would still be answered 404. Only a data URI makes no request.
-import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
+import html from "./index.html?raw";
 
-const html = readFileSync("src/web/index.html", "utf8");
 const icons = [
 	...new DOMParser()
 		.parseFromString(html, "text/html")

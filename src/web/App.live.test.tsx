@@ -57,11 +57,17 @@ function payload(
 	generation: number,
 	laterDayResponses = 0,
 	version: UsageVersion = reading({ claude: "t1" }),
+	laterDayCost = 0,
 ): UsagePayload {
 	return {
 		days: [
 			{ day: "2026-09-01", ...EMPTY_DAY },
-			{ day: "2026-09-02", ...EMPTY_DAY, responses: laterDayResponses },
+			{
+				day: "2026-09-02",
+				...EMPTY_DAY,
+				responses: laterDayResponses,
+				notionalCost: laterDayCost,
+			},
 		],
 		toolDays: [
 			{ day: "2026-09-01", toolReportingResponses: 0, toolUsingResponses: 0 },
@@ -130,6 +136,8 @@ function setup(
 		generation: 1,
 		/** How many responses the answer's second day holds: what a test moves to change that day. */
 		laterDayResponses: 0,
+		/** What the answer's second day cost: the window's notional cost, as its first day is quiet. */
+		cost: 0,
 		/** The change check throws while this is set. */
 		failing,
 		/** A check that has read the version waits for this before answering. */
@@ -139,9 +147,12 @@ function setup(
 	const loads: [WindowSelection, string | null][] = [];
 	const load = vi.fn(async (window: WindowSelection, source: string | null) => {
 		loads.push([window, source]);
-		return payload(server.generation, server.laterDayResponses, {
-			...server.version,
-		});
+		return payload(
+			server.generation,
+			server.laterDayResponses,
+			{ ...server.version },
+			server.cost,
+		);
 	});
 	const loadVersion = vi.fn(async () => {
 		if (server.failing) throw new Error("server went away");
@@ -201,6 +212,23 @@ async function ready(t: ReturnType<typeof setup>, generation = 1) {
 }
 
 describe("App: live refresh", () => {
+	it("moves the tab's title with a refresh, with no reload, and with a window pick", async () => {
+		const t = setup();
+		t.server.cost = 11;
+		await ready(t);
+		expect(document.title).toBe("$11.00 · Last 30 days - my-usage");
+		t.server.cost = 12.5;
+		t.land(reading({ claude: "t2" }));
+		await t.minute();
+		await screen.findByText(onPage(2));
+		expect(t.load).toHaveBeenCalledTimes(2);
+		expect(document.title).toBe("$12.50 · Last 30 days - my-usage");
+		fireEvent.click(screen.getByRole("button", { name: "7 days" }));
+		await waitFor(() =>
+			expect(document.title).toBe("$12.50 · Last 7 days - my-usage"),
+		);
+	});
+
 	it("says the usage was just updated once it has loaded", async () => {
 		await ready(setup());
 		expect(screen.getByText("Updated just now")).toBeTruthy();

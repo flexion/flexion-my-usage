@@ -1,9 +1,5 @@
 import { describe, expect, it } from "vitest";
-import {
-	familyOf,
-	groupModelFamilies,
-	spokenFamilyName,
-} from "./modelFamily";
+import { familyOf, groupModelFamilies, spokenFamilyName } from "./modelFamily";
 import type { RankMeasure } from "./modelRanking";
 import type { ModelRow } from "./modelStacks";
 

@@ -47,6 +47,22 @@ export function familyOf(model: string): string {
 }
 
 /**
+ * What assistive technology says for a family. A family named by an id ("gpt-5") can have a
+ * version labeled the same ("gpt-5", the undated one), and the two would read alike, so the
+ * family is said as "gpt-5 family". Otherwise, and for a family of one model (which the table
+ * shows as that model's plain row), it is just the name. What is seen never changes.
+ */
+export function spokenFamilyName(
+	family: ModelFamily,
+	labelFor: (key: string) => string,
+): string {
+	const shared =
+		family.models.length > 1 &&
+		family.models.some((row) => labelFor(row.key) === family.name);
+	return shared ? `${family.name} family` : family.name;
+}
+
+/**
  * Groups ranked model rows by family. Versions keep their input order; families come out by
  * the chosen measure descending, then cost, tokens and responses, then name, so the order is
  * stable.

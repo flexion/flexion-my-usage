@@ -232,7 +232,12 @@ describe("findModels", () => {
 			const rows = [row("a", "gpt-5.1", 2), row("b", "gpt-5.1", 1)];
 			const labelFor = (key: string) => key;
 			expect(find("b gpt", rows, labelFor)).toEqual([
-				{ id: "b/gpt-5.1", label: "b/gpt-5.1", kind: "model" },
+				{
+					id: "b/gpt-5.1",
+					label: "b/gpt-5.1",
+					spokenName: "b/gpt-5.1",
+					kind: "model",
+				},
 			]);
 		});
 	});

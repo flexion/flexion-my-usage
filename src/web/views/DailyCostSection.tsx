@@ -10,8 +10,11 @@
 // token stack (lib/tokenBucketSeries.ts): Total in Tokens mode stacks each day's input, output,
 // cache read, cache write and reasoning instead of drawing one bar for their sum.
 //
-// And the previous window's daily average as a dashed reference line across the bars or areas
-// (not the pie), labelled "prev avg $12.40/day", so a day above the earlier pace stands out.
+// And two daily averages as reference lines across the bars or areas (not the pie): this window's
+// per completed day (today left out), solid, and the previous window's, dashed, so a day above
+// the earlier pace stands out. They carry no text of their own: a label inside the plot printed
+// over the x-axis day numbers when the average was small next to the bars. A legend row under the
+// chart names them and their figures.
 //
 // Left behind, because this page has nothing for it to show: the billed-vs-subscription split and
 // its hatched bars (every figure here is one notional measure).
@@ -59,6 +62,7 @@ import {
 	dayPoints,
 	previousAverageLabel,
 	seriesTable,
+	thisPeriodAverageLabel,
 } from "../lib/chartSummary";
 import {
 	AREA_CURSOR,
@@ -67,8 +71,10 @@ import {
 	GRID_STYLE,
 	MONEY_AXIS_WIDTH,
 	REFERENCE_COLOR,
+	THIS_PERIOD_COLOR,
 	TOOLTIP_CURSOR,
 } from "../lib/chartTheme";
+import { periodAverage } from "../lib/dailyAverage";
 import {
 	type ChartShape,
 	dayFromSearch,
@@ -132,6 +138,43 @@ const CHART_HEIGHT = 240;
  * drawing them. An area is one path per stack however many days it spans.
  */
 export const MAX_BAR_DAYS = 120;
+
+/** The dash of the previous window's average line, which tells it from the solid one without colour. */
+const PREVIOUS_DASH = "4 3";
+
+/** One entry of the legend under the chart: a swatch of the line, and what it says. */
+function AverageEntry({
+	color,
+	dash,
+	label,
+}: {
+	color: string;
+	dash?: string;
+	label: string;
+}) {
+	return (
+		<li
+			style={{
+				display: "inline-flex",
+				alignItems: "center",
+				gap: "0.4rem",
+			}}
+		>
+			<svg aria-hidden="true" width={20} height={10} style={{ flexShrink: 0 }}>
+				<line
+					x1={0}
+					y1={5}
+					x2={20}
+					y2={5}
+					stroke={color}
+					strokeWidth={2}
+					strokeDasharray={dash}
+				/>
+			</svg>
+			<span>{label}</span>
+		</li>
+	);
+}
 
 /** Rendered size before the browser reports the real one - and the size under test. */
 const INITIAL_DIMENSION = { width: 720, height: CHART_HEIGHT };
@@ -268,6 +311,7 @@ function DrillDownHint({
 export function DailyCostSection({
 	days,
 	previous,
+	today,
 	labelFor,
 	windowLabel,
 	sources,
@@ -280,6 +324,11 @@ export function DailyCostSection({
 	 * From the same source filter as `days`.
 	 */
 	previous: PeriodTotals;
+	/**
+	 * The local calendar day today (YYYY-MM-DD). A window that ends on it leaves it out of its
+	 * average, as the day is not over; a window that ended before it counts every day.
+	 */
+	today: string;
 	labelFor: (key: string) => string;
 	/** The window's name as the caption says it ("Last 7 days", "Month to date"). */
 	windowLabel: string;
@@ -391,7 +440,12 @@ export function DailyCostSection({
 			: byBucket
 				? "token type"
 				: null;
-	// The previous window's average per day, drawn as a line (not on the pie); null when it had none.
+	// This window's average per completed day, and the previous window's average per day, each drawn
+	// as a line (not on the pie) and named in the legend under the chart. The first is null while no
+	// day has completed (only today); the second when the previous window had none of the measure.
+	const points = dayPoints(days, metric);
+	const average = periodAverage(points, today);
+	const averageLabel = thisPeriodAverageLabel(average, fmt.value);
 	const previousTotal =
 		metric === "tokens" ? previous.tokens : previous.notionalCost;
 	const previousAverage = previousAverageLabel(
@@ -402,9 +456,9 @@ export function DailyCostSection({
 	const summary = dailySummary(
 		title,
 		stackName,
-		dayPoints(days, metric),
+		points,
 		fmt.value,
-		previousAverage,
+		previousAverage === null ? [averageLabel] : [averageLabel, previousAverage],
 	);
 	// Built only when the reader opens the disclosure (see ChartTable).
 	const table = () =>
@@ -454,19 +508,23 @@ export function DailyCostSection({
 				width={MONEY_AXIS_WIDTH}
 			/>
 			<Tooltip cursor={cursor} content={tooltip} />
+			{average !== null && (
+				<ReferenceLine
+					// A mean is never above the tallest day, but the float sum can land a hair over it (three
+					// $0.10 days average 0.10000000000000002, above the $0.10 top tick), and recharts drops a
+					// line past the axis by default. "visible" keeps it; it never needs the axis grown.
+					y={average}
+					ifOverflow="visible"
+					stroke={THIS_PERIOD_COLOR}
+				/>
+			)}
 			{previousAverage !== null && (
 				<ReferenceLine
 					y={previousTotal / days.length}
 					// The axis grows to hold the line when it sits above every bar.
 					ifOverflow="extendDomain"
 					stroke={REFERENCE_COLOR}
-					strokeDasharray="4 3"
-					label={{
-						value: previousAverage,
-						position: "insideTopRight",
-						fill: REFERENCE_COLOR,
-						fontSize: 11,
-					}}
+					strokeDasharray={PREVIOUS_DASH}
 				/>
 			)}
 		</>
@@ -677,6 +735,28 @@ export function DailyCostSection({
 							)}
 						</ResponsiveContainer>
 					</div>
+					<ul
+						aria-label="Period averages"
+						style={{
+							display: "flex",
+							flexWrap: "wrap",
+							gap: "0.75rem",
+							listStyle: "none",
+							margin: 0,
+							padding: "0.5rem 0 0",
+							fontSize: "0.7rem",
+							color: "var(--color-text-muted)",
+						}}
+					>
+						<AverageEntry color={THIS_PERIOD_COLOR} label={averageLabel} />
+						{previousAverage !== null && (
+							<AverageEntry
+								color={REFERENCE_COLOR}
+								dash={PREVIOUS_DASH}
+								label={previousAverage}
+							/>
+						)}
+					</ul>
 					{stackBy === "model" && (
 						<StackedSeriesLegend stackKeys={legendKeys} displayKey={labelFor} />
 					)}

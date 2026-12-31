@@ -13,6 +13,7 @@ import {
 	P90_COLOR,
 	REFERENCE_COLOR,
 	STACK_COLORS,
+	THIS_PERIOD_COLOR,
 } from "./web/lib/chartTheme.js";
 import { contrastRatio, cssTokens } from "./web/lib/contrast.fixtures.js";
 
@@ -75,7 +76,7 @@ describe("chart text", () => {
 		}
 	});
 
-	it("the previous-average label is at least 4.5:1 on a card", () => {
+	it("the Distribution mean label is at least 4.5:1 on a card", () => {
 		for (const surface of ["--color-surface", "--color-surface-2"]) {
 			expect(
 				contrastRatio(REFERENCE_COLOR, token(surface)),
@@ -89,6 +90,16 @@ describe("chart text", () => {
 });
 
 describe("graphics against the card", () => {
+	it("the two average lines on the Daily chart are at least 3:1 on a card", () => {
+		for (const color of [THIS_PERIOD_COLOR, REFERENCE_COLOR]) {
+			for (const surface of ["--color-surface", "--color-surface-2"]) {
+				expect(contrastRatio(color, token(surface))).toBeGreaterThanOrEqual(
+					AA_GRAPHIC,
+				);
+			}
+		}
+	});
+
 	it("every stack colour and the alert borders are at least 3:1", () => {
 		for (const color of [
 			...STACK_COLORS,

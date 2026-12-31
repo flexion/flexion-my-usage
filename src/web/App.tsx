@@ -33,6 +33,7 @@ import { RangeForm } from "./components/RangeForm";
 import { SectionNav } from "./components/SectionNav";
 import { SkeletonChart, SkeletonKpiRow } from "./components/Skeleton";
 import { csvFilename } from "./lib/csv";
+import { localDay } from "./lib/dailyAverage";
 import { errorText } from "./lib/errorText";
 import { formatInt } from "./lib/formatters";
 import { type PollEnv, startPolling } from "./lib/livePolling";
@@ -140,6 +141,7 @@ function Dashboard({
 	loadDay,
 	outliersHidden,
 	onToggleOutliers,
+	today,
 }: {
 	payload: UsagePayload;
 	window: WindowSelection;
@@ -151,6 +153,8 @@ function Dashboard({
 	/** Whether the reader has hidden the Efficiency chart's outlier days (held by App). */
 	outliersHidden: boolean;
 	onToggleOutliers: () => void;
+	/** The local calendar day today, which the Daily Cost average leaves out of a window ending on it. */
+	today: string;
 }) {
 	const {
 		days,
@@ -208,6 +212,7 @@ function Dashboard({
 				<DailyCostSection
 					days={days}
 					previous={previous}
+					today={today}
 					labelFor={labelFor}
 					windowLabel={selectionLabel(window)}
 					sources={payload.sources}
@@ -325,6 +330,7 @@ function Body({
 	loadDay,
 	outliersHidden,
 	onToggleOutliers,
+	today,
 }: {
 	state: State;
 	/** The window or range the page is on now, which the ready payload must answer. */
@@ -334,6 +340,8 @@ function Body({
 	loadDay: LoadDay;
 	outliersHidden: boolean;
 	onToggleOutliers: () => void;
+	/** The local calendar day today (see Dashboard). */
+	today: string;
 }) {
 	// An answer for a window or source the reader has just left (Back or Forward moved the URL, and
 	// the load for the new one starts only after this render) is not shown: the sections would
@@ -382,6 +390,7 @@ function Body({
 				loadDay={loadDay}
 				outliersHidden={outliersHidden}
 				onToggleOutliers={onToggleOutliers}
+				today={today}
 			/>
 		</ErrorBoundary>
 	);
@@ -665,6 +674,7 @@ export function App({
 				loadDay={loadDay}
 				outliersHidden={outliersHidden}
 				onToggleOutliers={() => setOutliersHidden((hidden) => !hidden)}
+				today={localDay(now())}
 			/>
 		</main>
 	);

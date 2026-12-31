@@ -2971,34 +2971,29 @@ describe("runCli: a line while a large first scan runs (myusage-gow.90)", () => 
 
 	it("says how many files it is reading before any read has finished, on stderr", async () => {
 		const handles = handlesOf(501);
-		const release: (() => void)[] = [];
+		let open: () => void = () => {};
+		const gate = new Promise<void>((resolve) => {
+			open = resolve;
+		});
+		let readsStarted = 0;
 		const r = record({
 			discover: async () => handles,
-			read: (handle) =>
-				new Promise((resolve) => {
-					release.push(() =>
-						resolve([{ ...row(handle.path, 1), source: "claude" }]),
-					);
-				}),
+			read: async (handle) => {
+				readsStarted++;
+				await gate;
+				return [{ ...row(handle.path, 1), source: "claude" }];
+			},
 		});
 
 		const running = runCli([], r.deps);
 		await turns();
 
-		// The reads are all still pending: the line was written after discovery, before they ended.
-		expect(release.length).toBeGreaterThan(0);
+		// The reads have begun and none can finish: the line was written after discovery, before they ended.
+		expect(readsStarted).toBeGreaterThan(0);
 		expect(r.stderr).toBe("my-usage: reading 501 usage files...\n");
 		expect(r.stdout).toBe("");
 
-		while (release.length < 501) {
-			release.splice(0).forEach((done) => {
-				done();
-			});
-			await turns();
-		}
-		release.splice(0).forEach((done) => {
-			done();
-		});
+		open();
 		expect(await running).toBe(EXIT_OK);
 		expect(r.stderr).toBe("my-usage: reading 501 usage files...\n");
 	});

@@ -130,6 +130,13 @@ function count(n: number): string {
 	return n.toLocaleString("en-US");
 }
 
+/**
+ * More usage files than this on the first look, and a line says they are being read: a full read
+ * of a large session folder took over a minute (myusage-gow.62), with nothing else on the
+ * terminal. At or below it the run reads as quickly as it ever did, and says nothing extra.
+ */
+export const LARGE_FIRST_SCAN_FILES = 500;
+
 /** The one line printed for a failure: an Error's own message, or anything else as text. */
 export function errorMessage(error: unknown): string {
 	return error instanceof Error ? error.message : String(error);
@@ -215,10 +222,16 @@ function sameStamp(a: FileStamp, b: FileStamp): boolean {
  */
 function scanner(
 	deps: CliDeps,
-): (options?: SourceReadOptions) => Promise<Scan> {
+): (
+	options?: SourceReadOptions,
+	discovered?: (handles: readonly SourceHandle[]) => void,
+) => Promise<Scan> {
 	let kept = new Map<string, KeptRead>();
-	return async (readOptions) => {
+	return async (readOptions, discovered) => {
 		const handles = await deps.discover();
+		// After discovery and before the first read: what the caller tells the person is true of
+		// the reads about to start.
+		discovered?.(handles);
 		const next = new Map<string, KeptRead>();
 		// Each handle's read is caught right here, not left to reject out of this pool: a promise
 		// that always resolves (to an ok/error result) can never abort the run its sibling reads
@@ -433,7 +446,13 @@ export async function runCli(
 		// not after a full scan and price-table fetch.
 		const files = await deps.loadAssets();
 		const scanSources = scanner(deps);
-		const scan = await scanSources();
+		const scan = await scanSources(undefined, (handles) => {
+			if (handles.length > LARGE_FIRST_SCAN_FILES) {
+				deps.stderr(
+					`my-usage: reading ${count(handles.length)} usage files...\n`,
+				);
+			}
+		});
 		if (scan.handles.length === 0) deps.stderr(NO_DATA_HINT);
 		// Computed before the per-database warnings below so their wording can say the true thing:
 		// "continuing with what's left" is only accurate when something actually is left

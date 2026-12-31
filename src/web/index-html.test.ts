@@ -22,12 +22,16 @@ describe("src/web/index.html icon", () => {
 
 	it("points at an inline data:image/svg+xml URI, not a file the build does not hold", () => {
 		expect(href.startsWith(PREFIX)).toBe(true);
+		// A browser reads a raw "#" as the start of a URL fragment and drops the rest of the image.
+		expect(new URL(href).hash).toBe("");
 	});
 
 	it("decodes to one root svg element with a viewBox", () => {
 		const doc = new DOMParser().parseFromString(svgText, "image/svg+xml");
 		expect(doc.querySelector("parsererror")).toBeNull();
 		expect(doc.documentElement.localName).toBe("svg");
+		// Without the SVG namespace a browser does not render the image.
+		expect(doc.documentElement.namespaceURI).toBe("http://www.w3.org/2000/svg");
 		expect(doc.documentElement.getAttribute("viewBox")).toMatch(/\S/);
 		expect(doc.querySelectorAll("svg")).toHaveLength(1);
 	});

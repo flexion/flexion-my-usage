@@ -830,11 +830,14 @@ function projectsCollector(t: RowTable): Collector<ProjectTotals[]> {
 	};
 }
 
+/** The costliest sessions of the window, and how many sessions the window had before the cut. */
+type SessionsTop = { sessions: SessionTotals[]; count: number };
+
 function sessionsCollector(
 	t: RowTable,
 	span: Span,
 	source: number,
-): Collector<SessionTotals[]> {
+): Collector<SessionsTop> {
 	const count = t.sessions.length;
 	const responses = new Float64Array(count);
 	const tokens = new Float64Array(count);
@@ -958,7 +961,7 @@ function sessionsCollector(
 				},
 			]);
 			for (const i of sorted) addModel(i);
-			return top.map((session): SessionTotals => {
+			const sessions = top.map((session): SessionTotals => {
 				const { sessionId, source: from } = t.sessions[session] as {
 					sessionId: string;
 					source: number;
@@ -984,6 +987,7 @@ function sessionsCollector(
 					),
 				};
 			});
+			return { sessions, count: seen.length };
 		},
 	};
 }
@@ -1245,7 +1249,7 @@ export function aggregateSessions(
 	windowDays: number,
 	now: Date,
 ): SessionTotals[] {
-	return collectOne(rows, spanOf(windowDays, now), sessionsCollector);
+	return collectOne(rows, spanOf(windowDays, now), sessionsCollector).sessions;
 }
 
 /**
@@ -1277,6 +1281,7 @@ export type WindowAggregates = Pick<
 	| "latency"
 	| "projects"
 	| "sessions"
+	| "sessionCount"
 	| "breakdown"
 >;
 
@@ -1303,7 +1308,7 @@ export function aggregateWindow(
 	const skills = skillsCollector(table);
 	const latency = latencyCollector(table);
 	const projects = projectsCollector(table);
-	const sessions = sessionsCollector(table, span, sourceId);
+	const sessionsTop = sessionsCollector(table, span, sourceId);
 	const breakdown = breakdownCollector(table, span);
 	const rates = ratesCollector(table);
 	const pricedTokens = pricedTokensCollector(table);
@@ -1318,7 +1323,7 @@ export function aggregateWindow(
 			skills,
 			latency,
 			projects,
-			sessions,
+			sessionsTop,
 			breakdown,
 			rates,
 			pricedTokens,
@@ -1326,6 +1331,7 @@ export function aggregateWindow(
 		previous.add,
 	);
 	const earlier = previous.finish();
+	const { sessions, count: sessionCount } = sessionsTop.finish();
 	return {
 		days: days.finish(),
 		toolDays: toolDays.finish(),
@@ -1337,7 +1343,8 @@ export function aggregateWindow(
 		skills: skills.finish(),
 		latency: latency.finish(),
 		projects: projects.finish(),
-		sessions: sessions.finish(),
+		sessions,
+		sessionCount,
 		breakdown: breakdown.finish(),
 	};
 }

@@ -124,11 +124,14 @@ function SessionDetail({
 
 export function SessionsSection({
 	sessions,
+	sessionCount,
 	labelFor,
 	windowLabel,
 }: {
 	/** The window's costliest, as the data route sends them (see aggregateSessions). */
 	sessions: SessionTotals[];
+	/** How many sessions the window had, of which `sessions` are the costliest. */
+	sessionCount: number;
 	labelFor: (key: string) => string;
 	windowLabel: string;
 }) {
@@ -164,6 +167,9 @@ export function SessionsSection({
 	// A click on the row, off its button, focuses nothing, so the table (focusable by script only)
 	// is where focus comes back to on close.
 	const table = useRef<HTMLTableElement>(null);
+	// The payload lists at most the costliest ten: a window with more says so, and that a sort
+	// reorders only those.
+	const cut = sessionCount > sessions.length;
 	return (
 		<Card label="Sessions" id={SECTION_IDS.sessions}>
 			<SectionHeader title="Sessions" />
@@ -172,11 +178,17 @@ export function SessionsSection({
 			) : (
 				<>
 					<p style={NOTE}>
-						{windowLabel}: the costliest sessions, counting only the responses
-						inside the window. Click a row to see its models. Only a session's
-						id, times, folder path and token counts are read, never message
-						text. A model with no published price counts as $0 (see Needs
-						pricing).
+						{windowLabel}:{" "}
+						{cut
+							? `the ${formatInt(sessions.length)} costliest of ${formatInt(sessionCount)} sessions`
+							: `all ${formatInt(sessionCount)} ${sessionCount === 1 ? "session" : "sessions"}`}
+						, counting only the responses inside the window.
+						{cut
+							? ` A sort reorders only the ${formatInt(sessions.length)} listed.`
+							: ""}{" "}
+						Click a row to see its models. Only a session's id, times, folder
+						path and token counts are read, never message text. A model with no
+						published price counts as $0 (see Needs pricing).
 					</p>
 					<TableScroller name="Costliest sessions">
 						<table

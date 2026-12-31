@@ -307,7 +307,13 @@ describe("App", () => {
 	});
 
 	it("says in the Sessions note how many sessions the payload says the window had, beside the ones listed", async () => {
-		await renderApp(async () => ({ ...PAYLOAD, sessionCount: 1_143 }));
+		render(
+			<App
+				loadDay={neverLoadDay}
+				save={noSave}
+				load={async () => ({ ...PAYLOAD, sessionCount: 1_143 })}
+			/>,
+		);
 		const sessions = await screen.findByRole("region", { name: "Sessions" });
 		expect(sessions.textContent).toContain(
 			"the 1 costliest of 1,143 sessions, counting only the responses inside the window",

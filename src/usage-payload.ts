@@ -499,7 +499,7 @@ export interface SessionTotals {
 	project: string;
 	/** When its earliest response in the window completed, as an ISO 8601 timestamp. */
 	start: string;
-	/** When its latest response in the window completed, as an ISO 8601 timestamp (myusage-gow.79). */
+	/** When its latest response in the window completed, as an ISO 8601 timestamp. */
 	end: string;
 	responses: number;
 	tokens: number;

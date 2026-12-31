@@ -26,7 +26,7 @@ const session = (
 		},
 	],
 	// A session's end is its start unless a test says otherwise (one response).
-	end: over.end ?? over.start ?? day(1),
+	end: over.start ?? day(1),
 	...over,
 });
 

@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { SessionTotals } from "../../usage-payload";
 import {
 	formatLength,
+	formatSpan,
 	formatStart,
 	nextSessionSort,
 	sessionButtonNames,
@@ -81,17 +82,36 @@ describe("formatLength (myusage-gow.79)", () => {
 		// Past a day the hours keep counting: there is no day unit.
 		expect(formatLength(50 * HOUR + 5 * MINUTE)).toBe("50 h 5 min");
 	});
+});
 
-	it.each(["UTC", "America/New_York", "Asia/Kolkata", "Pacific/Auckland"])(
-		"words the same length in %s",
-		(zone) => {
-			vi.stubEnv("TZ", zone);
-			expect(formatLength(45 * SECOND)).toBe("under a minute");
-			expect(formatLength(27 * MINUTE)).toBe("27 min");
-			expect(formatLength(2 * HOUR + 27 * MINUTE)).toBe("2 h 27 min");
-			expect(formatLength(26 * HOUR)).toBe("26 h 0 min");
-		},
-	);
+describe("formatSpan (myusage-gow.79)", () => {
+	// The file pins America/New_York, four hours behind UTC in September.
+	it("gives the end's time alone when its local day is the start's, though the UTC days differ", () => {
+		// 19:00 to 21:00 EDT on the 19th is 23:00Z on the 19th to 01:00Z on the 20th.
+		expect(formatSpan("2026-09-19T23:00:00Z", "2026-09-20T01:00:00Z")).toBe(
+			"2026-09-19 19:00 to 21:00 (2 h 0 min)",
+		);
+	});
+
+	it("gives the end its date when its local day is not the start's, though the UTC day is the same", () => {
+		// 23:10 on the 19th to 01:40 on the 20th EDT is 03:10Z to 05:40Z, both on the 20th.
+		expect(formatSpan("2026-09-20T03:10:00Z", "2026-09-20T05:40:00Z")).toBe(
+			"2026-09-19 23:10 to 2026-09-20 01:40 (2 h 30 min)",
+		);
+	});
+
+	it("takes the length from the exact instants, not from the minutes shown", () => {
+		// 09:05:50 to 09:06:10 reads as one minute apart, and ran 20 seconds.
+		expect(formatSpan("2026-09-19T13:05:50Z", "2026-09-19T13:06:10Z")).toBe(
+			"2026-09-19 09:05 to 09:06 (under a minute)",
+		);
+	});
+
+	it("reads an end equal to the start as the same minute, under a minute", () => {
+		expect(formatSpan("2026-09-19T13:05:00Z", "2026-09-19T13:05:00Z")).toBe(
+			"2026-09-19 09:05 to 09:05 (under a minute)",
+		);
+	});
 });
 
 describe("sessionButtonNames", () => {

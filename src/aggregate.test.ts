@@ -1909,18 +1909,6 @@ describe("aggregateSessions", () => {
 			expect(session?.start).toBe(at(2026, 9, 18, 9).toISOString());
 			expect(session?.end).toBe(at(2026, 9, 19, 10).toISOString());
 		});
-
-		it("counts only the chosen source's rows", () => {
-			const rows = [
-				inSession("s1", { source: "claude", timestamp: at(2026, 9, 18, 9) }),
-				inSession("s1", { source: "claude", timestamp: at(2026, 9, 18, 10) }),
-				inSession("s1", { source: "codex", timestamp: at(2026, 9, 18, 15) }),
-			];
-			const endOf = (source: string) =>
-				aggregateWindow(tabulate(rows), 3, now(), source).sessions[0]?.end;
-			expect(endOf("claude")).toBe(at(2026, 9, 18, 10).toISOString());
-			expect(endOf("codex")).toBe(at(2026, 9, 18, 15).toISOString());
-		});
 	});
 
 	it("takes the project from the earliest response that names one, else 'unknown'", () => {
@@ -2015,13 +2003,30 @@ describe("aggregateSessions", () => {
 	it("keeps the same session id from two sources apart, even when their rows are interleaved", () => {
 		expect(
 			sessions([
-				inSession("s1", { source: "claude", notionalCost: 1 }),
-				inSession("s1", { source: "codex", notionalCost: 2 }),
-				inSession("s1", { source: "claude", notionalCost: 1.5 }),
-			]).map((entry) => [entry.source, entry.responses, entry.notionalCost]),
+				inSession("s1", {
+					source: "claude",
+					notionalCost: 1,
+					timestamp: at(2026, 9, 18, 9),
+				}),
+				inSession("s1", {
+					source: "codex",
+					notionalCost: 2,
+					timestamp: at(2026, 9, 18, 15),
+				}),
+				inSession("s1", {
+					source: "claude",
+					notionalCost: 1.5,
+					timestamp: at(2026, 9, 18, 10),
+				}),
+			]).map((entry) => [
+				entry.source,
+				entry.responses,
+				entry.notionalCost,
+				entry.end,
+			]),
 		).toEqual([
-			["claude", 2, 2.5],
-			["codex", 1, 2],
+			["claude", 2, 2.5, at(2026, 9, 18, 10).toISOString()],
+			["codex", 1, 2, at(2026, 9, 18, 15).toISOString()],
 		]);
 	});
 

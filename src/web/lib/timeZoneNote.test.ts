@@ -60,4 +60,9 @@ describe("timeZoneNote", () => {
 		expect(timeZoneNote(null, "Asia/Tokyo", JANUARY)).toBeUndefined();
 		expect(timeZoneNote(undefined, "Asia/Tokyo", JANUARY)).toBeUndefined();
 	});
+
+	it("says nothing, and does not throw, when the browser reports no zone of its own (undefined or null)", () => {
+		expect(timeZoneNote("Europe/Berlin", undefined, JANUARY)).toBeUndefined();
+		expect(timeZoneNote("Europe/Berlin", null, JANUARY)).toBeUndefined();
+	});
 });

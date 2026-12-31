@@ -4182,6 +4182,26 @@ describe("App: the time zone the days are counted in (myusage-gow.92)", () => {
 		expect(screen.queryByRole("alert")).toBeNull();
 	});
 
+	it("renders normally and says nothing when the browser cannot name its own zone (Intl reports none)", async () => {
+		// With a TZ that Intl cannot name, resolvedOptions().timeZone is undefined.
+		vi.stubEnv("TZ", "Foo/Bar");
+		expect(Intl.DateTimeFormat().resolvedOptions().timeZone).toBeUndefined();
+		render(
+			<App
+				loadDay={neverLoadDay}
+				save={noSave}
+				load={inZone("Europe/Berlin")}
+			/>,
+		);
+		expect(
+			await screen.findByRole("region", { name: "Notional Cost" }),
+		).toBeTruthy();
+		expect(screen.getByRole("heading", { name: "my-usage" })).toBeTruthy();
+		expect(screen.queryByText(/Days are counted in/)).toBeNull();
+		expect(screen.queryByText(/undefined/)).toBeNull();
+		expect(screen.queryByRole("alert")).toBeNull();
+	});
+
 	it("says nothing when the server could not name its zone (null)", async () => {
 		render(
 			<App

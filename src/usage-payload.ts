@@ -614,7 +614,7 @@ export interface UsagePayload {
 	 * the zone the days above are counted in. The page draws times in the browser's zone, so when the
 	 * two are at different offsets (a page reached through a forwarded port from another zone, a run
 	 * with TZ set) a line under the title says which zone the days follow. Null when Node cannot
-	 * name the zone (a TZ it doesn't know) or names it with something Intl rejects; the page then
+	 * name the zone (a TZ it applies but cannot name, such as JST-9 or an unknown Foo/Bar) or names it with something Intl rejects; the page then
 	 * says nothing. A server older than this field leaves it out, which the page treats the same.
 	 */
 	timeZone: string | null;

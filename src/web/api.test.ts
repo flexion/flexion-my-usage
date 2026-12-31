@@ -47,6 +47,7 @@ const PAYLOAD: UsagePayload = {
 	planMonthlyPrice: null,
 	skipped: { skipped: 0, total: 1 },
 	oldestDays: {},
+	timeZone: "UTC",
 	reading: { newest: {}, skipped: 0, total: 1 },
 };
 

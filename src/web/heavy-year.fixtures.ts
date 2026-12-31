@@ -310,6 +310,7 @@ export function heavyYearPayload(): UsagePayload {
 		planMonthlyPrice: 200,
 		skipped: { skipped: 0, total: 3 },
 		oldestDays: {},
+		timeZone: "UTC",
 		reading: { newest: {}, skipped: 0, total: 3 },
 	};
 }

@@ -42,6 +42,7 @@ import { unreachableText } from "./lib/liveStatus";
 import { modelLabeler, rankModels } from "./lib/modelStacks";
 import { PAGE_TITLE, pageTitle } from "./lib/pageTitle";
 import { monthProjection } from "./lib/projection";
+import { timeZoneNote } from "./lib/timeZoneNote";
 import { updatedText } from "./lib/updatedAge";
 import { useScrollToHash } from "./lib/useScrollToHash";
 import { useSourceParam } from "./lib/useSourceParam";
@@ -559,6 +560,16 @@ export function App({
 	}, [load, selection, problem, requestedSource, now]);
 	const ready = state.status === "ready";
 	const unreachable = unreachableText(misses.count, misses.since);
+	// Under the title, once an answer is on show: which zone its days follow, when the browser's
+	// is at another offset (myusage-gow.92).
+	const note =
+		state.status === "ready"
+			? timeZoneNote(
+					state.payload.timeZone,
+					Intl.DateTimeFormat().resolvedOptions().timeZone,
+					now(),
+				)
+			: undefined;
 	// The tab's title says what is on show (myusage-gow.84): the cost, window and source of the
 	// answer, so a pinned tab shows the latest answer (live polling pauses while the tab is hidden, so
 	// the title catches up once the tab is shown again), and the page's name otherwise.
@@ -662,6 +673,17 @@ export function App({
 						Your coding-agent usage, read from this machine and priced at
 						published rates. Nothing leaves it.
 					</p>
+					{note !== undefined && (
+						<p
+							style={{
+								margin: "0.25rem 0 0",
+								fontSize: "0.8125rem",
+								color: "var(--color-text-subtle)",
+							}}
+						>
+							{note}
+						</p>
+					)}
 					{live !== undefined && ready && (
 						<p
 							style={{

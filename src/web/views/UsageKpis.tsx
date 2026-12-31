@@ -33,7 +33,7 @@ export function UsageKpis({
 	/** How many days that window (and this one) cover, for the badges' "vs previous N days". */
 	previousDays: number;
 	/** True for Today: the previous period is yesterday up to the same clock time, not all of it. */
-	sameTimeOfDay?: boolean;
+	sameTimeOfDay: boolean;
 	/** What the subscriptions cost per month, or null when none was entered (no Plan Value tile). */
 	planMonthlyPrice: number | null;
 	windowLabel: string;

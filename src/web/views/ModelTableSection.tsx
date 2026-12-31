@@ -481,7 +481,7 @@ export function ModelTableSection({
 	/** How many days that window (and this one) cover, for the change's spoken label. */
 	previousDays: number;
 	/** True for Today: the change is against yesterday up to the same clock time. */
-	sameTimeOfDay?: boolean;
+	sameTimeOfDay: boolean;
 }) {
 	// The rank is in the address (myusage-gow.73), not state here: the dashboard is swapped for a
 	// loading skeleton at every window or source pick, which unmounts this section. A toggle is

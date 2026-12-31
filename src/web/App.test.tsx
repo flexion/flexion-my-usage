@@ -1766,6 +1766,13 @@ describe("App: the time-window picker", () => {
 		const chart = screen.getByRole("region", { name: "Daily Cost" });
 		expect(chart.textContent).toContain("Today");
 		expect(chart.textContent).not.toMatch(/Last \d+ days/);
+		// Its dashed reference line is yesterday's part-day total, not a per-day average.
+		expect(chart.textContent).toContain("Yesterday by this time $0.50");
+		expect(chart.textContent).not.toContain("Prev period avg");
+		expect(
+			screen.getByRole("img", { name: /^Daily / }).getAttribute("aria-label"),
+		).toContain("Yesterday by this time $0.50");
+		expect(byModel.textContent).toContain("vs yesterday by the same time (cost)");
 		await expectNoAxeViolations(document.body);
 	});
 

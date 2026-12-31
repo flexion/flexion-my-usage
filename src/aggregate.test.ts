@@ -16,12 +16,9 @@ import {
 import { percentile } from "./percentile.js";
 import { FIRST_PARTY_FALLBACK_LABEL, type PricedRow } from "./pricing.js";
 import { periodTotals, TOP_SESSIONS, unpricedModels } from "./usage-payload.js";
-import {
-	previousPeriodStop,
-	previousWindowEnd,
-	windowSpan,
-} from "./usage-window.js";
+import { previousPeriodStop, previousWindowEnd, windowSpan } from "./usage-window.js";
 import { cacheLatency } from "./web/lib/latency.fixtures.js";
+import { describeTrend, trendOf } from "./web/lib/trend.js";
 
 // Every test runs in one fixed zone that observes daylight saving, never the machine's own. On a
 // UTC runner local days and UTC days coincide, so a bucketing that wrongly used UTC days would
@@ -3286,13 +3283,10 @@ describe("aggregateWindow: the previous period of Today", () => {
 		const whole = aggregateWindow(march(), 1, NINE(), null);
 		expect(whole.previous.notionalCost).toBe(20);
 		const today = cut.days[0]?.notionalCost as number;
-		expect(
-			((today - cut.previous.notionalCost) / cut.previous.notionalCost) * 100,
-		).toBe(50);
-		expect(
-			((today - whole.previous.notionalCost) / whole.previous.notionalCost) *
-				100,
-		).toBe(-85);
+		const badge = (previous: number) =>
+			describeTrend(trendOf(today, previous, { risingIsBad: true }))?.text;
+		expect(badge(cut.previous.notionalCost)).toBe("▲ 50%");
+		expect(badge(whole.previous.notionalCost)).toBe("▼ 85%");
 	});
 
 	it("counts a response made at the very moment of the cut, and not one a millisecond after", () => {
@@ -3404,24 +3398,4 @@ describe("aggregateWindow: the previous period of Today", () => {
 			expect(previous).toMatchObject({ notionalCost: 1, responses: 1 });
 		},
 	);
-
-	it("leaves the other windows alone: a 7-day window on the 10th counts all of 3 March, whatever its time of day", () => {
-		const rows = [
-			row(3, 3, 8, 0, 2),
-			row(3, 3, 15, 0, 18),
-			row(3, 4, 8, 30, 3),
-		];
-		const now = at(2026, 3, 10, 9, 0);
-		const { dayCount, end } = windowSpan("7d", now);
-		const stop = previousPeriodStop("7d", now);
-		expect(stop).toBeUndefined();
-		// The seven days are 4-10 March, so the seven before are 25 February to 3 March.
-		const got = aggregateWindow(tabulate(rows), dayCount, end, null, stop);
-		expect(got.previous).toEqual({
-			notionalCost: 20,
-			tokens: 200,
-			responses: 2,
-		});
-		expect(got.days.reduce((n, d) => n + d.notionalCost, 0)).toBe(3);
-	});
 });

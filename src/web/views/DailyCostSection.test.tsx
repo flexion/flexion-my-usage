@@ -106,11 +106,13 @@ function renderSection(
 	sources: string[] = [],
 	previous: PeriodTotals = NO_PREVIOUS,
 	today = LATER,
+	sameTimeOfDay = false,
 ) {
 	return render(
 		<DailyCostSection
 			days={days}
 			previous={previous}
+			sameTimeOfDay={sameTimeOfDay}
 			today={today}
 			sources={sources}
 			labelFor={modelLabeler(days)}
@@ -1337,6 +1339,7 @@ describe("DailyCostSection: its choices in the page URL", () => {
 				<DailyCostSection
 					days={days}
 					previous={NO_PREVIOUS}
+					sameTimeOfDay={false}
 					today={LATER}
 					sources={ALL_SOURCES}
 					labelFor={modelLabeler(days)}
@@ -1562,6 +1565,48 @@ describe("DailyCostSection: the period averages", () => {
 		]);
 		expect(solid(container)).toHaveLength(0);
 		expect(dashed(container)).toHaveLength(1);
+	});
+
+	describe("for Today, whose previous period is part of yesterday", () => {
+		const TODAY_DAY = [day("2026-12-30", [totals("alpha", 3, 300)])];
+		const drawToday = (previous: PeriodTotals) =>
+			renderSection(
+				TODAY_DAY,
+				"Today",
+				["claude", "codex"],
+				previous,
+				"2026-12-30",
+				true,
+			);
+
+		it("names the dashed line as yesterday by this time, the part-day total and not a per-day average", () => {
+			const { container } = drawToday({ ...PREVIOUS, notionalCost: 35 });
+			expect(entries()).toEqual([
+				"This period avg: no completed day yet",
+				"Yesterday by this time $35.00",
+			]);
+			expect(dashed(container)).toHaveLength(1);
+			click("Tokens");
+			expect(entries()[1]).toBe("Yesterday by this time 3.60M");
+		});
+
+		it("says it in the chart's spoken summary too, with no per-day wording for it", () => {
+			drawToday({ ...PREVIOUS, notionalCost: 35 });
+			const name =
+				screen
+					.getByRole("img", { name: /^Daily / })
+					.getAttribute("aria-label") ?? "";
+			expect(name).toContain(
+				"This period avg: no completed day yet. Yesterday by this time $35.00. The data table",
+			);
+			expect(name).not.toContain("Prev period avg");
+		});
+
+		it("has no line, and no entry, when yesterday had none of the measure by this time", () => {
+			const { container } = drawToday(NO_PREVIOUS);
+			expect(entries()).toEqual(["This period avg: no completed day yet"]);
+			expect(lines(container)).toHaveLength(0);
+		});
 	});
 
 	it("draws this window's line at zero when every completed day was quiet and only today has usage", () => {
@@ -1810,6 +1855,7 @@ describe("DailyCostSection: stepping the day drawer to a neighbouring day", () =
 			<DailyCostSection
 				days={STEP_DAYS}
 				previous={NO_PREVIOUS}
+				sameTimeOfDay={false}
 				today={LATER}
 				sources={[]}
 				labelFor={modelLabeler(STEP_DAYS)}

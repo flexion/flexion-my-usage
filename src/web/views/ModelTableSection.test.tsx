@@ -71,7 +71,7 @@ function section(
 	previousDays = 7,
 	rates: RateCard[] = [],
 	pricedTokens: PricedTokens[] = [],
-	sameTimeOfDay?: boolean,
+	sameTimeOfDay = false,
 ) {
 	return render(
 		<ModelTableSection
@@ -757,6 +757,22 @@ describe("the vs previous column", () => {
 		expect(allCells()[0]?.[5]).toBe("vs previous (tokens)");
 		rankBy("Responses");
 		expect(allCells()[0]?.[5]).toBe("vs previous (responses)");
+	});
+
+	it("for Today heads the column with yesterday by the same time, and names the measure", () => {
+		section(
+			[row("claude-opus-4-1", 3, 100)],
+			label,
+			[],
+			[],
+			1,
+			[],
+			[],
+			true,
+		);
+		expect(allCells()[0]?.[5]).toBe("vs yesterday by the same time (cost)");
+		rankBy("Tokens");
+		expect(allCells()[0]?.[5]).toBe("vs yesterday by the same time (tokens)");
 	});
 
 	it("says up, down, flat and new, each with its arrow and words and a spoken label naming the window", () => {

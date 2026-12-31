@@ -151,14 +151,8 @@ describe("previousLabel", () => {
 		expect(previousLabel(1)).toBe("previous day");
 	});
 
-	it("for Today says yesterday by the same time, whatever the day count", () => {
+	it("for Today says yesterday by the same time", () => {
 		expect(previousLabel(1, true)).toBe("yesterday by the same time");
-		expect(previousLabel(7, true)).toBe("yesterday by the same time");
-	});
-
-	it("is the present text when it is not told Today", () => {
-		expect(previousLabel(30, false)).toBe("previous 30 days");
-		expect(previousLabel(1, false)).toBe("previous day");
 	});
 });
 

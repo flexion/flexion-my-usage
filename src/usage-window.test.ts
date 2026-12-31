@@ -13,6 +13,7 @@ import {
 	windowDayCount,
 	windowSearch,
 	windowSpan,
+	WINDOW_IDS,
 } from "./usage-window.js";
 
 describe("parseWindow", () => {
@@ -572,7 +573,7 @@ describe("previousPeriodStop", () => {
 		).toEqual([2025, 12, 31, 23, 55, 0, 0]);
 	});
 
-	it("keeps the local clock time on the days after the clocks change, which are 23 and 25 hours long", () => {
+	it("keeps the local clock time on the day after a clock change (23 and 25 hours long) and on the change day itself", () => {
 		// Spring forward, 8 March 2026: now is the 9th and the stop is 09:00 on the 8th (EDT).
 		const spring = previousPeriodStop("today", new Date(2026, 2, 9, 9, 0));
 		expect(fields(spring)).toEqual([2026, 3, 8, 9, 0, 0, 0]);
@@ -589,9 +590,28 @@ describe("previousPeriodStop", () => {
 		expect(onFall?.toISOString()).toBe("2026-10-31T13:00:00.000Z");
 	});
 
+	it("when the same clock time does not exist or happens twice yesterday, takes what JavaScript's local-time rules give", () => {
+		// The chosen behavior, pinned so a change is deliberate: the stop is built from local calendar
+		// fields, so a time that falls in a skipped hour resolves forward, and a repeated hour
+		// resolves to its first occurrence.
+		// Now 02:30 on 9 March: 02:30 on the 8th was skipped (02:00 became 03:00), so the stop is
+		// 03:30 EDT, the hour after it.
+		const skipped = previousPeriodStop("today", new Date(2026, 2, 9, 2, 30));
+		expect(fields(skipped)).toEqual([2026, 3, 8, 3, 30, 0, 0]);
+		expect(skipped?.toISOString()).toBe("2026-03-08T07:30:00.000Z");
+		// Now 01:30 EST on 2 November: 01:30 on 1 November happened twice, and the stop is the
+		// first of them, EDT.
+		const repeated = previousPeriodStop(
+			"today",
+			new Date("2026-11-02T06:30:00.000Z"),
+		);
+		expect(fields(repeated)).toEqual([2026, 11, 1, 1, 30, 0, 0]);
+		expect(repeated?.toISOString()).toBe("2026-11-01T05:30:00.000Z");
+	});
+
 	it("is nothing for every other window, so the whole previous period counts", () => {
 		const now = new Date(2026, 2, 4, 9, 0);
-		for (const window of ["7d", "30d", "90d", "mtd", "last-month"] as const) {
+		for (const window of WINDOW_IDS.filter((id) => id !== "today")) {
 			expect(previousPeriodStop(window, now), window).toBeUndefined();
 		}
 	});
@@ -610,7 +630,7 @@ describe("previousPeriodStop", () => {
 describe("comparesToSameTime", () => {
 	it("is true for Today alone", () => {
 		expect(comparesToSameTime("today")).toBe(true);
-		for (const window of ["7d", "30d", "90d", "mtd", "last-month"] as const) {
+		for (const window of WINDOW_IDS.filter((id) => id !== "today")) {
 			expect(comparesToSameTime(window), window).toBe(false);
 		}
 		expect(comparesToSameTime({ from: "2026-03-04", to: "2026-03-04" })).toBe(

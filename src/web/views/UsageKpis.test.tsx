@@ -28,7 +28,7 @@ function renderKpis(
 			totals={totals}
 			previous={previous}
 			previousDays={days}
-			sameTimeOfDay={reach.sameTimeOfDay}
+			sameTimeOfDay={reach.sameTimeOfDay ?? false}
 			planMonthlyPrice={planMonthlyPrice}
 			windowLabel="Last 30 days"
 			projection={projection}

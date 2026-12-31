@@ -1579,6 +1579,21 @@ describe("DailyCostSection: the period averages", () => {
 		expect(dashed(container)).toHaveLength(0);
 	});
 
+	it("still draws this window's line when every completed day costs the same and the float mean tops the axis", () => {
+		// Three days of $0.10: the mean 0.1 + 0.1 + 0.1 over 3 is 0.10000000000000002, a hair above
+		// the $0.10 top tick. A line past the axis is dropped unless it is told to stay.
+		const same = ["2026-12-27", "2026-12-28", "2026-12-29"].map((d) =>
+			day(d, [totals("alpha", 0.1, 100)]),
+		);
+		const { container } = draw(NO_PREVIOUS, same, "2026-12-30");
+		for (const stack of ["By model", "Total"]) {
+			click(stack);
+			expect(entries()).toEqual(["This period avg $0.10/day"]);
+			expect(solid(container)).toHaveLength(1);
+			expect(dashed(container)).toHaveLength(0);
+		}
+	});
+
 	it("has no previous line and no entry for it when the previous window had none of the measure", () => {
 		const { container } = draw({ ...PREVIOUS, notionalCost: 0 });
 		expect(entries()).toEqual([THIS_COST]);

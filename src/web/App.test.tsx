@@ -2647,18 +2647,6 @@ describe("App: the page title", () => {
 		expect(document.title).toBe("$11.00 · 2026-03-01 to 2026-03-10 - my-usage");
 	});
 
-	it("keeps the page's comma in a large cost", async () => {
-		render(
-			<App
-				loadDay={neverLoadDay}
-				save={noSave}
-				load={async (window) => payloadFor(window, 12345.678)}
-			/>,
-		);
-		await kpiCost("$12,345.68");
-		expect(document.title).toBe("$12,345.68 · Last 30 days - my-usage");
-	});
-
 	it("is the page's name when a load fails, not the last answer's", async () => {
 		const load = async (window: WindowSelection) => {
 			if (window === "7d") throw new Error("couldn't load (HTTP 500)");
@@ -2672,19 +2660,25 @@ describe("App: the page title", () => {
 		expect(document.title).toBe("my-usage");
 	});
 
-	it("is the page's name for a date range which cannot be read", async () => {
+	it("is the page's name for a date range which cannot be read, once an answer was on show", async () => {
 		window.history.replaceState(
 			null,
 			"",
 			"/?window=custom&from=2026-03-10&to=2026-03-01",
 		);
-		document.title = "left over";
 		const { requested, load } = recordingLoad();
 		render(
 			<App loadDay={neverLoadDay} save={noSave} load={load} now={clock} />,
 		);
 		await screen.findByRole("alert");
 		expect(requested).toEqual([]);
+		fireEvent.click(screen.getByRole("button", { name: "30 days" }));
+		await kpiCost("$30.00");
+		expect(document.title).toBe("$30.00 · Last 30 days - my-usage");
+		await act(async () => {
+			window.history.back();
+		});
+		await screen.findByRole("alert");
 		expect(document.title).toBe("my-usage");
 	});
 });

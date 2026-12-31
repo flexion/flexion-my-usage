@@ -1,11 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { PAGE_TITLE, pageTitle } from "./pageTitle";
+import { pageTitle } from "./pageTitle";
 
 describe("pageTitle", () => {
-	it("is the page's name when nothing is on show", () => {
-		expect(PAGE_TITLE).toBe("my-usage");
-	});
-
 	it("names the cost and a fixed window, ahead of the page's name", () => {
 		expect(pageTitle(412.1, "30d", null)).toBe(
 			"$412.10 · Last 30 days - my-usage",

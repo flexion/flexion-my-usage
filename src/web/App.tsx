@@ -324,8 +324,9 @@ export function announcement(state: State): string {
 
 /**
  * The tab's title for what the page shows: the answer's cost, window and source, or the page's name
- * when no answer is on show. An answer whose days cannot be summed (the page's sections catch such
- * a payload one by one, each in its own boundary) is no answer to name, so the title stays the page's.
+ * when no answer is on show. An answer whose days cannot be summed (a payload with no usable days,
+ * which the page's error boundaries catch and show as an error instead of the answer) is no answer to
+ * name, so the title stays the page's.
  */
 function titleOf(state: State): string {
 	if (state.status !== "ready") return PAGE_TITLE;
@@ -549,7 +550,8 @@ export function App({
 	}, [load, selection, problem, requestedSource, now]);
 	const ready = state.status === "ready";
 	// The tab's title says what is on show (myusage-gow.84): the cost, window and source of the
-	// answer, so a pinned tab shows each live refresh, and the page's name otherwise.
+	// answer, so a pinned tab shows the latest answer (live polling pauses while the tab is hidden, so
+	// the title catches up once the tab is shown again), and the page's name otherwise.
 	const title = titleOf(state);
 	useEffect(() => {
 		document.title = title;

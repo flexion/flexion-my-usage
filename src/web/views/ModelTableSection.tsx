@@ -519,6 +519,10 @@ export function ModelTableSection({
 		setOpen(id);
 	};
 	const mixOf = (rows: ModelRow[]) => costMixOf(rows, pricedTokens, rates);
+	// The last column's heading says what the change is against: Today's is part of yesterday.
+	const compareHeading = `vs ${
+		sameTimeOfDay ? previousLabel(previousDays, true) : "previous"
+	} (${measure})`;
 	const rowProps = {
 		measure,
 		total,
@@ -623,7 +627,7 @@ export function ModelTableSection({
 										Share
 									</MeasureHeader>
 									<MeasureHeader column={null} measure={measure} last>
-										vs previous ({measure})
+										{compareHeading}
 									</MeasureHeader>
 								</tr>
 							</thead>

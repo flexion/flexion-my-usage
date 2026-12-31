@@ -1292,6 +1292,7 @@ describe("ModelDetail", () => {
 					windowLabel="Last 5 days"
 					previous={[]}
 					previousDays={5}
+					sameTimeOfDay={false}
 				/>,
 			);
 			fireEvent.click(

@@ -10,10 +10,10 @@ import {
 	selectionFromSearch,
 	selectionLabel,
 	type UsageWindow,
+	WINDOW_IDS,
 	windowDayCount,
 	windowSearch,
 	windowSpan,
-	WINDOW_IDS,
 } from "./usage-window.js";
 
 describe("parseWindow", () => {

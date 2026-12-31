@@ -1772,7 +1772,9 @@ describe("App: the time-window picker", () => {
 		expect(
 			screen.getByRole("img", { name: /^Daily / }).getAttribute("aria-label"),
 		).toContain("Yesterday by this time $0.50");
-		expect(byModel.textContent).toContain("vs yesterday by the same time (cost)");
+		expect(byModel.textContent).toContain(
+			"vs yesterday by the same time (cost)",
+		);
 		await expectNoAxeViolations(document.body);
 	});
 

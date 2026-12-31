@@ -425,6 +425,7 @@ describe("ModelTableSection", () => {
 				windowLabel={WINDOW}
 				previous={[]}
 				previousDays={5}
+				sameTimeOfDay={false}
 			/>,
 		);
 		const labels = bodyLabels();
@@ -760,16 +761,7 @@ describe("the vs previous column", () => {
 	});
 
 	it("for Today heads the column with yesterday by the same time, and names the measure", () => {
-		section(
-			[row("claude-opus-4-1", 3, 100)],
-			label,
-			[],
-			[],
-			1,
-			[],
-			[],
-			true,
-		);
+		section([row("claude-opus-4-1", 3, 100)], label, [], [], 1, [], [], true);
 		expect(allCells()[0]?.[5]).toBe("vs yesterday by the same time (cost)");
 		rankBy("Tokens");
 		expect(allCells()[0]?.[5]).toBe("vs yesterday by the same time (tokens)");
@@ -1031,6 +1023,7 @@ function TableAndDay() {
 				windowLabel="Last 5 days"
 				previous={[]}
 				previousDays={5}
+				sameTimeOfDay={false}
 			/>
 			<button type="button" onClick={() => setDay(FIVE_DAYS[2] as DayBucket)}>
 				Open day
@@ -1088,6 +1081,7 @@ describe("the model drawer", () => {
 				windowLabel="Last 5 days"
 				previous={[]}
 				previousDays={5}
+				sameTimeOfDay={false}
 			/>,
 		);
 
@@ -1413,6 +1407,7 @@ describe("the model drawer", () => {
 					windowLabel="Last 5 days"
 					previous={[]}
 					previousDays={5}
+					sameTimeOfDay={false}
 				/>,
 			);
 		show(withoutOpus);
@@ -1442,6 +1437,7 @@ describe("the model drawer", () => {
 					windowLabel="Last 5 days"
 					previous={[]}
 					previousDays={5}
+					sameTimeOfDay={false}
 				/>
 			</StrictMode>,
 		);
@@ -1533,6 +1529,7 @@ describe("the model drawer's Find a model search", () => {
 				windowLabel="Last 5 days"
 				previous={[]}
 				previousDays={5}
+				sameTimeOfDay={false}
 			/>,
 		);
 	const drawer = () => screen.getByRole("dialog");
@@ -2206,6 +2203,7 @@ describe("ModelTableSection: non-Claude families", () => {
 				windowLabel="Last 5 days"
 				previous={previous}
 				previousDays={5}
+				sameTimeOfDay={false}
 			/>,
 		);
 	const dialogs = () =>

@@ -16,7 +16,11 @@ import {
 import { percentile } from "./percentile.js";
 import { FIRST_PARTY_FALLBACK_LABEL, type PricedRow } from "./pricing.js";
 import { periodTotals, TOP_SESSIONS, unpricedModels } from "./usage-payload.js";
-import { previousPeriodStop, previousWindowEnd, windowSpan } from "./usage-window.js";
+import {
+	previousPeriodStop,
+	previousWindowEnd,
+	windowSpan,
+} from "./usage-window.js";
 import { cacheLatency } from "./web/lib/latency.fixtures.js";
 import { describeTrend, trendOf } from "./web/lib/trend.js";
 

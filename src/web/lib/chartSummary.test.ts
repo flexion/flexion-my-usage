@@ -6,9 +6,9 @@ import {
 	dayPoints,
 	distributionSummary,
 	previousAverageLabel,
-	yesterdayByThisTimeLabel,
 	seriesTable,
 	thisPeriodAverageLabel,
+	yesterdayByThisTimeLabel,
 } from "./chartSummary";
 import { dayDistribution } from "./distribution";
 import { formatTokens } from "./formatters";

@@ -224,6 +224,7 @@ function Dashboard({
 				<DailyCostSection
 					days={days}
 					previous={previous}
+					sameTimeOfDay={comparesToSameTime(window)}
 					today={today}
 					labelFor={labelFor}
 					windowLabel={selectionLabel(window)}
@@ -601,7 +602,13 @@ export function App({
 				const day = dayKey(now());
 				const dayMoved =
 					typeof selection === "string" && loadedDay.current !== day;
-				if (!dayMoved && !versionChanged(known.current, version))
+				// Today is compared with yesterday up to the same clock time, which moves every minute
+				// though no usage landed (myusage-gow.83), so it is asked for again at every check.
+				if (
+					!dayMoved &&
+					!comparesToSameTime(selection) &&
+					!versionChanged(known.current, version)
+				)
 					return "worked";
 				const payload = await load(selection, requestedSource);
 				if (!active) return "dropped";

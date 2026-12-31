@@ -82,4 +82,48 @@ describe("costMixOf against the real pricing step", () => {
 		);
 		expect(unknown).toBeNull();
 	});
+
+	it("adds up to the notional cost for a model with both kinds of cache write, the cache write part being 5.10 USD for 1,000,000 tokens of which 600,000 are 1-hour", async () => {
+		const table = {
+			"claude-sonnet-4-5": {
+				...(LITELLM_FIXTURE["claude-sonnet-4-5"] as Record<string, unknown>),
+				cache_creation_input_token_cost_above_1hr: 6e-6,
+			},
+		};
+		const priced = await price(
+			[
+				usageRow({
+					messageId: "both",
+					timestamp: new Date("2026-09-01T12:00:00Z"),
+					tokens: { cacheWrite: 1_000_000, cacheWrite1h: 600_000 },
+				}),
+			],
+			{
+				cacheDir: await newCacheDir(),
+				fetch: fakeFetch(table),
+				warn: () => {},
+			},
+		);
+		const { pricedTokens, rates } = aggregateWindow(
+			tabulate(priced),
+			7,
+			new Date("2026-09-02T12:00:00Z"),
+			null,
+		);
+		const mix = costMixOf(
+			[
+				{
+					key: modelKey({ provider: "anthropic", model: "claude-sonnet-4-5" }),
+				},
+			],
+			pricedTokens,
+			rates,
+		);
+		expect(priced[0]?.notionalCost).toBeCloseTo(5.1, 9);
+		expect(mix?.total).toBeCloseTo(priced[0]?.notionalCost as number, 9);
+		expect(mix?.parts.find((p) => p.key === "cacheWrite")?.cost).toBeCloseTo(
+			5.1,
+			9,
+		);
+	});
 });

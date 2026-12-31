@@ -80,6 +80,42 @@ describe("costMixOf", () => {
 		expect(mix?.total).toBeCloseTo(74.375, 9);
 	});
 
+	it("bills the 1-hour part of the cache writes at the 1-hour rate and the rest at the cache-write rate, as one cache write part", () => {
+		const mix = costMixOf(
+			[key("m")],
+			[priced("m", { cacheWrite: 1 * M, cacheWrite1h: 0.6 * M })],
+			[card("m", { cacheWrite: 3.75, cacheWrite1h: 6 })],
+		);
+		// 400,000 x 3.75 USD per million + 600,000 x 6 USD per million
+		expect(costOf(mix, "cacheWrite")).toBeCloseTo(5.1, 9);
+		expect(mix?.parts.map((p) => p.key)).toEqual(["cacheWrite"]);
+		expect(mix?.total).toBeCloseTo(5.1, 9);
+	});
+
+	it("bills every cache write at the cache-write rate when the model has no 1-hour rate", () => {
+		const mix = costMixOf(
+			[key("m")],
+			[priced("m", { cacheWrite: 1 * M, cacheWrite1h: 0.6 * M })],
+			[card("m", { cacheWrite: 3.75 })],
+		);
+		expect(costOf(mix, "cacheWrite")).toBeCloseTo(3.75, 9);
+	});
+
+	it("bills a family's cache writes version by version, each with its own 1-hour rate", () => {
+		const mix = costMixOf(
+			[key("a"), key("b")],
+			[
+				priced("a", { cacheWrite: 1 * M, cacheWrite1h: 1 * M }),
+				priced("b", { cacheWrite: 1 * M, cacheWrite1h: 1 * M }),
+			],
+			[
+				card("a", { cacheWrite: 3.75, cacheWrite1h: 6 }),
+				card("b", { cacheWrite: 1 }),
+			],
+		);
+		expect(costOf(mix, "cacheWrite")).toBeCloseTo(7, 9);
+	});
+
 	it("bills reasoning at its own rate when the model has one, and at the output rate when it has not", () => {
 		const own = costMixOf(
 			[key("m")],

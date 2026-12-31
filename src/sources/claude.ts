@@ -152,13 +152,18 @@ function parseRow(
 	const timestamp = new Date(rawTimestamp);
 	if (Number.isNaN(timestamp.getTime())) return undefined;
 
-	const tokens = {
+	const tokens: NormalizedUsageRow["tokens"] = {
 		input: bucket(usage.input_tokens),
 		output: bucket(usage.output_tokens),
 		reasoning: 0,
 		cacheRead: bucket(usage.cache_read_input_tokens),
 		cacheWrite: bucket(usage.cache_creation_input_tokens),
 	};
+	const oneHour = Math.min(
+		bucket(asRecord(usage.cache_creation)?.ephemeral_1h_input_tokens),
+		tokens.cacheWrite,
+	);
+	if (oneHour > 0) tokens.cacheWrite1h = oneHour;
 	// A response that reported no usage at all carries nothing to aggregate.
 	if (
 		tokens.input + tokens.output + tokens.cacheRead + tokens.cacheWrite ===

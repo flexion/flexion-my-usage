@@ -78,7 +78,10 @@ export function costMixOf(
 		// rate here only ever multiplies zero.
 		add("input", tokens.input, rate.input);
 		add("cacheRead", tokens.cacheRead, rate.cacheRead ?? 0);
-		add("cacheWrite", tokens.cacheWrite, rate.cacheWrite ?? 0);
+		// The 1-hour writes at the 1-hour rate when the entry has one; both are the one cache write part.
+		const oneHour = tokens.cacheWrite1h ?? 0;
+		add("cacheWrite", tokens.cacheWrite - oneHour, rate.cacheWrite ?? 0);
+		add("cacheWrite", oneHour, rate.cacheWrite1h ?? rate.cacheWrite ?? 0);
 		add("output", tokens.output, rate.output);
 		add("reasoning", tokens.reasoning, rate.reasoning ?? rate.output);
 	}

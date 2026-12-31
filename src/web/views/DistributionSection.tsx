@@ -4,10 +4,9 @@
 // Binning and percentiles live in lib/distribution.ts; this draws what it returns.
 //
 // Days with no usage are left out (the caption says so), so the median is a typical working day,
-// not a mix with the days the agent wasn't used. The toggle is this section's own: the daily
-// chart's measure is local to that card, and a histogram of cost beside a chart of tokens is
-// something the reader can ask for.
-import { useState } from "react";
+// not a mix with the days the agent wasn't used. The toggle is this section's own (`dist` in the
+// address, apart from the daily chart's `metric`): the daily chart's measure is that card's, and a
+// histogram of cost beside a chart of tokens is something the reader can ask for.
 import {
 	Bar,
 	BarChart,
@@ -33,6 +32,8 @@ import {
 	REFERENCE_COLOR,
 } from "../lib/chartTheme";
 import { type DistributionBin, dayDistribution } from "../lib/distribution";
+import { distFromSearch, distSearch } from "../lib/urlChoice";
+import { useUrlParam } from "../lib/useUrlParam";
 import { SECTION_IDS } from "../sections";
 
 const CHART_HEIGHT = 240;
@@ -94,7 +95,11 @@ export function DistributionSection({
 	/** The window's name as the caption says it ("Last 7 days", "Month to date"). */
 	windowLabel: string;
 }) {
-	const [metric, setMetric] = useState<Metric>("cost");
+	// In the address (myusage-gow.73), not state here: the dashboard is swapped for a loading
+	// skeleton at every window or source pick, which unmounts this section. A toggle is the same
+	// place drawn differently, so it rewrites the current history entry.
+	const [metric, chooseMetric] = useUrlParam(distFromSearch, distSearch);
+	const setMetric = (next: Metric) => chooseMetric(next, "replace");
 	const fmt = metricFormatters(metric);
 	const dist = dayDistribution(days, metric);
 	const title = `${metric === "tokens" ? "Tokens" : "Cost"} distribution by day`;

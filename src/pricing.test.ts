@@ -27,6 +27,76 @@ async function priceWith(
 
 const M = 1_000_000;
 
+/** A claude-sonnet-4-5 entry with the 5-minute cache-write rate and, when given, the 1-hour one. */
+function sonnet(oneHour?: number): Record<string, Record<string, unknown>> {
+	return {
+		"claude-sonnet-4-5": {
+			litellm_provider: "anthropic",
+			mode: "chat",
+			input_cost_per_token: 0.000003,
+			output_cost_per_token: 0.000015,
+			cache_read_input_token_cost: 3e-7,
+			cache_creation_input_token_cost: 3.75e-6,
+			...(oneHour === undefined
+				? {}
+				: { cache_creation_input_token_cost_above_1hr: oneHour }),
+		},
+	};
+}
+
+describe("price: 1-hour cache writes", () => {
+	const writes = (cacheWrite1h?: number) =>
+		usageRow({ tokens: { cacheWrite: 1 * M, cacheWrite1h } });
+
+	it("prices 1,000,000 cache-write tokens of which 600,000 are 1-hour at 5.10 USD (not 3.75, not 6.00)", async () => {
+		const [row] = await priceWith([writes(0.6 * M)], sonnet(6e-6));
+		// 400,000 x 3.75e-6 + 600,000 x 6e-6
+		expect(row?.unpriced).toBe(false);
+		expect(row?.notionalCost).toBeCloseTo(5.1, 9);
+	});
+
+	it("prices every cache-write token at the cache-write rate when the entry has no 1-hour rate", async () => {
+		const [row] = await priceWith([writes(0.6 * M)], sonnet());
+		expect(row?.notionalCost).toBeCloseTo(3.75, 9);
+	});
+
+	it("prices a row with no 1-hour count at the cache-write rate, even on an entry with a 1-hour rate", async () => {
+		const [row] = await priceWith([writes()], sonnet(6e-6));
+		expect(row?.notionalCost).toBeCloseTo(3.75, 9);
+	});
+
+	it("prices a row whose writes are all 1-hour at the 1-hour rate", async () => {
+		const [row] = await priceWith([writes(1 * M)], sonnet(6e-6));
+		expect(row?.notionalCost).toBeCloseTo(6, 9);
+	});
+
+	it("does not bill 1-hour tokens beyond the cache-write total", async () => {
+		const [row] = await priceWith([writes(5 * M)], sonnet(6e-6));
+		expect(row?.notionalCost).toBeCloseTo(6, 9);
+	});
+
+	it("leaves a response unpriced when it wrote 5-minute tokens and the entry has only a 1-hour rate", async () => {
+		const table = sonnet(6e-6);
+		const entry = table["claude-sonnet-4-5"] as Record<string, unknown>;
+		delete entry.cache_creation_input_token_cost;
+		const [mixed, allOneHour] = await priceWith(
+			[writes(0.6 * M), writes(1 * M)],
+			table,
+		);
+		expect(mixed?.unpriced).toBe(true);
+		expect(allOneHour?.unpriced).toBe(false);
+		expect(allOneHour?.notionalCost).toBeCloseTo(6, 9);
+	});
+
+	it("puts the 1-hour rate on the rate card in USD per million tokens, and leaves the key off an entry without one", async () => {
+		const [with1h] = await priceWith([writes()], sonnet(6e-6));
+		const [without] = await priceWith([writes()], sonnet());
+		expect(with1h?.rateCard.rates?.cacheWrite).toBe(3.75);
+		expect(with1h?.rateCard.rates?.cacheWrite1h).toBe(6);
+		expect(without?.rateCard.rates).not.toHaveProperty("cacheWrite1h");
+	});
+});
+
 describe("price: cost model", () => {
 	it("returns no rows for no rows, without touching the network", async () => {
 		const fetch = forbiddenFetch();
@@ -533,6 +603,8 @@ describe("price: first-party fallback for providers without a rule", () => {
 		],
 		["cache read", { cache_read_input_token_cost: 2e-7 }],
 		["cache write", { cache_creation_input_token_cost: 1.5e-6 }],
+		// The other key lists a 1-hour write rate and the real OpenAI entry lists none.
+		["1-hour cache write", { cache_creation_input_token_cost_above_1hr: 2e-6 }],
 		["reasoning", { output_cost_per_reasoning_token: 2e-5 }],
 	])(
 		"leaves the row unpriced when first-party keys differ in the %s rate",

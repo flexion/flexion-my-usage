@@ -24,12 +24,14 @@ import { projectLabel } from "../lib/projects";
 import {
 	formatStart,
 	nextSessionSort,
-	type SessionSort,
+	SESSION_SORT_PARAM,
 	type SessionSortKey,
 	sessionKey,
 	sessionModelRows,
 	sortSessions,
 } from "../lib/sessions";
+import { sameSort } from "../lib/tableSort";
+import { useUrlParam } from "../lib/useUrlParam";
 import { SECTION_IDS } from "../sections";
 
 const TH: CSSProperties = {
@@ -130,7 +132,14 @@ export function SessionsSection({
 	windowLabel: string;
 }) {
 	const [selected, setSelected] = useState<string | null>(null);
-	const [sort, setSort] = useState<SessionSort | null>(null);
+	// The sort is in the address (myusage-gow.74), not state here: the dashboard is swapped for a
+	// loading skeleton at every window or source pick, which unmounts this section. A press is the
+	// same place drawn differently, so it rewrites the current history entry.
+	const [sort, chooseSort] = useUrlParam(
+		SESSION_SORT_PARAM.read,
+		SESSION_SORT_PARAM.write,
+		sameSort,
+	);
 	const detail = sessions.find((session) => sessionKey(session) === selected);
 	const sortHeader = ({
 		key,
@@ -146,7 +155,7 @@ export function SessionsSection({
 			title={title}
 			left={left}
 			direction={sort?.key === key ? sort.direction : null}
-			onSort={() => setSort(nextSessionSort(sort, key))}
+			onSort={() => chooseSort(nextSessionSort(sort, key), "replace")}
 		/>
 	);
 	const closeDetail = useCallback(() => setSelected(null), []);

@@ -73,7 +73,14 @@ export interface NormalizedUsageRow {
 		output: number;
 		reasoning: number;
 		cacheRead: number;
+		/** Both kinds of cache write together: the count shown on the page and in the CSV. */
 		cacheWrite: number;
+		/**
+		 * The part of `cacheWrite` written to the 1-hour cache (Claude Code's
+		 * `cache_creation.ephemeral_1h_input_tokens`), which a table entry may price higher than the
+		 * 5-minute write. Absent when none were, or the source does not say; never above `cacheWrite`.
+		 */
+		cacheWrite1h?: number;
 	};
 }
 

@@ -1,4 +1,6 @@
-// The press rule and the ordering every sortable table shares (myusage-gow.54).
+// The press rule and the ordering every sortable table shares (myusage-gow.54), and how a table's
+// sort is kept in the page URL's query string (myusage-gow.74).
+import { withParam } from "./urlChoice";
 
 export type SortDirection = "asc" | "desc";
 
@@ -44,4 +46,44 @@ export function sortedBy<T, K extends string>(
 			? sign * (x - y)
 			: sign * String(x).localeCompare(String(y));
 	});
+}
+
+/** Whether two sorts are the same one: both the default order, or the same column the same way. */
+export function sameSort<K extends string>(
+	a: TableSort<K> | null,
+	b: TableSort<K> | null,
+): boolean {
+	return a?.key === b?.key && a?.direction === b?.direction;
+}
+
+const DIRECTIONS: readonly SortDirection[] = ["asc", "desc"];
+
+/**
+ * Reading and writing one table's sort in the query string, as `<param>=<column>.<asc|desc>`
+ * (`latency=p95.desc`) over the table's own columns. A value that is not one of them (an empty
+ * one, an unknown column or direction, an edited link) reads as null, the default order, which
+ * writes no parameter. A write leaves every other parameter as it was. Pair the two with
+ * useUrlParam and `sameSort`.
+ */
+export function sortParam<K extends string>(
+	param: string,
+	columns: readonly K[],
+): {
+	read: (search: string) => TableSort<K> | null;
+	write: (search: string, sort: TableSort<K> | null) => string;
+} {
+	return {
+		read: (search) => {
+			const [key, direction, ...rest] = (
+				new URLSearchParams(search).get(param) ?? ""
+			).split(".");
+			const column = columns.find((candidate) => candidate === key);
+			const way = DIRECTIONS.find((candidate) => candidate === direction);
+			return column && way && rest.length === 0
+				? { key: column, direction: way }
+				: null;
+		},
+		write: (search, sort) =>
+			withParam(search, param, sort && `${sort.key}.${sort.direction}`),
+	};
 }

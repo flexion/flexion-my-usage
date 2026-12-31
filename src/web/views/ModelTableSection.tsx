@@ -1,7 +1,7 @@
 // Per-model ranking for the window, ported from the forked dashboard's By Model view. The
 // reader picks the measure the models are ranked by (cost, tokens or responses); each row shows
 // its share of that measure's window total as a bar and a percentage, and two KPIs above the
-// table give the window's invocations (responses) and tokens. The dashboard's cost-composition
+// table give the window's responses and tokens. The dashboard's cost-composition
 // bar is here too (myusage-gow.52), a thin stacked bar under each row's notional cost: the share
 // of that cost from input, cache read, cache write, output and reasoning tokens, named by a
 // legend above the table. The dashboard shared the cost out by Anthropic's fixed rate ratios,
@@ -17,7 +17,8 @@
 // no longer lists included. Models are grouped into families (see modelFamily): a family with
 // several versions is one collapsed row with summed figures and a toggle that reveals its versions; a family of one model is just that
 // model's plain row. Which families are open is local state keyed by family name, so it survives
-// a re-rank, and so does the chosen measure.
+// a re-rank. The chosen measure is kept in the address (`rank`), so it survives a re-rank, a
+// window or source pick and a reload.
 //
 // Each model row, each family row and each version row also has a button that opens that model (or
 // the family, its versions summed) in the right-edge drawer the day and session details use
@@ -66,6 +67,8 @@ import {
 } from "../lib/modelRanking";
 import type { ModelRow } from "../lib/modelStacks";
 import { previousLabel } from "../lib/trend";
+import { rankFromSearch, rankSearch } from "../lib/urlChoice";
+import { useUrlParam } from "../lib/useUrlParam";
 import { SECTION_IDS } from "../sections";
 import { ModelDetail } from "./ModelDetail";
 
@@ -464,7 +467,11 @@ export function ModelTableSection({
 	/** How many days that window (and this one) cover, for the change's spoken label. */
 	previousDays: number;
 }) {
-	const [measure, setMeasure] = useState<RankMeasure>("cost");
+	// The rank is in the address (myusage-gow.73), not state here: the dashboard is swapped for a
+	// loading skeleton at every window or source pick, which unmounts this section. A toggle is
+	// the same place drawn differently, so it rewrites the current history entry.
+	const [measure, chooseMeasure] = useUrlParam(rankFromSearch, rankSearch);
+	const setMeasure = (next: RankMeasure) => chooseMeasure(next, "replace");
 	const [openFamilies, setOpenFamilies] = useState<Record<string, boolean>>({});
 	const [open, setOpen] = useState<string | null>(null);
 	// The row button that opened the drawer, which the drawer returns focus to when it closes.
@@ -566,7 +573,8 @@ export function ModelTableSection({
 						}}
 					>
 						<KpiCard
-							label="Invocations"
+							label="Responses"
+							name="Responses in By model"
 							value={formatInt(measureTotal(models, "responses"))}
 							sub={windowLabel}
 						/>

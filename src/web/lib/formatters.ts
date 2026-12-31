@@ -27,15 +27,20 @@ export function formatRate(perMillion: number): string {
 
 /**
  * A token count with k/M/B suffixes; under 1k, a rounded integer. e.g. "7.06B", "1.20M",
- * "42.0k", "999".
+ * "42.0k", "999". Each unit is chosen after rounding, so 999,999 reads "1.00M" and 999.5 reads
+ * "1.0k", never "1000.0k" or "1000".
  */
 export function formatTokens(n: number): string {
 	const v = Number(n) || 0;
 	if (v === 0) return "0";
 	const abs = Math.abs(v);
-	if (abs >= 1e9) return `${(v / 1e9).toFixed(2)}B`;
-	if (abs >= 1e6) return `${(v / 1e6).toFixed(2)}M`;
-	if (abs >= 1e3) return `${(v / 1e3).toFixed(1)}k`;
+	if (abs >= 1e9 || Number((abs / 1e6).toFixed(2)) >= 1000) {
+		return `${(v / 1e9).toFixed(2)}B`;
+	}
+	if (abs >= 1e6 || Number((abs / 1e3).toFixed(1)) >= 1000) {
+		return `${(v / 1e6).toFixed(2)}M`;
+	}
+	if (abs >= 1e3 || Math.round(abs) >= 1000) return `${(v / 1e3).toFixed(1)}k`;
 	return String(Math.round(v));
 }
 

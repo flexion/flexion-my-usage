@@ -1493,7 +1493,7 @@ describe("runCli: failures", () => {
 		expect(await runCli([], r.deps)).toBe(EXIT_FAILURE);
 		expect(r.stderr).toBe(
 			`my-usage: couldn't read ${HANDLE_A.path} (Cannot read ${HANDLE_A.path}: boom) - skipping it.\n` +
-				"my-usage: every discovered database failed to read - nothing to show.\n",
+				"my-usage: every discovered usage file failed to read - nothing to show.\n",
 		);
 		expect(r.calls).toEqual([
 			"loadAssets",
@@ -1515,7 +1515,7 @@ describe("runCli: failures", () => {
 		expect(r.stderr).toBe(
 			`my-usage: couldn't read ${HANDLE_A.path} (Cannot read ${HANDLE_A.path}: boom) - skipping it.\n` +
 				`my-usage: couldn't read ${HANDLE_B.path} (Cannot read ${HANDLE_B.path}: boom) - skipping it.\n` +
-				"my-usage: every discovered database failed to read - nothing to show.\n",
+				"my-usage: every discovered usage file failed to read - nothing to show.\n",
 		);
 		expect(r.calls).toEqual([
 			"loadAssets",
@@ -2508,7 +2508,7 @@ describe("runCli: the change check", () => {
 		expect(r.stderr).toBe("a skipped row");
 	});
 
-	it("keeps the last good answer when every database fails to read later, and says so once", async () => {
+	it("keeps the last good answer when every usage file fails to read later, and says so once", async () => {
 		let fail = false;
 		let failedReads = 0;
 		const r = record({
@@ -2529,10 +2529,9 @@ describe("runCli: the change check", () => {
 		expect(failedReads).toBe(1);
 		expect(responses(r)).toBe(1);
 		const told = r.stderr.slice(quiet.length);
-		expect(told).toContain("database is locked");
-		// One line for the one reason: nothing is said again per database.
-		expect(told).not.toMatch(/continuing with what's left/);
-		expect(told.trimEnd().split("\n")).toHaveLength(1);
+		expect(told).toBe(
+			"my-usage: couldn't look at your usage again (every discovered usage file failed to read: database is locked) - still showing what was read before.\n",
+		);
 		// The same reason on the next minute is not said again.
 		expect(await versionOf(r)).toEqual({ claude: T1.toISOString() });
 		expect(failedReads).toBe(2);

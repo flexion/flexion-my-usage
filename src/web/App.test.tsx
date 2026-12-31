@@ -238,8 +238,9 @@ describe("App", () => {
 		// The model section's KPIs are this window's responses and tokens.
 		const models = screen.getByRole("region", { name: "By model" });
 		expect(
-			within(models).getByRole("region", { name: "Invocations" }).textContent,
-		).toBe("Invocations2Last 30 days");
+			within(models).getByRole("region", { name: "Responses in By model" })
+				.textContent,
+		).toBe("Responses2Last 30 days");
 		expect(
 			within(models).getByRole("region", { name: "Tokens" }).textContent,
 		).toBe("Tokens400Last 30 days");
@@ -757,18 +758,36 @@ describe("App", () => {
 		);
 	});
 
-	it("names skipped databases on the page itself", async () => {
-		render(
-			<App
-				loadDay={neverLoadDay}
-				save={noSave}
-				load={async () => ({ ...PAYLOAD, skipped: { skipped: 1, total: 3 } })}
-			/>,
-		);
-		expect((await screen.findByRole("status")).textContent).toBe(
-			"1 of 3 databases could not be read - see terminal for details.",
-		);
-	});
+	it.each([
+		[
+			5,
+			12345,
+			"5 of 12,345 usage files could not be read - see terminal for details.",
+		],
+		[
+			1234,
+			12345,
+			"1,234 of 12,345 usage files could not be read - see terminal for details.",
+		],
+		[
+			1,
+			12345,
+			"1 of 12,345 usage files could not be read - see terminal for details.",
+		],
+		[1, 1, "1 of 1 usage file could not be read - see terminal for details."],
+	])(
+		"names %i of %i skipped usage files on the page itself",
+		async (skipped, total, note) => {
+			render(
+				<App
+					loadDay={neverLoadDay}
+					save={noSave}
+					load={async () => ({ ...PAYLOAD, skipped: { skipped, total } })}
+				/>,
+			);
+			expect((await screen.findByRole("status")).textContent).toBe(note);
+		},
+	);
 
 	describe("one drawer at a time, a day's or a session's", () => {
 		const reserved = "min(26rem, 60vw)";

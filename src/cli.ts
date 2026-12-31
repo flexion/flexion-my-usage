@@ -286,8 +286,8 @@ interface Snapshot {
 	 * What the version route answers for this look, and what every data answer carries
 	 * (myusage-gow.63): the page's baseline comes from the payload it shows, so a check that reads
 	 * differently refetches and nothing landing between the two can be missed. The skipped counts
-	 * are part of the reading: a database failing or reading again moves no source's newest time
-	 * when another database holds it, yet the page's note on unreadable databases has to follow
+	 * are part of the reading: a usage file failing or reading again moves no source's newest time
+	 * when another file holds it, yet the page's note on unreadable usage files has to follow
 	 * (myusage-8z8).
 	 */
 	reading: UsageVersion;
@@ -380,7 +380,7 @@ export async function runCli(
 		}
 		if (allFailed) {
 			deps.stderr(
-				"my-usage: every discovered database failed to read - nothing to show.\n",
+				"my-usage: every discovered usage file failed to read - nothing to show.\n",
 			);
 			return EXIT_FAILURE;
 		}
@@ -462,7 +462,7 @@ export async function runCli(
 				if (allFailedAgain) {
 					const reasons = failedReads(again).map((f) => errorMessage(f.error));
 					throw new Error(
-						`every discovered database failed to read: ${reasons.join("; ")}`,
+						`every discovered usage file failed to read: ${reasons.join("; ")}`,
 					);
 				}
 				snapshot = snapshotOf(again, await deps.priceAgain(again.rows));

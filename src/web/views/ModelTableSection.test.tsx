@@ -71,6 +71,7 @@ function section(
 	previousDays = 7,
 	rates: RateCard[] = [],
 	pricedTokens: PricedTokens[] = [],
+	sameTimeOfDay = false,
 ) {
 	return render(
 		<ModelTableSection
@@ -82,6 +83,7 @@ function section(
 			windowLabel={WINDOW}
 			previous={previous}
 			previousDays={previousDays}
+			sameTimeOfDay={sameTimeOfDay}
 		/>,
 	);
 }
@@ -423,6 +425,7 @@ describe("ModelTableSection", () => {
 				windowLabel={WINDOW}
 				previous={[]}
 				previousDays={5}
+				sameTimeOfDay={false}
 			/>,
 		);
 		const labels = bodyLabels();
@@ -757,6 +760,13 @@ describe("the vs previous column", () => {
 		expect(allCells()[0]?.[5]).toBe("vs previous (responses)");
 	});
 
+	it("for Today heads the column with yesterday by the same time, and names the measure", () => {
+		section([row("claude-opus-4-1", 3, 100)], label, [], [], 1, [], [], true);
+		expect(allCells()[0]?.[5]).toBe("vs yesterday by the same time (cost)");
+		rankBy("Tokens");
+		expect(allCells()[0]?.[5]).toBe("vs yesterday by the same time (tokens)");
+	});
+
 	it("says up, down, flat and new, each with its arrow and words and a spoken label naming the window", () => {
 		section(
 			[
@@ -792,6 +802,29 @@ describe("the vs previous column", () => {
 		);
 		expect(spoken("claude-fable-9")).toBe(
 			"new, nothing before versus the previous 30 days",
+		);
+	});
+
+	it("for Today speaks the change against yesterday by the same time", () => {
+		section(
+			[row("claude-opus-4-1", 15, 0), row("claude-haiku-4-5", 5, 0)],
+			label,
+			[],
+			[earlier("claude-opus-4-1", 10), earlier("claude-haiku-4-5", 10)],
+			1,
+			[],
+			[],
+			true,
+		);
+		expect(changes()).toEqual({
+			"claude-opus-4-1": "▲ 50%",
+			"claude-haiku-4-5": "▼ 50%",
+		});
+		expect(badgeIn("claude-opus-4-1").getAttribute("aria-label")).toBe(
+			"up 50% versus yesterday by the same time",
+		);
+		expect(badgeIn("claude-haiku-4-5").getAttribute("aria-label")).toBe(
+			"down 50% versus yesterday by the same time",
 		);
 	});
 
@@ -990,6 +1023,7 @@ function TableAndDay() {
 				windowLabel="Last 5 days"
 				previous={[]}
 				previousDays={5}
+				sameTimeOfDay={false}
 			/>
 			<button type="button" onClick={() => setDay(FIVE_DAYS[2] as DayBucket)}>
 				Open day
@@ -1047,6 +1081,7 @@ describe("the model drawer", () => {
 				windowLabel="Last 5 days"
 				previous={[]}
 				previousDays={5}
+				sameTimeOfDay={false}
 			/>,
 		);
 
@@ -1372,6 +1407,7 @@ describe("the model drawer", () => {
 					windowLabel="Last 5 days"
 					previous={[]}
 					previousDays={5}
+					sameTimeOfDay={false}
 				/>,
 			);
 		show(withoutOpus);
@@ -1401,6 +1437,7 @@ describe("the model drawer", () => {
 					windowLabel="Last 5 days"
 					previous={[]}
 					previousDays={5}
+					sameTimeOfDay={false}
 				/>
 			</StrictMode>,
 		);
@@ -1492,6 +1529,7 @@ describe("the model drawer's Find a model search", () => {
 				windowLabel="Last 5 days"
 				previous={[]}
 				previousDays={5}
+				sameTimeOfDay={false}
 			/>,
 		);
 	const drawer = () => screen.getByRole("dialog");
@@ -2165,6 +2203,7 @@ describe("ModelTableSection: non-Claude families", () => {
 				windowLabel="Last 5 days"
 				previous={previous}
 				previousDays={5}
+				sameTimeOfDay={false}
 			/>,
 		);
 	const dialogs = () =>

@@ -99,7 +99,7 @@ const FILES: ReadonlyMap<string, StaticFile> = new Map([
 /** The data route's body as served, parsed back into the wire shape. */
 function servedPayload(
 	r: Recorded,
-	window: UsageWindow = "30d",
+	window: UsageWindow | DateRange = "30d",
 	source: string | null = null,
 ): UsagePayload {
 	return JSON.parse(
@@ -628,7 +628,7 @@ describe("runCli: the happy path", () => {
 		});
 	});
 
-	it("today is the local calendar day from midnight to now, not the last 24 hours, and its previous window is yesterday", async () => {
+	it("today is the local calendar day from midnight to now, not the last 24 hours, and its previous window is yesterday up to the same time", async () => {
 		// Local wall-clock times, so the days are the same in any zone. It is 15:00 on 15 March.
 		const at = (id: string, input: number, when: Date) => {
 			const x = row(id, input);
@@ -640,7 +640,8 @@ describe("runCli: the happy path", () => {
 			discover: async () => [HANDLE_A],
 			read: async () => [
 				at("two-days-ago", 1000, new Date(2026, 2, 13, 12)),
-				at("last-second-of-yesterday", 10, new Date(2026, 2, 14, 23, 59, 59)),
+				at("yesterday-at-noon", 10, new Date(2026, 2, 14, 12)),
+				at("last-second-of-yesterday", 5000, new Date(2026, 2, 14, 23, 59, 59)),
 				at("just-after-midnight", 20, new Date(2026, 2, 15, 0, 0, 1)),
 				at("an-hour-ago", 40, new Date(2026, 2, 15, 14)),
 			],
@@ -653,17 +654,18 @@ describe("runCli: the happy path", () => {
 			tokens: 60,
 			responses: 2,
 		});
-		// Yesterday's one response, not the one from two days ago and not today's.
+		// Yesterday's response before 15:00, not the one from late that evening, the one from two
+		// days ago or today's.
 		expect(previous).toMatchObject({ tokens: 10, responses: 1 });
 		// Not seven days under another name: the 7-day window still holds the earlier ones.
 		expect(
 			servedPayload(r, "7d").days.reduce((sum, d) => sum + d.tokens, 0),
-		).toBe(1070);
+		).toBe(6070);
 	});
 
 	it("today follows the clock: a request made after midnight answers the new day", async () => {
 		const evening = row("evening", 10);
-		evening.timestamp = new Date(2026, 2, 15, 23, 0);
+		evening.timestamp = new Date(2026, 2, 15, 0, 30);
 		const morning = row("morning", 5);
 		morning.timestamp = new Date(2026, 2, 16, 0, 30);
 		let clock = new Date(2026, 2, 15, 23, 59);
@@ -680,6 +682,83 @@ describe("runCli: the happy path", () => {
 		const { days, previous } = servedPayload(r, "today");
 		expect(days.map((d) => [d.day, d.tokens])).toEqual([["2026-03-16", 5]]);
 		expect(previous).toMatchObject({ tokens: 10, responses: 1 });
+	});
+
+	it("today's previous period is cut at the clock time of the request, and the cut moves with the clock", async () => {
+		const response = (id: string, input: number, when: Date) => {
+			const x = row(id, input);
+			x.timestamp = when;
+			return x;
+		};
+		let clock = new Date(2026, 2, 4, 9, 0);
+		const r = record({
+			now: () => clock,
+			discover: async () => [HANDLE_A],
+			read: async () => [
+				response("early-yesterday", 10, new Date(2026, 2, 3, 8)),
+				response("late-yesterday", 90, new Date(2026, 2, 3, 15)),
+				response("today", 30, new Date(2026, 2, 4, 8, 30)),
+			],
+		});
+		expect(await runCli([], r.deps)).toBe(EXIT_OK);
+		expect(servedPayload(r, "today").previous).toMatchObject({
+			tokens: 10,
+			responses: 1,
+		});
+		clock = new Date(2026, 2, 4, 16, 0);
+		expect(servedPayload(r, "today").previous).toMatchObject({
+			tokens: 100,
+			responses: 2,
+		});
+	});
+
+	it("a custom range of today alone compares with the whole of the day before, not the part up to this time", async () => {
+		// Only the Today preset is cut at the clock time: a range is a chosen run of whole days, and
+		// the days before it are whole days too (myusage-gow.83).
+		const response = (id: string, input: number, when: Date) => {
+			const x = row(id, input);
+			x.timestamp = when;
+			return x;
+		};
+		const r = record({
+			now: () => new Date(2026, 2, 10, 9, 0),
+			discover: async () => [HANDLE_A],
+			read: async () => [
+				response("before-nine", 10, new Date(2026, 2, 9, 8)),
+				response("after-nine", 90, new Date(2026, 2, 9, 15)),
+				response("today", 30, new Date(2026, 2, 10, 8, 30)),
+			],
+		});
+		expect(await runCli([], r.deps)).toBe(EXIT_OK);
+		const range = servedPayload(r, { from: "2026-03-10", to: "2026-03-10" });
+		expect(range.days.map((d) => d.tokens)).toEqual([30]);
+		expect(range.previous).toMatchObject({ tokens: 100, responses: 2 });
+		// The same moment as the Today preset, which is cut at 09:00.
+		expect(servedPayload(r, "today").previous).toMatchObject({
+			tokens: 10,
+			responses: 1,
+		});
+	});
+
+	it("Month to date on the 1st compares with the whole of the last day of the month before", async () => {
+		const response = (id: string, input: number, when: Date) => {
+			const x = row(id, input);
+			x.timestamp = when;
+			return x;
+		};
+		const r = record({
+			now: () => new Date(2026, 3, 1, 9, 0),
+			discover: async () => [HANDLE_A],
+			read: async () => [
+				response("before-nine", 10, new Date(2026, 2, 31, 8)),
+				response("after-nine", 90, new Date(2026, 2, 31, 15)),
+				response("today", 30, new Date(2026, 3, 1, 8, 30)),
+			],
+		});
+		expect(await runCli([], r.deps)).toBe(EXIT_OK);
+		const mtd = servedPayload(r, "mtd");
+		expect(mtd.days.map((d) => d.tokens)).toEqual([30]);
+		expect(mtd.previous).toMatchObject({ tokens: 100, responses: 2 });
 	});
 
 	it("serves each window's token mix: responses and the five token buckets summed over its days", async () => {

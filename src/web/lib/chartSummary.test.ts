@@ -8,6 +8,7 @@ import {
 	previousAverageLabel,
 	seriesTable,
 	thisPeriodAverageLabel,
+	yesterdayByThisTimeLabel,
 } from "./chartSummary";
 import { dayDistribution } from "./distribution";
 import { formatTokens } from "./formatters";
@@ -80,6 +81,21 @@ describe("previousAverageLabel", () => {
 
 	it("has nothing to say for a previous total of 0", () => {
 		expect(previousAverageLabel(0, 7, money)).toBeNull();
+	});
+});
+
+describe("yesterdayByThisTimeLabel", () => {
+	it("names the part-day total as it is, not as a per-day average", () => {
+		expect(yesterdayByThisTimeLabel(35, money)).toBe(
+			"Yesterday by this time $35.00",
+		);
+		expect(yesterdayByThisTimeLabel(1_200_000, formatTokens)).toBe(
+			"Yesterday by this time 1.20M",
+		);
+	});
+
+	it("has nothing to say for a total of 0", () => {
+		expect(yesterdayByThisTimeLabel(0, money)).toBeNull();
 	});
 });
 

@@ -34,6 +34,7 @@ import { sourcesIn } from "./usage-source.js";
 import { newestBySource, type UsageVersion } from "./usage-version.js";
 import {
 	DEFAULT_WINDOW,
+	previousPeriodStop,
 	type WindowSelection,
 	windowDayCount,
 	windowSpan,
@@ -496,13 +497,21 @@ export async function runCli(
 		const data = (window: WindowSelection, source: string | null) => {
 			// A custom range (myusage-gow.27) ends on its last day, whatever today is; the server has
 			// already checked it, and the one before it is the same number of days back from there.
-			const { dayCount, end: now } = windowSpan(window, deps.now());
+			// The clock is read once: the window, its end and the previous period's cut all follow it.
+			const requestedAt = deps.now();
+			const { dayCount, end: now } = windowSpan(window, requestedAt);
 			// One look's snapshot, taken once: a look finishing while this answers is the next request's.
 			const { table, sources, skipped, oldestDays, reading } = snapshot;
 			return usagePayloadJson({
 				// Every section, and the window just before it for the tiles' change badges
 				// (myusage-gow.3), from one pass over the rows (myusage-gow.29).
-				...aggregateWindow(table, dayCount, now, source),
+				...aggregateWindow(
+					table,
+					dayCount,
+					now,
+					source,
+					previousPeriodStop(window, requestedAt),
+				),
 				sources,
 				planMonthlyPrice: options.plan,
 				skipped,

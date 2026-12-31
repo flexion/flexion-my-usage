@@ -1724,7 +1724,7 @@ describe("App: the time-window picker", () => {
 		expect(cost.textContent).toContain("Last 7 days");
 	});
 
-	it("choosing Today asks for it, puts it in the address, and the tiles compare with the previous day", async () => {
+	it("choosing Today asks for it, puts it in the address, and the tiles and By Model compare with yesterday by the same time", async () => {
 		// Each window answers with its real number of days: 30 for the default, one for Today.
 		const requested: WindowSelection[] = [];
 		const load = async (window: WindowSelection) => {
@@ -1749,12 +1749,32 @@ describe("App: the time-window picker", () => {
 		expect(kpi().textContent).toContain("Today");
 		expect(kpi().textContent).not.toContain("Last");
 		expect(within(kpi()).getByRole("img").getAttribute("aria-label")).toMatch(
-			/ versus the previous day$/,
+			/ versus yesterday by the same time$/,
 		);
+		expect(kpi().textContent).toContain("vs yesterday by the same time");
+		const byModel = screen.getByRole("region", { name: "By model" });
+		const modelBadges = within(byModel)
+			.getAllByRole("img")
+			.filter((badge) => badge.getAttribute("aria-label")?.includes("versus"));
+		expect(modelBadges.length).toBeGreaterThan(0);
+		for (const badge of modelBadges) {
+			expect(badge.getAttribute("aria-label")).toMatch(
+				/ versus yesterday by the same time$/,
+			);
+		}
 		// The chart's caption says Today too, rather than counting its days.
 		const chart = screen.getByRole("region", { name: "Daily Cost" });
 		expect(chart.textContent).toContain("Today");
 		expect(chart.textContent).not.toMatch(/Last \d+ days/);
+		// Its dashed reference line is yesterday's part-day total, not a per-day average.
+		expect(chart.textContent).toContain("Yesterday by this time $0.50");
+		expect(chart.textContent).not.toContain("Prev period avg");
+		expect(
+			screen.getByRole("img", { name: /^Daily / }).getAttribute("aria-label"),
+		).toContain("Yesterday by this time $0.50");
+		expect(byModel.textContent).toContain(
+			"vs yesterday by the same time (cost)",
+		);
 		await expectNoAxeViolations(document.body);
 	});
 
@@ -3243,6 +3263,14 @@ describe("App: the custom date range", () => {
 		apply();
 		await kpiCost("$11.00");
 		expect(requested.at(-1)).toEqual({ from: "2026-03-15", to: "2026-03-15" });
+		// A whole chosen day is compared with the whole day before it, not Today's part of one.
+		const badge = within(
+			screen.getByRole("region", { name: "Notional Cost" }),
+		).getByRole("img");
+		expect(badge.getAttribute("aria-label")).toMatch(
+			/ versus the previous day$/,
+		);
+		expect(badge.textContent).toContain("vs previous day");
 	});
 
 	it("starts on the range named in the URL, with the fields filled in, so a reload keeps it", async () => {

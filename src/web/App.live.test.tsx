@@ -261,6 +261,30 @@ describe("App: live refresh", () => {
 		expect(screen.getByText("Updated 2 minutes ago")).toBeTruthy();
 	});
 
+	it("on Today refetches at every check, as the comparison with yesterday by the same time moves with the clock, though nothing new landed", async () => {
+		window.history.replaceState(null, "", "/?window=today");
+		const t = await ready(setup());
+		expect(t.load).toHaveBeenCalledTimes(1);
+		await t.minute();
+		expect(t.load).toHaveBeenCalledTimes(2);
+		await t.minute();
+		expect(t.load).toHaveBeenCalledTimes(3);
+		expect(t.loads).toEqual([
+			["today", null],
+			["today", null],
+			["today", null],
+		]);
+	});
+
+	it("on 7 days, refetches nothing while the version is unchanged", async () => {
+		window.history.replaceState(null, "", "/?window=7d");
+		const t = await ready(setup());
+		await t.minute();
+		await t.minute();
+		expect(t.loadVersion).toHaveBeenCalledTimes(2);
+		expect(t.load).toHaveBeenCalledTimes(1);
+	});
+
 	it("refetches the full payload when usage landed, shows the new answer, and the line resets", async () => {
 		const t = await ready(setup());
 		await t.minute();

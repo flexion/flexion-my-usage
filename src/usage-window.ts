@@ -95,6 +95,38 @@ export function previousWindowEnd(now: Date, dayCount: number): Date {
 	);
 }
 
+/**
+ * Whether the previous period is only as much of its day as Today has had of this one: true for
+ * Today alone. Every other window and every custom range, a one-day range included, is a whole
+ * number of finished days and is compared with whole days.
+ */
+export function comparesToSameTime(selection: WindowSelection): boolean {
+	return selection === "today";
+}
+
+/**
+ * The moment the previous period stops, for the aggregation: for Today, the same local clock
+ * time on the day before `now`, so a morning is not set against a whole day (myusage-gow.83);
+ * nothing for any other selection, whose previous period is whole days. Worked out from local
+ * calendar fields, not by taking 24 hours off, so a 23- or 25-hour day around a daylight-saving
+ * change cannot move it.
+ */
+export function previousPeriodStop(
+	selection: WindowSelection,
+	now: Date,
+): Date | undefined {
+	if (!comparesToSameTime(selection)) return undefined;
+	return new Date(
+		now.getFullYear(),
+		now.getMonth(),
+		now.getDate() - 1,
+		now.getHours(),
+		now.getMinutes(),
+		now.getSeconds(),
+		now.getMilliseconds(),
+	);
+}
+
 const LABELS: Record<UsageWindow, string> = {
 	today: "Today",
 	"7d": "Last 7 days",

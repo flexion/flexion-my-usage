@@ -121,6 +121,7 @@ describe("usagePayloadJson", () => {
 					source: "claude",
 					project: "/work/a",
 					start: "2026-09-23T14:00:00.000Z",
+					end: "2026-09-23T15:30:00.000Z",
 					responses: 2,
 					tokens: 30,
 					notionalCost: 0.5,

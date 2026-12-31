@@ -48,6 +48,8 @@ const session = (
 	source: "claude",
 	project: "/home/me/code/app",
 	start: new Date(2026, 8, 19, 9, 5).toISOString(),
+	// One response unless a test says otherwise: it ended when it started.
+	end: over.start ?? new Date(2026, 8, 19, 9, 5).toISOString(),
 	responses: 1,
 	tokens: 1,
 	notionalCost: 0,
@@ -60,6 +62,7 @@ const SESSIONS: SessionTotals[] = [
 		source: "claude",
 		project: "/home/me/deep/code/app",
 		start: new Date(2026, 8, 19, 9, 5).toISOString(),
+		end: new Date(2026, 8, 19, 11, 42).toISOString(),
 		responses: 1_234,
 		tokens: 2_500_000,
 		notionalCost: 7.5,
@@ -82,6 +85,7 @@ const SESSIONS: SessionTotals[] = [
 		source: "codex",
 		project: "unknown",
 		start: new Date(2026, 8, 18, 14, 30).toISOString(),
+		end: new Date(2026, 8, 18, 14, 30).toISOString(),
 		responses: 3,
 		tokens: 900,
 		notionalCost: 0.25,
@@ -285,6 +289,83 @@ describe("SessionsSection", () => {
 				"[p/alpha]1,000 responses2.00M tokens$7.00",
 				"[p/beta]234 responses500.0k tokens (500.0k unpriced)$0.50",
 			]);
+		});
+
+		describe("when the session started and ended (myusage-gow.79)", () => {
+			const drawerText = (sessions: SessionTotals[]) => {
+				renderSection(sessions);
+				open(0);
+				return screen.getByRole("dialog").textContent ?? "";
+			};
+			const local = (
+				month: number,
+				day: number,
+				hour: number,
+				minute: number,
+				second = 0,
+			) => new Date(2026, month - 1, day, hour, minute, second).toISOString();
+
+			it("reads start, the end's time and the length for a session that ended the same local day", () => {
+				// SESSIONS[0] runs 09:05 to 11:42 on 2026-09-19.
+				expect(drawerText(SESSIONS)).toContain(
+					"2026-09-19 09:05 to 11:42 (2 h 37 min)",
+				);
+			});
+
+			it("gives the end its date when its local day is not the start's", () => {
+				const text = drawerText([
+					session("ses_over", {
+						start: local(9, 19, 23, 10),
+						end: local(9, 20, 1, 40),
+						responses: 4,
+					}),
+				]);
+				expect(text).toContain(
+					"2026-09-19 23:10 to 2026-09-20 01:40 (2 h 30 min)",
+				);
+			});
+
+			it("counts a length of a day or more in hours", () => {
+				const text = drawerText([
+					session("ses_long", {
+						start: local(9, 18, 9, 0),
+						end: local(9, 19, 11, 0),
+						responses: 9,
+					}),
+				]);
+				expect(text).toContain(
+					"2026-09-18 09:00 to 2026-09-19 11:00 (26 h 0 min)",
+				);
+			});
+
+			it("says 'under a minute' for responses seconds apart", () => {
+				const text = drawerText([
+					session("ses_quick", {
+						start: local(9, 19, 9, 5, 0),
+						end: local(9, 19, 9, 5, 45),
+						responses: 2,
+					}),
+				]);
+				expect(text).toContain("2026-09-19 09:05 to 09:05 (under a minute)");
+			});
+
+			it("shows the start alone, with no end and no length, for a session with one response", () => {
+				const text = drawerText([session("ses_one", { responses: 1 })]);
+				expect(text).toContain("2026-09-19 09:05");
+				expect(text).not.toContain(" to ");
+				expect(text).not.toContain("under a minute");
+				expect(text).not.toMatch(/\d+ min\b/);
+				expect(text).not.toMatch(/\d+ h\b/);
+			});
+
+			it("leaves the table's columns and cells as they were: no end or length in a row", () => {
+				renderSection(SESSIONS);
+				expect(bodyRows().map((row) => cells(row)[0])).toEqual([
+					"2026-09-19 09:05",
+					"2026-09-18 14:30",
+				]);
+				expect(section().textContent).not.toContain("2 h 37 min");
+			});
 		});
 
 		it("opens from a click anywhere on the row", () => {

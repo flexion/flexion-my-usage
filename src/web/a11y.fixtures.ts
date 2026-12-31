@@ -265,6 +265,7 @@ export const FULL_PAYLOAD: UsagePayload = {
 			source: "claude",
 			project: "/home/me/code/app",
 			start: new Date(2026, 8, 1, 9, 5).toISOString(),
+			end: new Date(2026, 8, 1, 11, 42).toISOString(),
 			responses: 6,
 			tokens: 2800,
 			notionalCost: 7.75,

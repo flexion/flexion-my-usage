@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { SessionTotals } from "../../usage-payload";
 import {
+	formatLength,
 	formatStart,
 	nextSessionSort,
 	sessionButtonNames,
@@ -28,6 +29,7 @@ const session = (over: Partial<SessionTotals> = {}): SessionTotals => ({
 	source: "claude",
 	project: "/work/a",
 	start: new Date(2026, 8, 19, 9, 5).toISOString(),
+	end: new Date(2026, 8, 19, 9, 5).toISOString(),
 	responses: 1,
 	tokens: 1,
 	notionalCost: 0,
@@ -51,6 +53,45 @@ describe("formatStart", () => {
 			"2026-12-31 23:59",
 		);
 	});
+});
+
+describe("formatLength (myusage-gow.79)", () => {
+	const SECOND = 1_000;
+	const MINUTE = 60 * SECOND;
+	const HOUR = 60 * MINUTE;
+
+	it("says 'under a minute' for a session shorter than one", () => {
+		expect(formatLength(45 * SECOND)).toBe("under a minute");
+		expect(formatLength(0)).toBe("under a minute");
+		expect(formatLength(MINUTE - 1)).toBe("under a minute");
+	});
+
+	it("says minutes alone below an hour", () => {
+		expect(formatLength(27 * MINUTE)).toBe("27 min");
+		expect(formatLength(MINUTE)).toBe("1 min");
+		// Whole minutes, the seconds dropped.
+		expect(formatLength(27 * MINUTE + 59 * SECOND)).toBe("27 min");
+		expect(formatLength(HOUR - 1)).toBe("59 min");
+	});
+
+	it("says hours and minutes from one hour up, the minutes kept even at zero", () => {
+		expect(formatLength(2 * HOUR + 27 * MINUTE)).toBe("2 h 27 min");
+		expect(formatLength(HOUR)).toBe("1 h 0 min");
+		expect(formatLength(26 * HOUR)).toBe("26 h 0 min");
+		// Past a day the hours keep counting: there is no day unit.
+		expect(formatLength(50 * HOUR + 5 * MINUTE)).toBe("50 h 5 min");
+	});
+
+	it.each(["UTC", "America/New_York", "Asia/Kolkata", "Pacific/Auckland"])(
+		"words the same length in %s",
+		(zone) => {
+			vi.stubEnv("TZ", zone);
+			expect(formatLength(45 * SECOND)).toBe("under a minute");
+			expect(formatLength(27 * MINUTE)).toBe("27 min");
+			expect(formatLength(2 * HOUR + 27 * MINUTE)).toBe("2 h 27 min");
+			expect(formatLength(26 * HOUR)).toBe("26 h 0 min");
+		},
+	);
 });
 
 describe("sessionButtonNames", () => {

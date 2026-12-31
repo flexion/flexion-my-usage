@@ -1,8 +1,14 @@
 import { describe, expect, it } from "vitest";
-import type { DayBucket, UsageRow } from "../../usage-payload";
+import type {
+	DayBucket,
+	ProjectTotals,
+	UsageRow,
+} from "../../usage-payload";
 import {
 	csvCell,
 	csvFilename,
+	projectsCsv,
+	projectsFilename,
 	summaryCsv,
 	summaryFilename,
 	usageCsv,
@@ -598,5 +604,161 @@ describe("summaryFilename", () => {
 				csvFilename("7d", [day("2026-08-26"), day("2026-09-01")], "claude"),
 			),
 		).toBe("my-usage-7d-claude-2026-08-26-to-2026-09-01-by-model.csv");
+	});
+});
+
+const folder = (over: Partial<ProjectTotals> = {}): ProjectTotals => ({
+	project: "/home/me/code/app",
+	responses: 1,
+	tokens: 10,
+	notionalCost: 1,
+	...over,
+});
+
+describe("projectsCsv", () => {
+	it("starts with the header: project, path, responses, tokens, notional cost", () => {
+		expect(parseCsv(projectsCsv([folder()]))[0]).toEqual([
+			"project",
+			"path",
+			"responses",
+			"tokens",
+			"notional_cost_usd",
+		]);
+	});
+
+	it("writes one CRLF-terminated line per folder, costliest first, then a TOTAL line", () => {
+		const text = projectsCsv([
+			folder({
+				project: "/home/me/code/small",
+				responses: 2,
+				tokens: 30,
+				notionalCost: 0.25,
+			}),
+			folder({
+				project: "/home/me/code/big",
+				responses: 3,
+				tokens: 400,
+				notionalCost: 1.5,
+			}),
+		]);
+		expect(text.split("\r\n")).toEqual([
+			"project,path,responses,tokens,notional_cost_usd",
+			"code/big,/home/me/code/big,3,400,1.500000",
+			"code/small,/home/me/code/small,2,30,0.250000",
+			"TOTAL,,5,430,1.750000",
+			"",
+		]);
+	});
+
+	it("gives two folders with one label two lines, not the table's merged one", () => {
+		const records = parseCsv(
+			projectsCsv([
+				folder({ project: "/x/code/app", notionalCost: 2 }),
+				folder({ project: "/y/code/app", notionalCost: 1 }),
+			]),
+		);
+		expect(records.slice(1, 3)).toEqual([
+			["code/app", "/x/code/app", "1", "10", "2.000000"],
+			["code/app", "/y/code/app", "1", "10", "1.000000"],
+		]);
+	});
+
+	it("labels a Claude Code worktree by its repository, as the table does, keeping its full path", () => {
+		const path = "/home/me/code/app/.claude/worktrees/feature";
+		expect(parseCsv(projectsCsv([folder({ project: path })]))[1]).toEqual([
+			"code/app",
+			path,
+			"1",
+			"10",
+			"1.000000",
+		]);
+	});
+
+	it("guards a folder whose name would start a formula, and quotes its comma", () => {
+		const text = projectsCsv([folder({ project: "/=sum,a" })]);
+		expect(text.split("\r\n")[1]).toBe(`"'=sum,a",/=sum,a,1,10,1.000000`);
+		expect(parseCsv(text)[1]).toEqual([
+			"'=sum,a",
+			"/=sum,a",
+			"1",
+			"10",
+			"1.000000",
+		]);
+	});
+
+	it("guards a path that itself leads with a formula character", () => {
+		expect(parseCsv(projectsCsv([folder({ project: "=cmd" })]))[1]).toEqual([
+			"'=cmd",
+			"'=cmd",
+			"1",
+			"10",
+			"1.000000",
+		]);
+	});
+
+	it("breaks a cost tie by tokens, then label, then path, whatever the input order", () => {
+		const tied = [
+			folder({ project: "/b/code/a", tokens: 5 }),
+			folder({ project: "/a/code/b", tokens: 5 }),
+			folder({ project: "/z/code/a", tokens: 9 }),
+			folder({ project: "/a/code/a", tokens: 5 }),
+		];
+		const paths = (rows: ProjectTotals[]) =>
+			parseCsv(projectsCsv(rows))
+				.slice(1, -1)
+				.map((r) => r[1]);
+		const expected = ["/z/code/a", "/a/code/a", "/b/code/a", "/a/code/b"];
+		expect(paths(tied)).toEqual(expected);
+		expect(paths([...tied].reverse())).toEqual(expected);
+	});
+
+	it("files usage with no folder under the label the Projects table shows for it", () => {
+		const records = parseCsv(
+			projectsCsv([folder({ project: "unknown", notionalCost: 3 })]),
+		);
+		expect(records[1]?.[0]).toBe("unknown");
+		expect(records[1]?.[1]).toBe("unknown");
+	});
+
+	it("adds the lines' costs, as printed, up to the TOTAL's six places", () => {
+		const records = parseCsv(
+			projectsCsv([
+				folder({ project: "/a/x/one", notionalCost: 0.1234564 }),
+				folder({ project: "/a/x/two", notionalCost: 0.1234564 }),
+				folder({ project: "/a/x/three", notionalCost: 0.0000005 }),
+			]),
+		);
+		const costs = records.slice(1, -1).map((r) => Number(r[4]));
+		const printed = costs.reduce((n, c) => n + Math.round(c * 1e6), 0);
+		expect(records.at(-1)?.[4]).toBe((printed / 1e6).toFixed(6));
+		expect(records.at(-1)?.[4]).toBe("0.246913");
+	});
+
+	it("is the header and a zero TOTAL for a window with no folders", () => {
+		expect(projectsCsv([]).split("\r\n")).toEqual([
+			"project,path,responses,tokens,notional_cost_usd",
+			"TOTAL,,0,0,0.000000",
+			"",
+		]);
+	});
+});
+
+describe("projectsFilename", () => {
+	const day = (name: string) => ({ day: name }) as DayBucket;
+
+	it("is the detail file's name with -by-project before .csv", () => {
+		expect(
+			projectsFilename(
+				csvFilename("30d", [day("2026-08-03"), day("2026-09-01")]),
+			),
+		).toBe("my-usage-30d-2026-08-03-to-2026-09-01-by-project.csv");
+	});
+
+	it("keeps a chosen source's name", () => {
+		expect(
+			projectsFilename(
+				csvFilename("7d", [day("2026-08-26"), day("2026-09-01")], "claude"),
+			),
+		).toBe("my-usage-7d-claude-2026-08-26-to-2026-09-01-by-project.csv");
 	});
 });

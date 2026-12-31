@@ -1180,6 +1180,32 @@ describe("App", () => {
 		]);
 	});
 
+	it("downloads the window's usage by project folder when Download projects CSV is clicked", async () => {
+		const saved: { filename: string; text: string }[] = [];
+		render(
+			<App
+				loadDay={neverLoadDay}
+				save={(filename, text) => saved.push({ filename, text })}
+				load={async () => PAYLOAD}
+			/>,
+		);
+		const exportSection = await screen.findByRole("region", { name: "Export" });
+		fireEvent.click(
+			within(exportSection).getByRole("button", {
+				name: "Download projects CSV",
+			}),
+		);
+		expect(saved).toEqual([
+			{
+				filename: "my-usage-30d-2026-09-01-to-2026-09-02-by-project.csv",
+				text:
+					"project,path,responses,tokens,notional_cost_usd\r\n" +
+					"code/app,/home/me/code/app,2,400,1.250000\r\n" +
+					"TOTAL,,2,400,1.250000\r\n",
+			},
+		]);
+	});
+
 	it("exports the window that is picked: its rows and a filename naming it, not the window the page opened on", async () => {
 		const saved: { filename: string; text: string }[] = [];
 		const load = async (window: WindowSelection) => ({

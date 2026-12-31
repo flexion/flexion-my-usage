@@ -1,9 +1,9 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
-import type { UsageRow } from "../../usage-payload";
+import type { ProjectTotals, UsageRow } from "../../usage-payload";
 import { expectNoAxeViolations } from "../a11y.fixtures.js";
-import { summaryCsv } from "../lib/csv";
+import { projectsCsv, summaryCsv } from "../lib/csv";
 import { ExportSection } from "./ExportSection";
 
 afterEach(cleanup);
@@ -24,13 +24,25 @@ const usageRow = (over: Partial<UsageRow> = {}): UsageRow => ({
 	...over,
 });
 
+const folder = (over: Partial<ProjectTotals> = {}): ProjectTotals => ({
+	project: "/home/me/code/app",
+	responses: 2,
+	tokens: 15,
+	notionalCost: 0.5,
+	...over,
+});
+
 type Saved = { filename: string; text: string };
 
-function renderSection(rows: UsageRow[]) {
+function renderSection(
+	rows: UsageRow[],
+	projects: ProjectTotals[] = [folder()],
+) {
 	const saved: Saved[] = [];
 	render(
 		<ExportSection
 			rows={rows}
+			projects={projects}
 			filename="my-usage-30d.csv"
 			windowLabel="Last 30 days"
 			save={(filename, text) => saved.push({ filename, text })}
@@ -103,13 +115,16 @@ describe("ExportSection", () => {
 		);
 	});
 
-	it("offers the daily detail and the summary by model as two buttons with distinct names", () => {
+	it("offers the daily detail, the summary by model and the projects as three buttons with distinct names", () => {
 		renderSection([usageRow()]);
 		const names = screen
 			.getAllByRole("button")
 			.map((button) => button.textContent);
-		expect(names).toHaveLength(2);
-		expect(new Set(names).size).toBe(2);
+		expect(names).toHaveLength(3);
+		expect(new Set(names).size).toBe(3);
+		expect(
+			screen.getByRole("button", { name: "Download projects CSV" }),
+		).toBeTruthy();
 		expect(screen.getByRole("button", { name: "Download CSV" })).toBeTruthy();
 		expect(
 			screen.getByRole("button", { name: "Download summary by model CSV" }),
@@ -138,15 +153,50 @@ describe("ExportSection", () => {
 		]);
 	});
 
-	it("offers neither download for a window with no usage", () => {
+	it("the note names the projects file", () => {
+		renderSection([usageRow()]);
+		const note = section().textContent ?? "";
+		expect(note).toContain("The projects file");
+		expect(note).toContain("one row per project folder");
+		expect(note).toContain("Every file is built in this page");
+	});
+
+	it("hands the projects CSV, under its own file name, to save when its button is clicked", () => {
+		const projects = [
+			folder({ project: "/x/code/app", notionalCost: 1 }),
+			folder({ project: "/y/code/app", notionalCost: 2 }),
+			folder({ project: "/=sum,a", notionalCost: 0.25 }),
+		];
+		const saved = renderSection([usageRow()], projects);
+		fireEvent.click(
+			screen.getByRole("button", { name: "Download projects CSV" }),
+		);
+		expect(saved).toHaveLength(1);
+		expect(saved[0]?.filename).toBe("my-usage-30d-by-project.csv");
+		expect(saved[0]?.text).toBe(projectsCsv(projects));
+		expect(saved[0]?.text.split("\r\n")).toEqual([
+			"project,path,responses,tokens,notional_cost_usd",
+			"code/app,/y/code/app,2,15,2.000000",
+			"code/app,/x/code/app,2,15,1.000000",
+			`"'=sum,a",/=sum,a,2,15,0.250000`,
+			"TOTAL,,6,45,3.250000",
+			"",
+		]);
+	});
+
+	it("offers no download of any kind for a window with no usage", () => {
 		renderSection([]);
 		expect(screen.queryAllByRole("button")).toHaveLength(0);
+		expect(
+			screen.queryByRole("button", { name: "Download projects CSV" }),
+		).toBeNull();
 	});
 
 	it("has no axe violations, with downloads offered or not", async () => {
 		const { container, rerender } = render(
 			<ExportSection
 				rows={[usageRow()]}
+				projects={[folder()]}
 				filename="my-usage-30d.csv"
 				windowLabel="Last 30 days"
 				save={() => {}}
@@ -156,6 +206,7 @@ describe("ExportSection", () => {
 		rerender(
 			<ExportSection
 				rows={[]}
+				projects={[]}
 				filename="my-usage-30d.csv"
 				windowLabel="Last 30 days"
 				save={() => {}}

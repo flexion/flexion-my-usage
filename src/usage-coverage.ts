@@ -48,11 +48,15 @@ function daysBefore(day: string, count: number): string {
 	return new Date(at).toISOString().slice(0, 10);
 }
 
-/** Every source with a response in `days`, in the page's order. */
+/**
+ * Every source with a response in `days`, in the page's order. A day whose `bySource` is missing
+ * (a payload of an unexpected shape) shows none, so the Overview card is not lost to a fault the
+ * Daily Cost card already reports.
+ */
 function shownSources(days: readonly DayBucket[]): string[] {
 	const shown = new Set<string>();
 	for (const day of days)
-		for (const source of Object.keys(day.bySource)) shown.add(source);
+		for (const source of Object.keys(day.bySource ?? {})) shown.add(source);
 	return sortSources([...shown]);
 }
 

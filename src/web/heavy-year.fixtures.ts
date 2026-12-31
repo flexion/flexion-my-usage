@@ -306,6 +306,7 @@ export function heavyYearPayload(): UsagePayload {
 		sources: SOURCES.map((s) => s.name),
 		planMonthlyPrice: 200,
 		skipped: { skipped: 0, total: 3 },
+		oldestDays: {},
 		reading: { newest: {}, skipped: 0, total: 3 },
 	};
 }

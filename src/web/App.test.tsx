@@ -187,6 +187,7 @@ const PAYLOAD: UsagePayload = {
 	sources: [],
 	planMonthlyPrice: null,
 	skipped: { skipped: 0, total: 1 },
+	oldestDays: {},
 	reading: { newest: {}, skipped: 0, total: 1 },
 };
 
@@ -1541,6 +1542,7 @@ function payloadFor(window: WindowSelection, cost: number): UsagePayload {
 		sources: [],
 		planMonthlyPrice: null,
 		skipped: { skipped: 0, total: 1 },
+		oldestDays: {},
 		reading: { newest: {}, skipped: 0, total: 1 },
 	};
 }
@@ -3724,3 +3726,198 @@ describe("App: the month-to-date projection (myusage-gow.31)", () => {
 		expect(screen.queryByText(/so far/)).toBeNull();
 	});
 });
+
+// The page reads only the session files that exist now (myusage-gow.72): an agent that deletes old
+// ones leaves the earlier days of a window without their usage. The payload says the day each
+// source's files go back to, and the page says so under the tiles when the window on show, or the
+// one it is compared with, starts before it for a source with usage on show.
+describe("App: how far back each source's files reach (myusage-gow.72)", () => {
+	// Today is 2026-12-30. Claude Code's oldest file is from 12-14, Codex's from 09-07.
+	const today = () => new Date(2026, 11, 30, 12);
+	const OLDEST = { claude: "2026-12-14", codex: "2026-09-07" };
+	const CLAUDE_NOTE =
+		"Claude Code session files on this machine go back to 2026-12-14. Earlier days can be missing its usage, so totals and comparisons that reach past it are incomplete.";
+	const BOTH_NOTE =
+		"Claude Code session files on this machine go back to 2026-12-14. Codex session files on this machine go back to 2026-09-07. Earlier days can be missing their usage, so totals and comparisons that reach past them are incomplete.";
+	const INCOMPLETE_MONTH =
+		"The month's early days are incomplete, so there is no projection for this month.";
+	const note = () => screen.queryByRole("note");
+	const projectionLine = () => screen.queryByText(/on pace for/);
+
+	/** The days a window holds, ending 2026-12-30: each source's usage on every one, $2 a day. */
+	function daysOf(window: WindowSelection, source: string | null): DayBucket[] {
+		const count =
+			window === "mtd"
+				? 30
+				: (
+						{ today: 1, "7d": 7, "30d": 30, "90d": 90 } as Record<
+							string,
+							number
+						>
+					)[window as string];
+		const end = Date.UTC(2026, 11, 30);
+		const names = source === null ? ["claude", "codex"] : [source];
+		return Array.from({ length: count as number }, (_, i) => {
+			const day = new Date(end - ((count as number) - 1 - i) * 86_400_000)
+				.toISOString()
+				.slice(0, 10);
+			return {
+				...(monthDays(2026, 12, [2])[0] as DayBucket),
+				day,
+				bySource: Object.fromEntries(
+					names.map((name) => [
+						name,
+						{ notionalCost: 2, tokens: 10, responses: 1 },
+					]),
+				),
+			};
+		});
+	}
+
+	/** A load that answers the days of the window and source asked for, with the given oldest days. */
+	const loadWith =
+		(oldestDays: Record<string, string> = OLDEST) =>
+		async (window: WindowSelection, source: string | null) => ({
+			...withDays(payloadFor(window, 0), daysOf(window, source)),
+			sources: ["claude", "codex"],
+			oldestDays,
+		});
+
+	async function renderAt(search: string, load = loadWith()): Promise<void> {
+		window.history.replaceState(null, "", search);
+		render(
+			<App loadDay={neverLoadDay} save={noSave} load={load} now={today} />,
+		);
+		await screen.findByRole("region", { name: "Notional Cost" });
+	}
+
+	it("names Claude Code and the day on 30 days with all sources: its previous 30 days start before 12-14, Codex's files reach back further", async () => {
+		await renderAt("/?window=30d");
+		expect(note()?.textContent).toBe(CLAUDE_NOTE);
+	});
+
+	it("shows no note on 30 days with the source filter on Codex", async () => {
+		await renderAt("/?window=30d&source=codex");
+		await screen.findByRole("region", { name: "Notional Cost" });
+		expect(note()).toBeNull();
+	});
+
+	it("names Claude Code alone with the source filter on Claude Code", async () => {
+		await renderAt("/?window=30d&source=claude");
+		expect(note()?.textContent).toBe(CLAUDE_NOTE);
+	});
+
+	it("names both sources on 90 days", async () => {
+		await renderAt("/?window=90d");
+		expect(note()?.textContent).toBe(BOTH_NOTE);
+	});
+
+	it("shows no note on 7 days: the previous 7 days start on 2026-12-17, inside both", async () => {
+		await renderAt("/?window=7d");
+		expect(note()).toBeNull();
+	});
+
+	it("shows no note when every oldest day is on or before the previous window's first day, and one on the day after", async () => {
+		// The previous 7 days start on 12-17: a source that goes back to exactly then loses nothing.
+		await renderAt("/?window=7d", loadWith({ claude: "2026-12-17" }));
+		expect(note()).toBeNull();
+		cleanup();
+		await renderAt("/?window=7d", loadWith({ claude: "2026-12-18" }));
+		expect(note()?.textContent).toBe(CLAUDE_NOTE.replace("12-14", "12-18"));
+	});
+
+	it("says nothing about a source the payload has no oldest day for", async () => {
+		await renderAt("/?window=90d", loadWith({ codex: "2026-09-07" }));
+		expect(note()?.textContent).toBe(
+			"Codex session files on this machine go back to 2026-09-07. Earlier days can be missing its usage, so totals and comparisons that reach past it are incomplete.",
+		);
+	});
+
+	it("follows the window and the source as they are picked", async () => {
+		await renderAt("/?window=7d");
+		expect(note()).toBeNull();
+
+		fireEvent.click(screen.getByRole("button", { name: "90 days" }));
+		await waitFor(() => expect(note()?.textContent).toBe(BOTH_NOTE));
+
+		fireEvent.click(
+			within(screen.getByRole("group", { name: "Source" })).getByRole(
+				"button",
+				{ name: "Codex" },
+			),
+		);
+		await waitFor(() =>
+			expect(note()?.textContent).toBe(
+				"Codex session files on this machine go back to 2026-09-07. Earlier days can be missing its usage, so totals and comparisons that reach past it are incomplete.",
+			),
+		);
+	});
+
+	it("is plain text under the tiles: role note, not a live region, not a tile, and no axe violation", async () => {
+		await renderAt("/?window=30d");
+		const text = note() as HTMLElement;
+		expect(text.closest("[aria-live]")).toBeNull();
+		expect(text.closest("[role=status], [role=alert], [role=log]")).toBeNull();
+		const lastTile = screen.getByRole("region", { name: "Total Tokens" });
+		expect(
+			lastTile.compareDocumentPosition(text) & Node.DOCUMENT_POSITION_FOLLOWING,
+		).toBeTruthy();
+		expect(lastTile.contains(text)).toBe(false);
+		expect(announcedText()).not.toContain("go back to");
+		await expectNoAxeViolations(text.closest("div") as HTMLElement);
+	});
+
+	describe("Month to date", () => {
+		it("replaces the projection with a sentence when the month's first day is before the oldest day", async () => {
+			// December 1 is before 12-14: the first two weeks of the month are missing usage.
+			await renderAt("/?window=mtd");
+			expect(projectionLine()).toBeNull();
+			expect(screen.getByText(INCOMPLETE_MONTH)).toBeTruthy();
+			expect(screen.queryByText(/so far/)).toBeNull();
+			expect(note()?.textContent).toBe(CLAUDE_NOTE);
+			expect(
+				screen.getByText(INCOMPLETE_MONTH).closest("[aria-live]"),
+			).toBeNull();
+		});
+
+		it("keeps the projection as it is when the month's first day is on or after every oldest day", async () => {
+			await renderAt(
+				"/?window=mtd",
+				// The 30 days before December 1 start on November 1: nothing is cut off anywhere.
+				loadWith({ claude: "2026-11-01", codex: "2026-10-01" }),
+			);
+			// Thirty days at $2 are $60 so far; 60 / 30 x 31 = $62.
+			expect(projectionLine()?.textContent).toBe(
+				"$60.00 so far (30 of 31 days, today included) - on pace for $62.00 this month, 1 day left",
+			);
+			expect(screen.queryByText(INCOMPLETE_MONTH)).toBeNull();
+			expect(note()).toBeNull();
+		});
+
+		it("follows the source: the sentence goes when the source picked starts early enough", async () => {
+			await renderAt(
+				"/?window=mtd",
+				loadWith({ claude: "2026-12-14", codex: "2026-12-01" }),
+			);
+			expect(screen.getByText(INCOMPLETE_MONTH)).toBeTruthy();
+			fireEvent.click(
+				within(screen.getByRole("group", { name: "Source" })).getByRole(
+					"button",
+					{ name: "Codex" },
+				),
+			);
+			await waitFor(() => expect(projectionLine()).not.toBeNull());
+			expect(screen.queryByText(INCOMPLETE_MONTH)).toBeNull();
+		});
+
+		it("says nothing in a window that is not Month to date", async () => {
+			await renderAt("/?window=30d");
+			expect(screen.queryByText(INCOMPLETE_MONTH)).toBeNull();
+		});
+	});
+});
+
+/** The text of the page's live region: what assistive tech is told when the page reloads. */
+function announcedText(): string {
+	return document.querySelector("[aria-live]")?.textContent ?? "";
+}

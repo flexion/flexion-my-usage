@@ -3377,3 +3377,207 @@ describe("runCli: a look re-reads only the files that changed (myusage-gow.62)",
 		expect(held(r)).toEqual([1, 16]);
 	});
 });
+
+// A source whose usage is read from per-session files (Claude Code, Codex) can only show what
+// those files still hold: an agent that deletes old ones (Claude Code's cleanupPeriodDays does)
+// takes the earlier days with them. The data route says how far back each source reaches
+// (myusage-gow.72): the local day its oldest file was last modified, from the file times the look
+// already holds, and for opencode, which keeps its history in one database, the day of its
+// earliest response.
+describe("runCli: the oldest day each source still has (myusage-gow.72)", () => {
+	const NOW = new Date(2026, 11, 30, 13);
+	/** A local time on the day, mid-afternoon unless said. */
+	const mtime = (month: number, day: number, hour = 15): number =>
+		new Date(2026, month - 1, day, hour).getTime();
+
+	interface File {
+		source: string;
+		/** What `stat` says; unset makes it throw. */
+		mtimeMs?: number;
+		rows: NormalizedUsageRow[];
+	}
+
+	const response = (
+		id: string,
+		source: string,
+		at: Date,
+	): NormalizedUsageRow => ({ ...row(id, 10), source, timestamp: at });
+
+	/** A disk of files; `stat` and `read` count what they were asked. */
+	function disk(files: Map<string, File>) {
+		const stats: string[] = [];
+		const reads: string[] = [];
+		const deps: Partial<CliDeps> = {
+			now: () => NOW,
+			discover: async () =>
+				[...files].map(([path, file]) => ({ source: file.source, path })),
+			stat: async (handle) => {
+				stats.push(handle.path);
+				const { mtimeMs } = files.get(handle.path) as File;
+				if (mtimeMs === undefined) throw new Error("no stat for you");
+				return { size: 10, mtimeMs };
+			},
+			read: async (handle) => {
+				reads.push(handle.path);
+				return (files.get(handle.path) as File).rows;
+			},
+		};
+		return { deps, stats, reads };
+	}
+
+	const oldest = (r: Recorded) => servedPayload(r).oldestDays;
+
+	it("reports the day the oldest file was last modified, not the day of the earliest response in it", async () => {
+		// A transcript last written on 2026-12-14 that holds a response from 2026-09-01: the file
+		// is what is still on disk, and what a cleanup would delete, so its time is the boundary.
+		const d = disk(
+			new Map([
+				[
+					"/c/old.jsonl",
+					{
+						source: "claude",
+						mtimeMs: mtime(12, 14),
+						rows: [response("a", "claude", new Date(2026, 8, 1, 10))],
+					},
+				],
+			]),
+		);
+		const r = record(d.deps);
+		expect(await runCli([], r.deps)).toBe(EXIT_OK);
+		expect(oldest(r)).toEqual({ claude: "2026-12-14" });
+	});
+
+	it("takes the oldest of a source's files, and keeps each source's own", async () => {
+		const d = disk(
+			new Map([
+				[
+					"/c/new.jsonl",
+					{ source: "claude", mtimeMs: mtime(12, 29), rows: [] },
+				],
+				[
+					"/c/old.jsonl",
+					{ source: "claude", mtimeMs: mtime(12, 14, 0), rows: [] },
+				],
+				[
+					"/c/mid.jsonl",
+					{ source: "claude", mtimeMs: mtime(12, 20), rows: [] },
+				],
+				["/x/a.jsonl", { source: "codex", mtimeMs: mtime(12, 25), rows: [] }],
+				["/x/b.jsonl", { source: "codex", mtimeMs: mtime(9, 7, 23), rows: [] }],
+			]),
+		);
+		const r = record(d.deps);
+		expect(await runCli([], r.deps)).toBe(EXIT_OK);
+		expect(oldest(r)).toEqual({ claude: "2026-12-14", codex: "2026-09-07" });
+	});
+
+	it("reports opencode by its earliest response, never by the time of its database file", async () => {
+		const d = disk(
+			new Map([
+				[
+					"/o/opencode.db",
+					{
+						source: "opencode",
+						// A database file written yesterday says nothing about how far back it goes.
+						mtimeMs: mtime(12, 29),
+						rows: [
+							response("o2", "opencode", new Date(2026, 9, 5, 9)),
+							response("o1", "opencode", new Date(2026, 8, 1, 12)),
+							response("o3", "opencode", new Date(2026, 11, 29, 9)),
+						],
+					},
+				],
+				[
+					"/c/c.jsonl",
+					{
+						source: "claude",
+						mtimeMs: mtime(12, 14),
+						// Earlier than opencode's: it does not move opencode's day.
+						rows: [response("c1", "claude", new Date(2026, 7, 1, 9))],
+					},
+				],
+			]),
+		);
+		const r = record(d.deps);
+		expect(await runCli([], r.deps)).toBe(EXIT_OK);
+		expect(oldest(r)).toEqual({ opencode: "2026-09-01", claude: "2026-12-14" });
+		expect(d.stats).toEqual(["/c/c.jsonl"]);
+	});
+
+	it("leaves out a source with no file, and has none at all when nothing was found", async () => {
+		const only = disk(
+			new Map([
+				["/c/c.jsonl", { source: "claude", mtimeMs: mtime(12, 14), rows: [] }],
+			]),
+		);
+		const r = record(only.deps);
+		await runCli([], r.deps);
+		expect(Object.keys(oldest(r))).toEqual(["claude"]);
+
+		const none = record({ discover: async () => [] });
+		await runCli([], none.deps);
+		expect(oldest(none)).toEqual({});
+	});
+
+	it("leaves out a file whose time cannot be taken, and a source left with none", async () => {
+		const d = disk(
+			new Map([
+				["/c/a.jsonl", { source: "claude", mtimeMs: mtime(12, 20), rows: [] }],
+				["/c/b.jsonl", { source: "claude", rows: [] }],
+				["/x/a.jsonl", { source: "codex", rows: [] }],
+			]),
+		);
+		const r = record(d.deps);
+		expect(await runCli([], r.deps)).toBe(EXIT_OK);
+		expect(oldest(r)).toEqual({ claude: "2026-12-20" });
+	});
+
+	it("is the same in every window and for every source asked for", async () => {
+		const d = disk(
+			new Map([
+				["/c/c.jsonl", { source: "claude", mtimeMs: mtime(12, 14), rows: [] }],
+				["/x/x.jsonl", { source: "codex", mtimeMs: mtime(9, 7), rows: [] }],
+			]),
+		);
+		const r = record(d.deps);
+		await runCli([], r.deps);
+		const all = oldest(r);
+		expect(all).toEqual({ claude: "2026-12-14", codex: "2026-09-07" });
+		for (const window of ["today", "7d", "30d", "90d", "mtd"] as const) {
+			expect(servedPayload(r, window, "codex").oldestDays, window).toEqual(all);
+			expect(servedPayload(r, window).oldestDays, window).toEqual(all);
+		}
+	});
+
+	it("takes it from the one look's file times: each file is stat-ed and read once, and nothing else is asked of it", async () => {
+		const d = disk(
+			new Map([
+				["/c/a.jsonl", { source: "claude", mtimeMs: mtime(12, 14), rows: [] }],
+				["/c/b.jsonl", { source: "claude", mtimeMs: mtime(12, 20), rows: [] }],
+				["/x/a.jsonl", { source: "codex", mtimeMs: mtime(9, 7), rows: [] }],
+			]),
+		);
+		const r = record(d.deps);
+		await runCli([], r.deps);
+		servedPayload(r);
+		expect(d.stats.sort()).toEqual(["/c/a.jsonl", "/c/b.jsonl", "/x/a.jsonl"]);
+		expect(d.reads.sort()).toEqual(["/c/a.jsonl", "/c/b.jsonl", "/x/a.jsonl"]);
+	});
+
+	it("follows the files at the next look: the oldest one deleted moves the day, a source whose files are all gone is dropped", async () => {
+		const files = new Map<string, File>([
+			["/c/old.jsonl", { source: "claude", mtimeMs: mtime(12, 14), rows: [] }],
+			["/c/new.jsonl", { source: "claude", mtimeMs: mtime(12, 22), rows: [] }],
+			["/x/x.jsonl", { source: "codex", mtimeMs: mtime(9, 7), rows: [] }],
+		]);
+		const d = disk(files);
+		const r = record(d.deps);
+		await runCli([], r.deps);
+		expect(oldest(r)).toEqual({ claude: "2026-12-14", codex: "2026-09-07" });
+
+		files.delete("/c/old.jsonl");
+		files.delete("/x/x.jsonl");
+		await r.served?.site.version();
+		expect(oldest(r)).toEqual({ claude: "2026-12-22" });
+	});
+});

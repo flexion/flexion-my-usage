@@ -17,6 +17,7 @@ function renderKpis(
 	planMonthlyPrice: number | null = null,
 	days = 30,
 	projection: MonthProjection | null = null,
+	reach: { projectionIncomplete?: boolean; coverageNote?: string | null } = {},
 ) {
 	render(
 		<UsageKpis
@@ -26,6 +27,8 @@ function renderKpis(
 			planMonthlyPrice={planMonthlyPrice}
 			windowLabel="Last 30 days"
 			projection={projection}
+			projectionIncomplete={reach.projectionIncomplete ?? false}
+			coverageNote={reach.coverageNote ?? null}
 		/>,
 	);
 }
@@ -287,9 +290,86 @@ describe("month-to-date projection", () => {
 				planMonthlyPrice={null}
 				windowLabel="Month to date"
 				projection={projectionOf(2026, 9, evenCosts(10, 10))}
+				projectionIncomplete={false}
+				coverageNote={null}
 			/>,
 		);
 		expect(screen.getByText(/on pace for/)).toBeTruthy();
+		await expectNoAxeViolations(view.container);
+	});
+});
+
+describe("how far back the session files reach (myusage-gow.72)", () => {
+	const NOTE =
+		"Claude Code session files on this machine go back to 2026-12-14. Earlier days can be missing its usage, so totals and comparisons that reach past it are incomplete.";
+	const INCOMPLETE =
+		"The month's early days are incomplete, so there is no projection for this month.";
+	const projection = monthProjection(
+		"mtd",
+		monthDays(2026, 9, evenCosts(10, 10)),
+	);
+	const totals = { notionalCost: 100, tokens: 1, responses: 1 };
+
+	it("puts the note under the tiles as plain text, with no live region", () => {
+		renderKpis(totals, NOTHING, null, 30, null, { coverageNote: NOTE });
+		const note = screen.getByRole("note");
+		expect(note.textContent).toBe(NOTE);
+		expect(note.closest("[aria-live]")).toBeNull();
+		expect(note.closest("[role=status], [role=alert], [role=log]")).toBeNull();
+		const lastTile = tile("Total Tokens");
+		expect(
+			lastTile.compareDocumentPosition(note) & Node.DOCUMENT_POSITION_FOLLOWING,
+		).toBeTruthy();
+		expect(lastTile.parentElement?.contains(note)).toBe(false);
+	});
+
+	it("draws no note when there is none", () => {
+		renderKpis(totals, NOTHING);
+		expect(screen.queryByRole("note")).toBeNull();
+	});
+
+	it("replaces the projection line with the sentence, keeping the note after it", () => {
+		renderKpis(totals, NOTHING, null, 10, projection, {
+			projectionIncomplete: true,
+			coverageNote: NOTE,
+		});
+		expect(screen.queryByText(/on pace for/)).toBeNull();
+		expect(screen.queryByText(/so far/)).toBeNull();
+		const sentence = screen.getByText(INCOMPLETE);
+		expect(sentence.closest("[aria-live]")).toBeNull();
+		expect(
+			sentence.compareDocumentPosition(screen.getByRole("note")) &
+				Node.DOCUMENT_POSITION_FOLLOWING,
+		).toBeTruthy();
+	});
+
+	it("keeps the projection line when the month is not incomplete, and says no sentence", () => {
+		renderKpis(totals, NOTHING, null, 10, projection, {
+			projectionIncomplete: false,
+		});
+		expect(screen.getByText(/on pace for/)).toBeTruthy();
+		expect(screen.queryByText(INCOMPLETE)).toBeNull();
+	});
+
+	it("says no sentence when there is no projection to replace", () => {
+		renderKpis(totals, NOTHING, null, 10, null, { projectionIncomplete: true });
+		expect(screen.queryByText(INCOMPLETE)).toBeNull();
+	});
+
+	it("has no axe violation with the note and the sentence on the page", async () => {
+		const view = render(
+			<UsageKpis
+				totals={totals}
+				previous={NOTHING}
+				previousDays={10}
+				planMonthlyPrice={null}
+				windowLabel="Month to date"
+				projection={projection}
+				projectionIncomplete={true}
+				coverageNote={NOTE}
+			/>,
+		);
+		expect(screen.getByRole("note")).toBeTruthy();
 		await expectNoAxeViolations(view.container);
 	});
 });

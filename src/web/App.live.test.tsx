@@ -98,6 +98,7 @@ function payload(
 		sources: ["claude", "codex"],
 		planMonthlyPrice: null,
 		skipped: { skipped: 1, total: generation },
+		oldestDays: {},
 		reading: version,
 	};
 }

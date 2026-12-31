@@ -120,6 +120,15 @@ export const NO_DATA_HINT =
 	"~/.codex/archived_sessions when it is unset). If opencode " +
 	"keeps its data somewhere else, point OPENCODE_DB at the file.\n";
 
+/**
+ * A count with thousands separators ("1,234,567"). Pinned to en-US, like the page's formatInt in
+ * src/web/lib/formatters.ts (which this server half can't import), so the line reads the same on
+ * every machine whatever the process locale.
+ */
+function count(n: number): string {
+	return n.toLocaleString("en-US");
+}
+
 /** The one line printed for a failure: an Error's own message, or anything else as text. */
 export function errorMessage(error: unknown): string {
 	return error instanceof Error ? error.message : String(error);
@@ -499,8 +508,8 @@ export async function runCli(
 			? PRE_1_3_16_NOTE
 			: "";
 		deps.stdout(
-			`my-usage: ${inWindow} responses in the last ${days.length} days ` +
-				`(${rows.length} scanned in total)\n${note}`,
+			`my-usage: ${count(inWindow)} ${inWindow === 1 ? "response" : "responses"} ` +
+				`in the last ${days.length} days (${count(rows.length)} scanned in total)\n${note}`,
 		);
 		deps.stdout(`Serving at ${server.url} - press Ctrl+C to stop.\n`);
 

@@ -452,7 +452,35 @@ describe("runCli: the happy path", () => {
 		});
 		expect(await runCli([], r.deps)).toBe(EXIT_OK);
 		expect(r.stdout).toContain(
-			"my-usage: 1 responses in the last 30 days (2 scanned in total)",
+			"my-usage: 1 response in the last 30 days (2 scanned in total)",
+		);
+	});
+
+	it("words the window's count by itself and groups both counts by thousands", async () => {
+		const stale = (id: string) => {
+			const old = row(id, 5);
+			old.timestamp = new Date(Date.now() - 60 * 24 * 60 * 60 * 1000);
+			return old;
+		};
+		const summary = async (inWindow: number, outside: number) => {
+			const r = record({
+				discover: async () => [HANDLE_A],
+				read: async () => [
+					...Array.from({ length: inWindow }, (_, i) => row(`in${i}`, 1)),
+					...Array.from({ length: outside }, (_, i) => stale(`out${i}`)),
+				],
+			});
+			expect(await runCli([], r.deps)).toBe(EXIT_OK);
+			return r.stdout.split("\n")[0];
+		};
+		expect(await summary(1, 1499)).toBe(
+			"my-usage: 1 response in the last 30 days (1,500 scanned in total)",
+		);
+		expect(await summary(1000, 1500)).toBe(
+			"my-usage: 1,000 responses in the last 30 days (2,500 scanned in total)",
+		);
+		expect(await summary(0, 0)).toBe(
+			"my-usage: 0 responses in the last 30 days (0 scanned in total)",
 		);
 	});
 
@@ -1443,7 +1471,7 @@ describe("runCli: the pre-1.3.16 note (myusage-gow.44)", () => {
 		old.timestamp = new Date(Date.now() - 60 * 24 * 60 * 60 * 1000);
 		const r = await runWith([from("claude", "c1"), old]);
 		expect(r.stdout).toBe(
-			"my-usage: 1 responses in the last 30 days (2 scanned in total)\n" +
+			"my-usage: 1 response in the last 30 days (2 scanned in total)\n" +
 				NOTE +
 				`Serving at ${SERVER_URL} - press Ctrl+C to stop.\n`,
 		);

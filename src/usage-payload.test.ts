@@ -136,6 +136,7 @@ describe("usagePayloadJson", () => {
 					],
 				},
 			],
+			sessionCount: 1,
 			breakdown: [
 				{
 					day: "2026-09-23",

@@ -283,6 +283,8 @@ export function heavyYearPayload(): UsagePayload {
 			}),
 		},
 		projects,
+		// The ten costliest of a year of sessions.
+		sessionCount: 143,
 		sessions: Array.from({ length: 10 }, (_, i) => ({
 			sessionId: `claude-session-${i}`,
 			source: "claude",

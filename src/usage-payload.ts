@@ -576,6 +576,11 @@ export interface UsagePayload {
 	/** The window's costliest sessions, at most TOP_SESSIONS, costliest first (myusage-gow.22). */
 	sessions: SessionTotals[];
 	/**
+	 * How many sessions had a response in the window, for the chosen source: the whole the ten
+	 * listed above were cut from, so the Sessions note can say so (myusage-gow.78).
+	 */
+	sessionCount: number;
+	/**
 	 * The window's usage per day, source, provider and model, oldest day first, for the CSV export
 	 * (myusage-gow.18). Quiet days have no row, unlike `days`.
 	 */

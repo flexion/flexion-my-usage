@@ -945,6 +945,9 @@ describe("runCli: the happy path", () => {
 			"old",
 			"small",
 		]);
+		// The data route says how many sessions each window had, beside the ones it lists.
+		expect(servedPayload(r, "7d").sessionCount).toBe(2);
+		expect(servedPayload(r, "30d").sessionCount).toBe(3);
 	});
 
 	it("serves each window's breakdown by day, source and model, for the CSV export", async () => {

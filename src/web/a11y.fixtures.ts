@@ -288,6 +288,7 @@ export const FULL_PAYLOAD: UsagePayload = {
 			],
 		},
 	],
+	sessionCount: 1,
 	breakdown: [
 		{
 			day: "2026-09-01",

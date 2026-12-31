@@ -100,6 +100,7 @@ function payload(
 		},
 		projects: [],
 		sessions: [],
+		sessionCount: 0,
 		breakdown: [],
 		sources: ["claude", "codex"],
 		planMonthlyPrice: null,

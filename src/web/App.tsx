@@ -169,6 +169,7 @@ function Dashboard({
 		latency,
 		projects,
 		sessions,
+		sessionCount,
 		breakdown,
 		skipped,
 		oldestDays,
@@ -253,6 +254,7 @@ function Dashboard({
 			{guard("Sessions", SECTION_IDS.sessions, () => (
 				<SessionsSection
 					sessions={sessions}
+					sessionCount={sessionCount}
 					labelFor={labelFor}
 					windowLabel={selectionLabel(window)}
 				/>

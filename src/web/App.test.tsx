@@ -169,6 +169,7 @@ const PAYLOAD: UsagePayload = {
 			],
 		},
 	],
+	sessionCount: 1,
 	breakdown: [
 		{
 			day: "2026-09-01",
@@ -303,6 +304,28 @@ describe("App", () => {
 		expect(sessions.getByRole("table").textContent).toContain("code/app");
 		// Nothing skipped, so no callout.
 		expect(screen.queryByRole("status")).toBeNull();
+	});
+
+	it("says in the Sessions note how many sessions the payload says the window had, beside the ten it lists", async () => {
+		const listed = Array.from({ length: 10 }, (_, i) => ({
+			...(PAYLOAD.sessions[0] as SessionTotals),
+			sessionId: `ses_${i}`,
+		}));
+		render(
+			<App
+				loadDay={neverLoadDay}
+				save={noSave}
+				load={async () => ({
+					...PAYLOAD,
+					sessions: listed,
+					sessionCount: 1_143,
+				})}
+			/>,
+		);
+		const sessions = await screen.findByRole("region", { name: "Sessions" });
+		expect(sessions.textContent).toContain(
+			"the 10 costliest of 1,143 sessions, counting only the responses inside the window",
+		);
 	});
 
 	it("shows each model's change against the previous window in the By model table, from the payload's own per-model figures", async () => {
@@ -987,6 +1010,7 @@ describe("App", () => {
 			await renderApp(async () => ({
 				...PAYLOAD,
 				sessions: [...PAYLOAD.sessions, second],
+				sessionCount: PAYLOAD.sessionCount + 1,
 			}));
 			openSession();
 			expect(dialogNames()).toEqual([SESSION_DIALOG]);
@@ -1539,6 +1563,7 @@ function payloadFor(window: WindowSelection, cost: number): UsagePayload {
 		skills: { reportingResponses: 0, bySkill: [] },
 		projects: [],
 		sessions: [],
+		sessionCount: 0,
 		breakdown: [],
 		latency: {
 			sources: [],
@@ -2388,6 +2413,7 @@ describe("App: the tables' sorts", () => {
 					notionalCost: 0.5,
 				},
 			],
+			sessionCount: 2,
 		};
 	}
 	const load = async (window: WindowSelection, source: string | null) =>

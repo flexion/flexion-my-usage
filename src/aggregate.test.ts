@@ -2576,6 +2576,92 @@ describe("aggregateWindow", () => {
 		expect(got.breakdown.length).toBeGreaterThan(WINDOW);
 	});
 
+	describe("sessionCount", () => {
+		// 12 sessions of source A and 2 of B with a response in the 5-day window, and 3 sessions
+		// whose only responses fall before it: a count of the sessions listed gives 10, one of every
+		// session in the table gives 17.
+		const sessionRows = () => {
+			const inWindow = (source: string, id: string, cost: number) =>
+				pricedRow({
+					source,
+					sessionId: id,
+					timestamp: at(2026, 9, 18, 10),
+					notionalCost: cost,
+					tokens: { input: 1 },
+				});
+			return [
+				...Array.from({ length: 12 }, (_, i) =>
+					inWindow("claude", `a${i}`, i + 1),
+				),
+				inWindow("codex", "b0", 20),
+				inWindow("codex", "b1", 21),
+				...Array.from({ length: 3 }, (_, i) =>
+					pricedRow({
+						source: "claude",
+						sessionId: `old${i}`,
+						timestamp: at(2026, 9, 1, 10),
+						notionalCost: 100,
+					}),
+				),
+				// One session with a response before the window and one inside counts once.
+				pricedRow({
+					source: "claude",
+					sessionId: "a0",
+					timestamp: at(2026, 9, 1, 10),
+				}),
+				pricedRow({
+					source: "claude",
+					sessionId: "a0",
+					timestamp: at(2026, 9, 18, 11),
+				}),
+			];
+		};
+
+		it("counts the sessions with a response in the window, not the ones listed and not every session in the table", () => {
+			const all = aggregateWindow(tabulate(sessionRows()), WINDOW, NOW(), null);
+			expect(all.sessionCount).toBe(14);
+			expect(all.sessions).toHaveLength(TOP_SESSIONS);
+		});
+
+		it("counts only the chosen source's sessions", () => {
+			const claude = aggregateWindow(
+				tabulate(sessionRows()),
+				WINDOW,
+				NOW(),
+				"claude",
+			);
+			expect(claude.sessionCount).toBe(12);
+			expect(claude.sessions).toHaveLength(TOP_SESSIONS);
+			const codex = aggregateWindow(
+				tabulate(sessionRows()),
+				WINDOW,
+				NOW(),
+				"codex",
+			);
+			expect(codex.sessionCount).toBe(2);
+			expect(codex.sessions).toHaveLength(2);
+		});
+
+		it("counts a session id used by two sources as two sessions", () => {
+			const rows = ["claude", "codex"].map((source) =>
+				pricedRow({ source, sessionId: "same", timestamp: at(2026, 9, 18) }),
+			);
+			expect(
+				aggregateWindow(tabulate(rows), WINDOW, NOW(), null).sessionCount,
+			).toBe(2);
+		});
+
+		it("is 0 for a window with no responses, even when the table holds sessions from before it", () => {
+			const before = sessionRows().filter((row) =>
+				String(row.sessionId).startsWith("old"),
+			);
+			expect(before).toHaveLength(3);
+			const got = aggregateWindow(tabulate(before), WINDOW, NOW(), null);
+			expect(got.sessionCount).toBe(0);
+			expect(got.sessions).toHaveLength(0);
+		});
+	});
+
 	it("sends each day's tool counts beside the days, the same as aggregateToolDays alone, and they add up to the window's tool counts", () => {
 		const rows = variedRows();
 		const got = aggregateWindow(tabulate(rows), WINDOW, NOW(), null);

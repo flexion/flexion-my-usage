@@ -815,43 +815,43 @@ describe("SkillsSection: the sort kept in the address", () => {
 		});
 
 	it("opens sorted as the address says: aria-sort on the header and the rows in that order", () => {
-		at("?skills=invocations.desc");
+		at("?skills=responses.desc");
 		renderSection(SORTABLE);
-		expect(header("Invocations").getAttribute("aria-sort")).toBe("descending");
-		expect(names()).toEqual(["plugin:*", "pdf", "other:*", "lonely"]);
+		expect(header("Responses").getAttribute("aria-sort")).toBe("descending");
+		expect(names()).toEqual(["pdf", "plugin:*", "other:*", "lonely"]);
 		cleanup();
-		at("?skills=invocations.asc");
+		at("?skills=responses.asc");
 		renderSection(SORTABLE);
-		expect(header("Invocations").getAttribute("aria-sort")).toBe("ascending");
-		expect(names()).toEqual(["other:*", "lonely", "pdf", "plugin:*"]);
+		expect(header("Responses").getAttribute("aria-sort")).toBe("ascending");
+		expect(names()).toEqual(["lonely", "other:*", "plugin:*", "pdf"]);
 	});
 
 	it("a press writes the sort on the same history entry, and every other parameter stays", () => {
 		at("?window=7d&source=claude&keep=1#skills");
 		renderSection(SORTABLE);
 		const entries = window.history.length;
-		fireEvent.click(sortButton("Invocations"));
+		fireEvent.click(sortButton("Responses"));
 		expect(window.location.search).toBe(
-			"?window=7d&source=claude&keep=1&skills=invocations.desc",
+			"?window=7d&source=claude&keep=1&skills=responses.desc",
 		);
 		expect(window.location.hash).toBe("#skills");
 		expect(window.history.length).toBe(entries);
-		expect(names()).toEqual(["plugin:*", "pdf", "other:*", "lonely"]);
-		fireEvent.click(sortButton("Invocations"));
+		expect(names()).toEqual(["pdf", "plugin:*", "other:*", "lonely"]);
+		fireEvent.click(sortButton("Responses"));
 		expect(window.location.search).toBe(
-			"?window=7d&source=claude&keep=1&skills=invocations.asc",
+			"?window=7d&source=claude&keep=1&skills=responses.asc",
 		);
 		expect(window.history.length).toBe(entries);
-		expect(header("Invocations").getAttribute("aria-sort")).toBe("ascending");
-		expect(names()).toEqual(["other:*", "lonely", "pdf", "plugin:*"]);
+		expect(header("Responses").getAttribute("aria-sort")).toBe("ascending");
+		expect(names()).toEqual(["lonely", "other:*", "plugin:*", "pdf"]);
 	});
 
 	it("a press leaves another table's sort in the address", () => {
 		at("?projects=tokens.desc");
 		renderSection(SORTABLE);
-		fireEvent.click(sortButton("Invocations"));
+		fireEvent.click(sortButton("Responses"));
 		expect(window.location.search).toBe(
-			"?projects=tokens.desc&skills=invocations.desc",
+			"?projects=tokens.desc&skills=responses.desc",
 		);
 	});
 
@@ -867,24 +867,24 @@ describe("SkillsSection: the sort kept in the address", () => {
 	it("a popstate alone reorders the rows and moves aria-sort", () => {
 		renderSection(SORTABLE);
 		expect(names()).toEqual(["plugin:*", "pdf", "other:*", "lonely"]);
-		at("?skills=invocations.desc");
+		at("?skills=responses.desc");
 		popstate();
-		expect(header("Invocations").getAttribute("aria-sort")).toBe("descending");
-		expect(names()).toEqual(["plugin:*", "pdf", "other:*", "lonely"]);
-		at("?skills=invocations.asc");
+		expect(header("Responses").getAttribute("aria-sort")).toBe("descending");
+		expect(names()).toEqual(["pdf", "plugin:*", "other:*", "lonely"]);
+		at("?skills=responses.asc");
 		popstate();
-		expect(header("Invocations").getAttribute("aria-sort")).toBe("ascending");
-		expect(names()).toEqual(["other:*", "lonely", "pdf", "plugin:*"]);
+		expect(header("Responses").getAttribute("aria-sort")).toBe("ascending");
+		expect(names()).toEqual(["lonely", "other:*", "plugin:*", "pdf"]);
 		at("");
 		popstate();
-		expect(header("Invocations").getAttribute("aria-sort")).toBeNull();
+		expect(header("Responses").getAttribute("aria-sort")).toBeNull();
 		expect(names()).toEqual(["plugin:*", "pdf", "other:*", "lonely"]);
 	});
 
 	it.each([
 		"?skills=bogus.desc",
-		"?skills=invocations.up",
-		"?skills=invocations",
+		"?skills=responses.up",
+		"?skills=responses",
 		"?skills=",
 	])(
 		"%s opens in the default order, with no header sorted, and leaves the address alone",
@@ -903,10 +903,10 @@ describe("SkillsSection: the sort kept in the address", () => {
 
 	it("a section mounted afresh (as the dashboard is at every window pick) opens on the sort chosen", () => {
 		const first = renderSection(SORTABLE);
-		fireEvent.click(sortButton("Invocations"));
+		fireEvent.click(sortButton("Responses"));
 		first.unmount();
 		renderSection(SORTABLE);
-		expect(header("Invocations").getAttribute("aria-sort")).toBe("descending");
-		expect(names()).toEqual(["plugin:*", "pdf", "other:*", "lonely"]);
+		expect(header("Responses").getAttribute("aria-sort")).toBe("descending");
+		expect(names()).toEqual(["pdf", "plugin:*", "other:*", "lonely"]);
 	});
 });

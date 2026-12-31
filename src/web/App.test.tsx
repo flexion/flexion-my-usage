@@ -2421,7 +2421,8 @@ describe("App: the tables' sorts", () => {
 
 	it("a press replaces the history entry, so a window pick then Back returns to the entry that holds the sort", async () => {
 		render(<App loadDay={neverLoadDay} save={noSave} load={load} />);
-		const entries = (await sessionsRegion()) && window.history.length;
+		await sessionsRegion();
+		const entries = window.history.length;
 		fireEvent.click(
 			within(await sessionTokens()).getByRole("button", { name: "Tokens" }),
 		);

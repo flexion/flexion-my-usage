@@ -50,10 +50,12 @@ export function ExportSection({
 				<>
 					<p style={NOTE}>
 						{windowLabel}: one row per day, source, provider and model, with its
-						responses, the five token counts and notional cost. The summary by
-						model adds each source, provider and model up over the window,
-						largest cost first, with a TOTAL row. Both files are built in this
-						page from the data above, so nothing is sent anywhere.
+						responses, the five token counts, notional cost and unpriced_tokens
+						(how many of its tokens had no price: a row with unpriced tokens has
+						a cost which leaves them out). The summary by model adds each
+						source, provider and model up over the window, largest cost first,
+						with a TOTAL row. Both files are built in this page from the data
+						above, so nothing is sent anywhere.
 					</p>
 					<div
 						style={{

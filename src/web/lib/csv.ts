@@ -18,6 +18,7 @@ const USAGE_CSV_HEADER = [
 	"cache_write_tokens",
 	"reasoning_tokens",
 	"notional_cost_usd",
+	"unpriced_tokens",
 ] as const;
 
 /**
@@ -66,6 +67,7 @@ export function usageCsv(rows: UsageRow[]): string {
 				csvCell(row.cacheWrite),
 				csvCell(row.reasoning),
 				cost(row.notionalCost),
+				csvCell(row.unpricedTokens),
 			].join(","),
 		);
 	}
@@ -89,11 +91,12 @@ type Sums = {
 	responses: number;
 	tokens: [number, number, number, number, number];
 	micros: number;
+	unpriced: number;
 };
 
 /**
  * The summary by model: the header, then one line per source, provider and model with its
- * responses, five token counts and notional cost summed over the window, largest cost first
+ * responses, five token counts, notional cost and unpriced tokens summed over the window, largest cost first
  * (then most tokens, then model, source and provider name), then a TOTAL line. Each cost is summed in the six places the
  * detail file prints, so the lines add up to the TOTAL, and the TOTAL to the detail file's lines.
  */
@@ -102,7 +105,12 @@ export function summaryCsv(rows: UsageRow[]): string {
 		string,
 		{ source: string; provider: string; model: string; sums: Sums }
 	>();
-	const total: Sums = { responses: 0, tokens: [0, 0, 0, 0, 0], micros: 0 };
+	const total: Sums = {
+		responses: 0,
+		tokens: [0, 0, 0, 0, 0],
+		micros: 0,
+		unpriced: 0,
+	};
 	const add = (sums: Sums, row: UsageRow): void => {
 		sums.responses += row.responses;
 		sums.tokens[0] += row.input;
@@ -111,6 +119,7 @@ export function summaryCsv(rows: UsageRow[]): string {
 		sums.tokens[3] += row.cacheWrite;
 		sums.tokens[4] += row.reasoning;
 		sums.micros += micros(row.notionalCost);
+		sums.unpriced += row.unpricedTokens;
 	};
 	for (const row of rows) {
 		const key = JSON.stringify([row.source, row.provider, row.model]);
@@ -120,7 +129,12 @@ export function summaryCsv(rows: UsageRow[]): string {
 				source: row.source,
 				provider: row.provider,
 				model: row.model,
-				sums: { responses: 0, tokens: [0, 0, 0, 0, 0], micros: 0 },
+				sums: {
+					responses: 0,
+					tokens: [0, 0, 0, 0, 0],
+					micros: 0,
+					unpriced: 0,
+				},
 			};
 			groups.set(key, group);
 		}
@@ -150,6 +164,7 @@ export function summaryCsv(rows: UsageRow[]): string {
 			csvCell(sums.responses),
 			...sums.tokens.map(csvCell),
 			cost(sums.micros / 1e6),
+			csvCell(sums.unpriced),
 		].join(",");
 	const lines = [
 		SUMMARY_CSV_HEADER.map(csvCell).join(","),

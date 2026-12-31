@@ -303,6 +303,7 @@ export const FULL_PAYLOAD: UsagePayload = {
 			cacheWrite: 0,
 			reasoning: 60,
 			notionalCost: 2.5,
+			unpricedTokens: 0,
 		},
 	],
 	sources: ["claude", "opencode"],

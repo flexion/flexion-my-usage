@@ -1110,6 +1110,7 @@ function breakdownCollector(
 					cacheWrite: 0,
 					reasoning: 0,
 					notionalCost: 0,
+					unpricedTokens: 0,
 				};
 				byKey.set(key, totals);
 			}
@@ -1120,6 +1121,8 @@ function breakdownCollector(
 			totals.cacheWrite += t.cacheWrite[i] as number;
 			totals.reasoning += t.reasoning[i] as number;
 			totals.notionalCost += t.notionalCost[i] as number;
+			if ((t.flags[i] as number) & UNPRICED)
+				totals.unpricedTokens += t.tokens[i] as number;
 		},
 		finish() {
 			// Day first (a label's order is its day's), then source, provider and model. The few

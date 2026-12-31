@@ -292,6 +292,7 @@ function Dashboard({
 			{guard("Export", SECTION_IDS.export, () => (
 				<ExportSection
 					rows={breakdown}
+					projects={projects}
 					filename={csvFilename(window, days, source)}
 					windowLabel={selectionLabel(window)}
 					save={save}

@@ -2,8 +2,9 @@
 // one person: one row per day, source, provider and model. Plain data in, plain text out - the download
 // itself (a Blob and a link) is saveFile.ts's, so everything that decides what the file says is
 // here and tested.
-import type { DayBucket, UsageRow } from "../../usage-payload";
+import type { DayBucket, ProjectTotals, UsageRow } from "../../usage-payload";
 import { CUSTOM_WINDOW, type WindowSelection } from "../../usage-window";
+import { projectLabel } from "./projects";
 
 /** The columns, in order. Snake case with units, so a spreadsheet's column names read plainly. */
 const USAGE_CSV_HEADER = [
@@ -177,6 +178,76 @@ export function summaryCsv(rows: UsageRow[]): string {
 /** The summary's download name: the detail file's, with -by-model before .csv. */
 export function summaryFilename(filename: string): string {
 	return filename.replace(/\.csv$/, "-by-model.csv");
+}
+
+/** The projects file's columns. */
+const PROJECTS_CSV_HEADER = [
+	"project",
+	"path",
+	"responses",
+	"tokens",
+	"notional_cost_usd",
+] as const;
+
+/**
+ * The projects file: the header, then one line per folder, not per label: the label the Projects
+ * table shows (so a worktree reads as its repository), the full folder path as recorded, its
+ * responses, tokens and notional cost, costliest first (then most tokens, then label and path),
+ * then a TOTAL line. Two folders that share a label stay two lines, told apart by their paths.
+ * Usage with no folder is a line whose label and path are both what the table calls it. Each
+ * cost is summed in the six places printed, so the lines add up to the TOTAL.
+ */
+export function projectsCsv(projects: ProjectTotals[]): string {
+	const folders = projects
+		.map((entry) => ({
+			label: projectLabel(entry.project),
+			path: entry.project,
+			responses: entry.responses,
+			tokens: entry.tokens,
+			micros: micros(entry.notionalCost),
+		}))
+		.sort(
+			(a, b) =>
+				b.micros - a.micros ||
+				b.tokens - a.tokens ||
+				compare(a.label, b.label) ||
+				compare(a.path, b.path),
+		);
+	const line = (
+		label: string,
+		path: string,
+		responses: number,
+		tokens: number,
+		costMicros: number,
+	): string =>
+		[
+			csvCell(label),
+			csvCell(path),
+			csvCell(responses),
+			csvCell(tokens),
+			cost(costMicros / 1e6),
+		].join(",");
+	const sum = (pick: (f: (typeof folders)[number]) => number): number =>
+		folders.reduce((n, f) => n + pick(f), 0);
+	const lines = [
+		PROJECTS_CSV_HEADER.map(csvCell).join(","),
+		...folders.map((f) =>
+			line(f.label, f.path, f.responses, f.tokens, f.micros),
+		),
+		line(
+			"TOTAL",
+			"",
+			sum((f) => f.responses),
+			sum((f) => f.tokens),
+			sum((f) => f.micros),
+		),
+	];
+	return `${lines.join("\r\n")}\r\n`;
+}
+
+/** The projects file's download name: the detail file's, with -by-project before .csv. */
+export function projectsFilename(filename: string): string {
+	return filename.replace(/\.csv$/, "-by-project.csv");
 }
 
 /**

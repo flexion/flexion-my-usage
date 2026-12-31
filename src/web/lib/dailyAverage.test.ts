@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { DayPoint } from "./chartSummary";
 import { localDay, periodAverage } from "./dailyAverage";
 
@@ -43,6 +43,19 @@ describe("periodAverage", () => {
 });
 
 describe("localDay", () => {
+	// Pinned to a zone behind UTC, so a getUTC* implementation disagrees with the local calendar
+	// for the late-evening case (on a UTC runner the two would coincide). The offset assertion
+	// fails a runner that ignores TZ instead of passing vacuously. vi.stubEnv saves and restores
+	// TZ: the web tsconfig has no Node types, so process.env isn't touched directly.
+	beforeEach(() => {
+		vi.stubEnv("TZ", "America/New_York");
+		// 1 July is summer time in New York: four hours behind UTC.
+		expect(new Date(2026, 6, 1, 12).getTimezoneOffset()).toBe(240);
+	});
+	afterEach(() => {
+		vi.unstubAllEnvs();
+	});
+
 	it("is the local calendar day as YYYY-MM-DD, zero padded", () => {
 		expect(localDay(new Date(2026, 0, 5, 23, 59))).toBe("2026-01-05");
 		expect(localDay(new Date(2026, 11, 30, 0, 0))).toBe("2026-12-30");

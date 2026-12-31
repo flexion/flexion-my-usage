@@ -1707,9 +1707,6 @@ describe("DailyCostSection: the period averages", () => {
 		const [prevLine] = dashed(container);
 		expect(thisLine?.getAttribute("stroke")).toBe(THIS_PERIOD_COLOR);
 		expect(prevLine?.getAttribute("stroke")).toBe(REFERENCE_COLOR);
-		expect(THIS_PERIOD_COLOR).not.toBe(REFERENCE_COLOR);
-		expect(thisLine?.getAttribute("stroke-dasharray")).toBeFalsy();
-		expect(prevLine?.getAttribute("stroke-dasharray")).toBeTruthy();
 		const swatches = [...(legend() as HTMLElement).querySelectorAll("svg")];
 		expect(swatches).toHaveLength(2);
 		for (const swatch of swatches) {

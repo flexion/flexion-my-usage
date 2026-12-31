@@ -34,13 +34,13 @@ export function formatTokens(n: number): string {
 	const v = Number(n) || 0;
 	if (v === 0) return "0";
 	const abs = Math.abs(v);
-	if (abs >= 1e9 || Number((abs / 1e6).toFixed(2)) >= 1000) {
+	if (Number((abs / 1e6).toFixed(2)) >= 1000) {
 		return `${(v / 1e9).toFixed(2)}B`;
 	}
-	if (abs >= 1e6 || Number((abs / 1e3).toFixed(1)) >= 1000) {
+	if (Number((abs / 1e3).toFixed(1)) >= 1000) {
 		return `${(v / 1e6).toFixed(2)}M`;
 	}
-	if (abs >= 1e3 || Math.round(abs) >= 1000) return `${(v / 1e3).toFixed(1)}k`;
+	if (Math.round(abs) >= 1000) return `${(v / 1e3).toFixed(1)}k`;
 	return String(Math.round(v));
 }
 

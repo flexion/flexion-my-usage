@@ -547,6 +547,87 @@ describe("runCli: the happy path", () => {
 		expect(total("7d")).toBe(10);
 	});
 
+	it("last month is every day of the previous calendar month, oldest first, and leaves out today", async () => {
+		// Local wall-clock times (never epoch ms), so the days are the same in any zone. Today is
+		// 31 March: stepping the month back from the 31st would land in March again.
+		const at = (month: number, day: number, input: number) => {
+			const r = row(`m${month}-d${day}`, input);
+			r.timestamp = new Date(2026, month - 1, day, 12);
+			return r;
+		};
+		const rows = [
+			at(3, 31, 1), // today: not in last month
+			at(3, 1, 2), // this month, not last month
+			at(2, 28, 4), // last day of February
+			at(2, 1, 8), // first day of February
+			at(1, 31, 16), // January
+		];
+		const r = record({
+			now: () => new Date(2026, 2, 31, 13),
+			discover: async () => [HANDLE_A],
+			read: async () => rows,
+		});
+		expect(await runCli([], r.deps)).toBe(EXIT_OK);
+		const { days } = servedPayload(r, "last-month");
+		expect(days).toHaveLength(28);
+		expect(days[0]?.day).toBe("2026-02-01");
+		expect(days.at(-1)?.day).toBe("2026-02-28");
+		expect(days.map((d) => d.day)).toEqual([...days.map((d) => d.day)].sort());
+		expect(days.reduce((n, d) => n + d.tokens, 0)).toBe(12);
+		expect(days.reduce((n, d) => n + d.responses, 0)).toBe(2);
+	});
+
+	it("last month in a leap year has its 29th day", async () => {
+		const r = record({
+			now: () => new Date(2028, 2, 31, 13),
+			discover: async () => [HANDLE_A],
+			read: async () => [],
+		});
+		expect(await runCli([], r.deps)).toBe(EXIT_OK);
+		const { days } = servedPayload(r, "last-month");
+		expect(days).toHaveLength(29);
+		expect(days[0]?.day).toBe("2028-02-01");
+		expect(days.at(-1)?.day).toBe("2028-02-29");
+	});
+
+	it("last month in January is December of the year before", async () => {
+		const r = record({
+			now: () => new Date(2027, 0, 15, 13),
+			discover: async () => [HANDLE_A],
+			read: async () => [],
+		});
+		expect(await runCli([], r.deps)).toBe(EXIT_OK);
+		const { days } = servedPayload(r, "last-month");
+		expect(days).toHaveLength(31);
+		expect(days[0]?.day).toBe("2026-12-01");
+		expect(days.at(-1)?.day).toBe("2026-12-31");
+	});
+
+	it("the previous window of last month is the same number of days just before the 1st", async () => {
+		// Today is 15 March; last month is February (28 days), the one before it 4-31 January.
+		const at = (month: number, day: number, input: number) => {
+			const r = row(`m${month}-d${day}`, input);
+			r.timestamp = new Date(2026, month - 1, day, 12);
+			return r;
+		};
+		const rows = [
+			at(2, 10, 1), // last month itself: not in the previous window
+			at(1, 31, 2), // previous window, last day
+			at(1, 4, 4), // previous window, first day
+			at(1, 3, 8), // one day too early
+		];
+		const r = record({
+			now: () => new Date(2026, 2, 15, 13),
+			discover: async () => [HANDLE_A],
+			read: async () => rows,
+		});
+		expect(await runCli([], r.deps)).toBe(EXIT_OK);
+		expect(servedPayload(r, "last-month").previous).toMatchObject({
+			tokens: 2 + 4,
+			responses: 2,
+		});
+	});
+
 	it("today is the local calendar day from midnight to now, not the last 24 hours, and its previous window is yesterday", async () => {
 		// Local wall-clock times, so the days are the same in any zone. It is 15:00 on 15 March.
 		const at = (id: string, input: number, when: Date) => {

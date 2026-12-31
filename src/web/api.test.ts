@@ -62,7 +62,7 @@ describe("loadUsage", () => {
 		expect(payload).toEqual(PAYLOAD);
 	});
 
-	it.each(["today", "7d", "30d", "90d", "mtd"] as const)(
+	it.each(["today", "7d", "30d", "90d", "mtd", "last-month"] as const)(
 		"asks the route for the %s window",
 		async (window) => {
 			const requested: string[] = [];

@@ -6,11 +6,19 @@
 // imports on purpose, like usage-payload.ts: src/web/ type-checks against this file under its
 // own DOM-only tsconfig.
 
-export const WINDOW_IDS = ["today", "7d", "30d", "90d", "mtd"] as const;
+export const WINDOW_IDS = [
+	"today",
+	"7d",
+	"30d",
+	"90d",
+	"mtd",
+	"last-month",
+] as const;
 
 /**
  * `today` is the current local calendar day, midnight to now (not the last 24 hours); `7d`/`30d`/`90d`
- * are rolling windows ending today; `mtd` runs from the 1st of this month.
+ * are rolling windows ending today; `mtd` runs from the 1st of this month; `last-month` is the whole
+ * previous calendar month, the 1st to its last day, and so ends before today.
  */
 export type UsageWindow = (typeof WINDOW_IDS)[number];
 
@@ -41,6 +49,7 @@ export const WINDOW_OPTIONS: { value: UsageWindow; label: string }[] = [
 	{ value: "30d", label: "30 days" },
 	{ value: "90d", label: "90 days" },
 	{ value: "mtd", label: "Month to date" },
+	{ value: "last-month", label: "Last month" },
 ];
 
 /**
@@ -52,7 +61,7 @@ export function parseWindow(value: string | null | undefined): UsageWindow {
 	return WINDOW_IDS.find((id) => id === value) ?? DEFAULT_WINDOW;
 }
 
-/** How many local calendar days, ending today, the window covers. */
+/** How many local calendar days the window covers: ending today, or for `last-month` the previous month's. */
 export function windowDayCount(window: UsageWindow, now: Date): number {
 	switch (window) {
 		case "today":
@@ -65,6 +74,9 @@ export function windowDayCount(window: UsageWindow, now: Date): number {
 			return 90;
 		case "mtd":
 			return now.getDate();
+		case "last-month":
+			// Day 0 of this month is the last day of the previous one, however long either is.
+			return new Date(now.getFullYear(), now.getMonth(), 0).getDate();
 	}
 }
 
@@ -89,6 +101,7 @@ const LABELS: Record<UsageWindow, string> = {
 	"30d": "Last 30 days",
 	"90d": "Last 90 days",
 	mtd: "Month to date",
+	"last-month": "Last month",
 };
 
 /** The window's name as the KPI tiles' sub-lines say it. */
@@ -168,13 +181,21 @@ export function checkRange(
 
 /**
  * How many days a selection covers and the moment they end at, for the aggregation: a fixed
- * window ends now; a range ends at noon on its last day (noon, like previousWindowEnd, is never
+ * window ends now, except Last month, which ends at noon on the previous month's last day; a
+ * range ends at noon on its last day (noon, like previousWindowEnd, is never
  * a time that doesn't exist on the day). The range must already have passed checkRange.
  */
 export function windowSpan(
 	selection: WindowSelection,
 	now: Date,
 ): { dayCount: number; end: Date } {
+	if (selection === "last-month") {
+		// Noon on day 0 of this month: the previous month's last day, whatever day it is now.
+		return {
+			dayCount: windowDayCount(selection, now),
+			end: new Date(now.getFullYear(), now.getMonth(), 0, 12),
+		};
+	}
 	if (typeof selection === "string") {
 		return { dayCount: windowDayCount(selection, now), end: now };
 	}

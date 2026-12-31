@@ -95,7 +95,8 @@ export const INDEX_PATH = "/index.html";
  * Only this origin, for everything. `style-src 'unsafe-inline'` is the one relaxation: React
  * and recharts set inline `style` attributes throughout (the ported components are written
  * that way), and blocking them breaks the layout. No script relaxation - the build emits no
- * inline script.
+ * inline script. `img-src ... data:` is there for the page's icon: index.html declares it as an
+ * inline SVG data URI (the build holds no icon file, and a /favicon.ico would be answered 404).
  */
 export const CONTENT_SECURITY_POLICY =
 	"default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; " +

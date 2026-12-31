@@ -115,6 +115,10 @@ describe("reply", () => {
 		expect(CONTENT_SECURITY_POLICY).not.toMatch(/https?:|\*/);
 	});
 
+	it("the CSP keeps data: in img-src, which the page's inline SVG icon needs", () => {
+		expect(CONTENT_SECURITY_POLICY).toMatch(/(?:^|; )img-src [^;]*\bdata:/);
+	});
+
 	it("GET /index.html is the same file as /", async () => {
 		expect(await reply("GET", INDEX_PATH, OK_HOST, SITE)).toEqual(
 			await reply("GET", "/", OK_HOST, SITE),

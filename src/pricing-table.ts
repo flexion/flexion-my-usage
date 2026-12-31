@@ -169,20 +169,33 @@ const TIER_FIELDS: ReadonlyMap<string, keyof Omit<RateTier, "threshold">> =
 /** A tier key: a base key, then `_above_<N>k_tokens`. */
 const TIER_KEY = /^(.+)_above_([1-9]\d*)k_tokens$/;
 
-/** The entry's tiers, smallest threshold first; null when one of their rates is invalid. */
+/**
+ * The entry's tiers, smallest threshold first, each with its fields in TIER_FIELDS order so two
+ * entries with the same rates compare equal whatever order their keys were written in; null when
+ * one of their rates is invalid.
+ */
 function parseTiers(entry: Record<string, unknown>): RateTier[] | null {
-	const byThreshold = new Map<number, RateTier>();
+	const byThreshold = new Map<number, Map<string, number>>();
 	for (const [key, rate] of Object.entries(entry)) {
 		const match = TIER_KEY.exec(key);
 		const field = match && TIER_FIELDS.get(match[1] as string);
 		if (!match || !field) continue;
 		if (!isRate(rate)) return null;
 		const threshold = Number(match[2]) * 1000;
-		const tier = byThreshold.get(threshold) ?? { threshold };
-		tier[field] = rate;
-		byThreshold.set(threshold, tier);
+		const fields = byThreshold.get(threshold) ?? new Map<string, number>();
+		fields.set(field, rate);
+		byThreshold.set(threshold, fields);
 	}
-	return [...byThreshold.values()].sort((a, b) => a.threshold - b.threshold);
+	return [...byThreshold]
+		.sort(([a], [b]) => a - b)
+		.map(([threshold, fields]) => {
+			const tier: RateTier = { threshold };
+			for (const field of TIER_FIELDS.values()) {
+				const rate = fields.get(field);
+				if (rate !== undefined) tier[field] = rate;
+			}
+			return tier;
+		});
 }
 
 function parseEntry(value: unknown): ModelRates | undefined {

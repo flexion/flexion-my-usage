@@ -149,6 +149,26 @@ describe("price: long-context tiers", () => {
 		expect(writes?.notionalCost).toBeCloseTo(200_001 * 7.5e-6, 9);
 	});
 
+	it("counts a non-finite or negative bucket as zero toward the threshold", async () => {
+		const [infinite, negative] = await priceWith(
+			[
+				row({
+					input: 150_000,
+					cacheRead: Number.POSITIVE_INFINITY,
+					output: 1_000,
+				}),
+				row({ input: 250_000, cacheWrite: -100_000 }),
+			],
+			tiered(),
+		);
+		// The infinite cache read counts as zero: 150,000 is not above 200,000, so base rates.
+		expect(infinite?.notionalCost).toBeCloseTo(0.45 + 0.015, 9);
+		expect(infinite?.longContextThreshold).toBeUndefined();
+		// The negative cache write counts as zero: 250,000 is above 200,000, so the tier's.
+		expect(negative?.notionalCost).toBeCloseTo(1.5, 9);
+		expect(negative?.longContextThreshold).toBe(200_000);
+	});
+
 	it("does not count output toward the threshold: 150,000 input and 100,000 output cost 1.95 USD", async () => {
 		const [short] = await priceWith(
 			[row({ input: 150_000, output: 100_000 })],
@@ -740,6 +760,27 @@ describe("price: first-party fallback for providers without a rule", () => {
 	it("prices the row when every first-party key for the id lists the same rates", async () => {
 		const [row] = await priceWith([gpt5Row()], twoVendors({}));
 		expect(row?.notionalCost).toBeCloseTo(1.25, 9);
+		expect(row?.priceLabel).toBe(LABEL);
+	});
+
+	it("prices the row when first-party keys list the same tier rates in a different key order", async () => {
+		const table = {
+			...LITELLM_FIXTURE,
+			"gpt-5": {
+				...LITELLM_FIXTURE["gpt-5"],
+				input_cost_per_token_above_272k_tokens: 2.5e-6,
+				output_cost_per_token_above_272k_tokens: 2e-5,
+			},
+			"xai/gpt-5": {
+				...LITELLM_FIXTURE["gpt-5"],
+				litellm_provider: "xai",
+				output_cost_per_token_above_272k_tokens: 2e-5,
+				input_cost_per_token_above_272k_tokens: 2.5e-6,
+			},
+		};
+		const [row] = await priceWith([gpt5Row()], table);
+		// One million input tokens is above 272k: the tier's 2.5e-6 applies, not the base 1.25e-6.
+		expect(row?.notionalCost).toBeCloseTo(2.5, 9);
 		expect(row?.priceLabel).toBe(LABEL);
 	});
 

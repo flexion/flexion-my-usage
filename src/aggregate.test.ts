@@ -2348,6 +2348,7 @@ describe("aggregateWindow: priced tokens (myusage-gow.52)", () => {
 	it("lists, per model and threshold, the buckets of the responses priced at a long-context tier, inside the model's totals, and leaves the key off a model with none", () => {
 		const got = pricedOf([
 			made("a", { input: 1, output: 2 }),
+			made("a", { input: 1000 }, { longContextThreshold: 512_000 }),
 			made(
 				"a",
 				{ input: 10, cacheRead: 20, cacheWrite: 30, cacheWrite1h: 5 },
@@ -2358,7 +2359,6 @@ describe("aggregateWindow: priced tokens (myusage-gow.52)", () => {
 				{ input: 100, output: 50, cacheWrite: 7 },
 				{ longContextThreshold: 200_000 },
 			),
-			made("a", { input: 1000 }, { longContextThreshold: 512_000 }),
 			made(
 				"a",
 				{ input: 9999 },

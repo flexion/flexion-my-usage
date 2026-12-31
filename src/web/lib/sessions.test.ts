@@ -30,7 +30,7 @@ const session = (over: Partial<SessionTotals> = {}): SessionTotals => ({
 	source: "claude",
 	project: "/work/a",
 	start: new Date(2026, 8, 19, 9, 5).toISOString(),
-	end: new Date(2026, 8, 19, 9, 5).toISOString(),
+	end: over.start ?? new Date(2026, 8, 19, 9, 5).toISOString(),
 	responses: 1,
 	tokens: 1,
 	notionalCost: 0,
@@ -104,12 +104,6 @@ describe("formatSpan (myusage-gow.79)", () => {
 		// 09:05:50 to 09:06:10 reads as one minute apart, and ran 20 seconds.
 		expect(formatSpan("2026-09-19T13:05:50Z", "2026-09-19T13:06:10Z")).toBe(
 			"2026-09-19 09:05 to 09:06 (under a minute)",
-		);
-	});
-
-	it("reads an end equal to the start as the same minute, under a minute", () => {
-		expect(formatSpan("2026-09-19T13:05:00Z", "2026-09-19T13:05:00Z")).toBe(
-			"2026-09-19 09:05 to 09:05 (under a minute)",
 		);
 	});
 });

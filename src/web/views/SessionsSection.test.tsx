@@ -307,9 +307,9 @@ describe("SessionsSection", () => {
 			});
 
 			it("still reads the range when its latest response is the first one's minute: the rule keys on responses, not on the end", () => {
-				// SESSIONS[1] (codex, 3 responses) ends where it started.
-				expect(drawerText(SESSIONS, 1)).toContain(
-					"2026-09-18 14:30 to 14:30 (under a minute)",
+				// Two responses, the end defaulting to the start.
+				expect(drawerText([session("ses_two", { responses: 2 })])).toContain(
+					"2026-09-19 09:05 to 09:05 (under a minute)",
 				);
 			});
 

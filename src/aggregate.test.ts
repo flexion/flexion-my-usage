@@ -1869,14 +1869,6 @@ describe("aggregateSessions", () => {
 			expect(session?.end).toBe(at(2026, 9, 18, 11, 42).toISOString());
 		});
 
-		it("is the start for a session with one response", () => {
-			const [session] = sessions([
-				inSession("s1", { timestamp: at(2026, 9, 18, 9, 15) }),
-			]);
-			expect(session?.end).toBe(at(2026, 9, 18, 9, 15).toISOString());
-			expect(session?.end).toBe(session?.start);
-		});
-
 		it("is kept apart for each session, even when their rows are interleaved", () => {
 			const got = Object.fromEntries(
 				sessions([

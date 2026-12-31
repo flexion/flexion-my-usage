@@ -1176,6 +1176,32 @@ describe("App", () => {
 		expect(saved[0]?.text).not.toContain(",m-30d,");
 	});
 
+	it("exports Last month under a filename naming the month's first and last day", async () => {
+		window.history.replaceState(null, "", "/?window=last-month");
+		const saved: { filename: string; text: string }[] = [];
+		const february = (day: string): UsagePayload["days"][number] => ({
+			...(PAYLOAD.days[0] as UsagePayload["days"][number]),
+			day,
+		});
+		const load = async () => ({
+			...PAYLOAD,
+			days: [february("2026-02-01"), february("2026-02-28")],
+		});
+		render(
+			<App
+				loadDay={neverLoadDay}
+				save={(filename, text) => saved.push({ filename, text })}
+				load={load}
+			/>,
+		);
+		fireEvent.click(
+			await screen.findByRole("button", { name: "Download CSV" }),
+		);
+		expect(saved.map((file) => file.filename)).toEqual([
+			"my-usage-last-month-2026-02-01-to-2026-02-28.csv",
+		]);
+	});
+
 	it("a failed load shows the error and a hint instead of the dashboard", async () => {
 		render(
 			<App

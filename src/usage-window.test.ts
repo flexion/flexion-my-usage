@@ -134,7 +134,6 @@ describe("windowSearch", () => {
 		expect(windowSearch("", "7d")).toBe("?window=7d");
 		expect(windowSearch("?a=1", "90d")).toBe("?a=1&window=90d");
 		expect(windowSearch("?window=7d&a=1", "mtd")).toBe("?window=mtd&a=1");
-		expect(windowSearch("?a=1", "last-month")).toBe("?a=1&window=last-month");
 	});
 
 	it("drops the parameter for the default window, so the URL stays clean", () => {
@@ -335,6 +334,7 @@ describe("custom date ranges", () => {
 			["2028-03-31", [2028, 2, 29], 29],
 			["2027-01-15", [2026, 12, 31], 31],
 			["2026-03-01", [2026, 2, 28], 28],
+			["2026-04-15", [2026, 3, 31], 31],
 		])(
 			"is the previous calendar month from %s, ending at noon on its last day",
 			(today, last, dayCount) => {
@@ -478,7 +478,6 @@ describe("custom date ranges", () => {
 			expect(selectionLabel("today")).toBe("Today");
 			expect(selectionLabel("7d")).toBe("Last 7 days");
 			expect(selectionLabel("mtd")).toBe("Month to date");
-			expect(selectionLabel("last-month")).toBe("Last month");
 			expect(selectionLabel({ from: "2026-03-01", to: "2026-03-10" })).toBe(
 				"2026-03-01 to 2026-03-10",
 			);

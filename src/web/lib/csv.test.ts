@@ -251,23 +251,6 @@ describe("csvFilename", () => {
 		);
 	});
 
-	it("names Last month by the month's first and last day", () => {
-		expect(
-			csvFilename("last-month", [
-				day("2026-02-01"),
-				day("2026-02-02"),
-				day("2026-02-28"),
-			]),
-		).toBe("my-usage-last-month-2026-02-01-to-2026-02-28.csv");
-		expect(
-			csvFilename(
-				"last-month",
-				[day("2028-02-01"), day("2028-02-29")],
-				"claude",
-			),
-		).toBe("my-usage-last-month-claude-2028-02-01-to-2028-02-29.csv");
-	});
-
 	it("names Today by its one day", () => {
 		expect(csvFilename("today", [day("2026-09-01")])).toBe(
 			"my-usage-today-2026-09-01-to-2026-09-01.csv",

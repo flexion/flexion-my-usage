@@ -4,7 +4,7 @@
 // by their own tests - so the data handed to `serve` is the real payload the page fetches. No
 // process.argv, no process.exit, no real server, no real browser, no real opencode database, no
 // real frontend build.
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
 	type CliDeps,
 	EXIT_FAILURE,
@@ -3721,5 +3721,37 @@ describe("runCli: the oldest day each source still has (myusage-gow.72)", () => 
 		files.delete("/x/x.jsonl");
 		await r.served?.site.version();
 		expect(oldest(r)).toEqual({ claude: "2026-12-22" });
+	});
+});
+
+// Days are counted in the time zone of the process (aggregate.ts reads the local calendar), while
+// the page draws times in the browser's zone. The data route's answer names the process's zone so
+// the page can say so when the two are at different offsets (myusage-gow.92).
+describe("runCli: the time zone the days are counted in (myusage-gow.92)", () => {
+	let ambientTz: string | undefined;
+	beforeEach(() => {
+		ambientTz = process.env.TZ;
+	});
+	afterEach(() => {
+		if (ambientTz === undefined) delete process.env.TZ;
+		else process.env.TZ = ambientTz;
+	});
+
+	it.each(["Asia/Tokyo", "America/New_York", "Europe/Berlin"])(
+		"names the process's zone, %s, in the answer",
+		async (zone) => {
+			process.env.TZ = zone;
+			const r = record();
+			expect(await runCli([], r.deps)).toBe(EXIT_OK);
+			expect(servedPayload(r).timeZone).toBe(zone);
+		},
+	);
+
+	it("names the same zone in the answer for every window and source", async () => {
+		process.env.TZ = "Asia/Tokyo";
+		const r = record();
+		await runCli([], r.deps);
+		expect(servedPayload(r, "7d").timeZone).toBe("Asia/Tokyo");
+		expect(servedPayload(r, "30d", "opencode").timeZone).toBe("Asia/Tokyo");
 	});
 });

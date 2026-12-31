@@ -190,6 +190,7 @@ const PAYLOAD: UsagePayload = {
 	planMonthlyPrice: null,
 	skipped: { skipped: 0, total: 1 },
 	oldestDays: {},
+	timeZone: "UTC",
 	reading: { newest: {}, skipped: 0, total: 1 },
 };
 
@@ -1578,6 +1579,7 @@ function payloadFor(window: WindowSelection, cost: number): UsagePayload {
 		planMonthlyPrice: null,
 		skipped: { skipped: 0, total: 1 },
 		oldestDays: {},
+		timeZone: "UTC",
 		reading: { newest: {}, skipped: 0, total: 1 },
 	};
 }
@@ -4052,6 +4054,137 @@ describe("App: how far back each source's files reach (myusage-gow.72)", () => {
 			await renderAt("/?window=30d");
 			expect(screen.queryByText(INCOMPLETE_MONTH)).toBeNull();
 		});
+	});
+});
+
+// Days are counted in the zone of the my-usage process, and times are drawn in the browser's.
+// When the two are at different offsets a line under the title says so (myusage-gow.92). The
+// browser's zone here is the test process's own, pinned through TZ.
+describe("App: the time zone the days are counted in (myusage-gow.92)", () => {
+	let ambientTz: string | undefined;
+	beforeEach(() => {
+		ambientTz = process.env.TZ;
+		process.env.TZ = "Asia/Tokyo";
+	});
+	afterEach(() => {
+		if (ambientTz === undefined) delete process.env.TZ;
+		else process.env.TZ = ambientTz;
+	});
+
+	const BERLIN_NOTE =
+		"Days are counted in Europe/Berlin time; times show in the browser's zone, Asia/Tokyo.";
+	const inZone = (timeZone: string) => async () => ({ ...PAYLOAD, timeZone });
+
+	it("says which zone the days follow and which the times show in, when the offsets differ", async () => {
+		render(
+			<App
+				loadDay={neverLoadDay}
+				save={noSave}
+				load={inZone("Europe/Berlin")}
+			/>,
+		);
+		expect((await screen.findByText(BERLIN_NOTE)).tagName).toBe("P");
+	});
+
+	it("sits under the title, as plain text rather than an alert or a status", async () => {
+		render(
+			<App
+				loadDay={neverLoadDay}
+				save={noSave}
+				load={inZone("Europe/Berlin")}
+			/>,
+		);
+		const note = await screen.findByText(BERLIN_NOTE);
+		const title = screen.getByRole("heading", { name: "my-usage" });
+		expect(
+			title.compareDocumentPosition(note) & Node.DOCUMENT_POSITION_FOLLOWING,
+		).toBeTruthy();
+		expect(title.parentElement?.contains(note)).toBe(true);
+		expect(note.getAttribute("role")).toBeNull();
+		expect(screen.queryByRole("alert")).toBeNull();
+	});
+
+	it("says nothing when the page's zone is at the same offset as the days' (Tokyo and Seoul)", async () => {
+		render(
+			<App loadDay={neverLoadDay} save={noSave} load={inZone("Asia/Seoul")} />,
+		);
+		await screen.findByRole("region", { name: "Notional Cost" });
+		expect(screen.queryByText(/Days are counted in/)).toBeNull();
+	});
+
+	it("says nothing when the zones are the same", async () => {
+		render(
+			<App loadDay={neverLoadDay} save={noSave} load={inZone("Asia/Tokyo")} />,
+		);
+		await screen.findByRole("region", { name: "Notional Cost" });
+		expect(screen.queryByText(/Days are counted in/)).toBeNull();
+	});
+
+	it("compares the offsets at the page's clock: London and a zone on UTC agree in winter, not in summer time", async () => {
+		process.env.TZ = "Africa/Abidjan";
+		const london = inZone("Europe/London");
+		render(
+			<App
+				loadDay={neverLoadDay}
+				save={noSave}
+				load={london}
+				now={() => new Date(Date.UTC(2026, 0, 15, 12))}
+			/>,
+		);
+		await screen.findByRole("region", { name: "Notional Cost" });
+		expect(screen.queryByText(/Days are counted in/)).toBeNull();
+		cleanup();
+		render(
+			<App
+				loadDay={neverLoadDay}
+				save={noSave}
+				load={london}
+				now={() => new Date(Date.UTC(2026, 6, 15, 12))}
+			/>,
+		);
+		expect(
+			await screen.findByText(
+				"Days are counted in Europe/London time; times show in the browser's zone, Africa/Abidjan.",
+			),
+		).toBeTruthy();
+	});
+
+	it("is absent while the first answer loads, and shows once it arrives", async () => {
+		let resolve: (payload: UsagePayload) => void = () => {};
+		const pending = new Promise<UsagePayload>((r) => {
+			resolve = r;
+		});
+		render(<App loadDay={neverLoadDay} save={noSave} load={() => pending} />);
+		expect(screen.getByLabelText("Loading usage")).toBeTruthy();
+		expect(screen.queryByText(/Days are counted in/)).toBeNull();
+		resolve({ ...PAYLOAD, timeZone: "Europe/Berlin" });
+		expect(await screen.findByText(BERLIN_NOTE)).toBeTruthy();
+	});
+
+	it("is absent while another window loads, and when a load fails", async () => {
+		const load = async (window: WindowSelection) => {
+			if (window === "7d") throw new Error("couldn't load (HTTP 500)");
+			return { ...PAYLOAD, timeZone: "Europe/Berlin" };
+		};
+		render(<App loadDay={neverLoadDay} save={noSave} load={load} />);
+		await screen.findByText(BERLIN_NOTE);
+		fireEvent.click(screen.getByRole("button", { name: "7 days" }));
+		await screen.findByRole("alert");
+		expect(screen.queryByText(/Days are counted in/)).toBeNull();
+	});
+
+	it("is absent on a first load that fails", async () => {
+		render(
+			<App
+				loadDay={neverLoadDay}
+				save={noSave}
+				load={async () => {
+					throw new Error("couldn't load (HTTP 500)");
+				}}
+			/>,
+		);
+		await screen.findByRole("alert");
+		expect(screen.queryByText(/Days are counted in/)).toBeNull();
 	});
 });
 

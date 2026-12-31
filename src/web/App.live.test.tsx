@@ -106,6 +106,7 @@ function payload(
 		planMonthlyPrice: null,
 		skipped: { skipped: 1, total: generation },
 		oldestDays: {},
+		timeZone: "UTC",
 		reading: version,
 	};
 }

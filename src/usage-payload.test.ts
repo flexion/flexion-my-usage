@@ -157,6 +157,7 @@ describe("usagePayloadJson", () => {
 			planMonthlyPrice: 20,
 			skipped: { skipped: 1, total: 3 },
 			oldestDays: { claude: "2026-09-01", opencode: "2026-08-15" },
+			timeZone: "Europe/Berlin",
 			reading: {
 				newest: { opencode: "2026-09-23T14:00:00.000Z" },
 				skipped: 1,

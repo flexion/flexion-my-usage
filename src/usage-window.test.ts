@@ -1,8 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
 	checkRange,
+	comparesToSameTime,
 	DEFAULT_WINDOW,
 	parseWindow,
+	previousPeriodStop,
 	previousWindowEnd,
 	rangeSearch,
 	selectionFromSearch,
@@ -521,5 +523,98 @@ describe("custom date ranges in a zone ahead of UTC", () => {
 		]);
 		// Noon there is the evening before in UTC: the local day is the one that counts.
 		expect(end.toISOString()).toBe("2026-03-09T22:00:00.000Z");
+	});
+});
+
+// myusage-gow.83: Today is part of a day, so what it is compared with is part of yesterday.
+describe("previousPeriodStop", () => {
+	// Zone pinned to one with daylight saving: a stop worked out by subtracting 24 hours lands an
+	// hour off on the days around a change, and a runner that ignores TZ fails here, not vacuously.
+	let ambientTz: string | undefined;
+	beforeEach(() => {
+		ambientTz = process.env.TZ;
+		process.env.TZ = "America/New_York";
+		expect(new Date(2026, 6, 1, 12).getTimezoneOffset()).toBe(240);
+	});
+	afterEach(() => {
+		if (ambientTz === undefined) delete process.env.TZ;
+		else process.env.TZ = ambientTz;
+	});
+
+	const fields = (date: Date | undefined) =>
+		date && [
+			date.getFullYear(),
+			date.getMonth() + 1,
+			date.getDate(),
+			date.getHours(),
+			date.getMinutes(),
+			date.getSeconds(),
+			date.getMilliseconds(),
+		];
+
+	it("for Today is the same local clock time on the day before, to the millisecond", () => {
+		expect(
+			fields(previousPeriodStop("today", new Date(2026, 2, 4, 9, 0))),
+		).toEqual([2026, 3, 3, 9, 0, 0, 0]);
+		expect(
+			fields(
+				previousPeriodStop("today", new Date(2026, 2, 4, 21, 41, 27, 250)),
+			),
+		).toEqual([2026, 3, 3, 21, 41, 27, 250]);
+	});
+
+	it("reaches across a month end and a year end", () => {
+		expect(
+			fields(previousPeriodStop("today", new Date(2026, 2, 1, 0, 5))),
+		).toEqual([2026, 2, 28, 0, 5, 0, 0]);
+		expect(
+			fields(previousPeriodStop("today", new Date(2026, 0, 1, 23, 55))),
+		).toEqual([2025, 12, 31, 23, 55, 0, 0]);
+	});
+
+	it("keeps the local clock time on the days after the clocks change, which are 23 and 25 hours long", () => {
+		// Spring forward, 8 March 2026: now is the 9th and the stop is 09:00 on the 8th (EDT).
+		const spring = previousPeriodStop("today", new Date(2026, 2, 9, 9, 0));
+		expect(fields(spring)).toEqual([2026, 3, 8, 9, 0, 0, 0]);
+		expect(spring?.toISOString()).toBe("2026-03-08T13:00:00.000Z");
+		// On the change day itself, a day later than the 7th: 24 hours back would read 08:00.
+		const onSpring = previousPeriodStop("today", new Date(2026, 2, 8, 9, 0));
+		expect(fields(onSpring)).toEqual([2026, 3, 7, 9, 0, 0, 0]);
+		// Fall back, 1 November 2026: the day after, and the change day itself.
+		const fall = previousPeriodStop("today", new Date(2026, 10, 2, 9, 0));
+		expect(fields(fall)).toEqual([2026, 11, 1, 9, 0, 0, 0]);
+		expect(fall?.toISOString()).toBe("2026-11-01T14:00:00.000Z");
+		const onFall = previousPeriodStop("today", new Date(2026, 10, 1, 9, 0));
+		expect(fields(onFall)).toEqual([2026, 10, 31, 9, 0, 0, 0]);
+		expect(onFall?.toISOString()).toBe("2026-10-31T13:00:00.000Z");
+	});
+
+	it("is nothing for every other window, so the whole previous period counts", () => {
+		const now = new Date(2026, 2, 4, 9, 0);
+		for (const window of ["7d", "30d", "90d", "mtd", "last-month"] as const) {
+			expect(previousPeriodStop(window, now), window).toBeUndefined();
+		}
+	});
+
+	it("is nothing for a custom range, a range of one day included", () => {
+		const now = new Date(2026, 2, 4, 9, 0);
+		expect(
+			previousPeriodStop({ from: "2026-03-04", to: "2026-03-04" }, now),
+		).toBeUndefined();
+		expect(
+			previousPeriodStop({ from: "2026-02-20", to: "2026-03-04" }, now),
+		).toBeUndefined();
+	});
+});
+
+describe("comparesToSameTime", () => {
+	it("is true for Today alone", () => {
+		expect(comparesToSameTime("today")).toBe(true);
+		for (const window of ["7d", "30d", "90d", "mtd", "last-month"] as const) {
+			expect(comparesToSameTime(window), window).toBe(false);
+		}
+		expect(comparesToSameTime({ from: "2026-03-04", to: "2026-03-04" })).toBe(
+			false,
+		);
 	});
 });

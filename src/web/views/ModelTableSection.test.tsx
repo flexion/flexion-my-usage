@@ -71,6 +71,7 @@ function section(
 	previousDays = 7,
 	rates: RateCard[] = [],
 	pricedTokens: PricedTokens[] = [],
+	sameTimeOfDay?: boolean,
 ) {
 	return render(
 		<ModelTableSection
@@ -82,6 +83,7 @@ function section(
 			windowLabel={WINDOW}
 			previous={previous}
 			previousDays={previousDays}
+			sameTimeOfDay={sameTimeOfDay}
 		/>,
 	);
 }
@@ -792,6 +794,29 @@ describe("the vs previous column", () => {
 		);
 		expect(spoken("claude-fable-9")).toBe(
 			"new, nothing before versus the previous 30 days",
+		);
+	});
+
+	it("for Today speaks the change against yesterday by the same time", () => {
+		section(
+			[row("claude-opus-4-1", 15, 0), row("claude-haiku-4-5", 5, 0)],
+			label,
+			[],
+			[earlier("claude-opus-4-1", 10), earlier("claude-haiku-4-5", 10)],
+			1,
+			[],
+			[],
+			true,
+		);
+		expect(changes()).toEqual({
+			"claude-opus-4-1": "▲ 50%",
+			"claude-haiku-4-5": "▼ 50%",
+		});
+		expect(badgeIn("claude-opus-4-1").getAttribute("aria-label")).toBe(
+			"up 50% versus yesterday by the same time",
+		);
+		expect(badgeIn("claude-haiku-4-5").getAttribute("aria-label")).toBe(
+			"down 50% versus yesterday by the same time",
 		);
 	});
 

@@ -41,6 +41,7 @@ const PAYLOAD: UsagePayload = {
 	},
 	projects: [],
 	sessions: [],
+	sessionCount: 0,
 	breakdown: [],
 	sources: [],
 	planMonthlyPrice: null,

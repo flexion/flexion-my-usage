@@ -324,6 +324,9 @@ describe("runCli: usage by source", () => {
 			["claude", 2],
 		]);
 		expect(claude.sessions.map((s) => s.source)).toEqual(["claude"]);
+		expect(claude.sessionCount).toBe(claude.sessions.length);
+		expect(all.sessionCount).toBe(all.sessions.length);
+		expect(all.sessionCount).toBeGreaterThan(claude.sessionCount);
 		expect(claude.latency.sources.map((s) => s.source)).toEqual(["claude"]);
 		expect(Object.keys(claude.days.at(-1)?.bySource ?? {})).toEqual(["claude"]);
 		const projects = (p: UsagePayload) =>
@@ -945,6 +948,9 @@ describe("runCli: the happy path", () => {
 			"old",
 			"small",
 		]);
+		// The data route says how many sessions each window had, beside the ones it lists.
+		expect(servedPayload(r, "7d").sessionCount).toBe(2);
+		expect(servedPayload(r, "30d").sessionCount).toBe(3);
 	});
 
 	it("serves each window's breakdown by day, source and model, for the CSV export", async () => {

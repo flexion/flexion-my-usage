@@ -56,6 +56,7 @@ const EMPTY: UsagePayload = {
 	},
 	projects: [],
 	sessions: [],
+	sessionCount: 0,
 	breakdown: [],
 	skipped: { skipped: 0, total: 1 },
 	reading: { newest: {}, skipped: 0, total: 1 },

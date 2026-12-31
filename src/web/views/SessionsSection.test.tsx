@@ -92,10 +92,14 @@ const SESSIONS: SessionTotals[] = [
 // Brackets tell the page key (what labelFor receives) from the bare model name.
 const labelFor = (key: string) => `[${key}]`;
 
-const renderSection = (sessions: SessionTotals[] = SESSIONS) =>
+const renderSection = (
+	sessions: SessionTotals[] = SESSIONS,
+	sessionCount = sessions.length,
+) =>
 	render(
 		<SessionsSection
 			sessions={sessions}
+			sessionCount={sessionCount}
 			labelFor={labelFor}
 			windowLabel="Last 30 days"
 		/>,
@@ -182,6 +186,57 @@ describe("SessionsSection", () => {
 		renderSection();
 		expect(section().textContent).toContain("Last 30 days");
 		expect(section().textContent).toContain("never message text");
+	});
+
+	describe("the note says how many sessions the window had", () => {
+		const many = (n: number) =>
+			Array.from({ length: n }, (_, i) => session(`ses_${i}`));
+		const note = () =>
+			screen.getByText(/counting only the responses/).textContent ?? "";
+
+		it("names the ten listed and the sessions the window had when the table is cut", () => {
+			renderSection(many(10), 14);
+			expect(note()).toContain(
+				"Last 30 days: the 10 costliest of 14 sessions, counting only the responses inside the window.",
+			);
+		});
+
+		it("says a sort reorders only the ten listed when the table is cut", () => {
+			renderSection(many(10), 14);
+			expect(note()).toContain("A sort reorders only the 10 listed.");
+		});
+
+		it("says all of them, and nothing about a sort, when the window had no more than the ten", () => {
+			renderSection(many(7), 7);
+			expect(note()).toContain(
+				"Last 30 days: all 7 sessions, counting only the responses inside the window.",
+			);
+			expect(note()).not.toContain("costliest of");
+			expect(note()).not.toContain("reorders");
+			cleanup();
+			renderSection(many(10), 10);
+			expect(note()).toContain("Last 30 days: all 10 sessions, counting");
+			expect(note()).not.toContain("reorders");
+		});
+
+		it("says a window of one session had one session", () => {
+			renderSection(many(1), 1);
+			expect(note()).toContain("Last 30 days: all 1 session, counting");
+		});
+
+		it("prints the count with thousands separators", () => {
+			renderSection(many(10), 1_234);
+			expect(note()).toContain("the 10 costliest of 1,234 sessions");
+		});
+
+		it("adds nothing to the empty state", () => {
+			renderSection([], 0);
+			expect(section().textContent).not.toContain("sessions,");
+			expect(section().textContent).not.toContain("reorders");
+			expect(section().textContent).toContain(
+				"No usage recorded in this window.",
+			);
+		});
 	});
 
 	it("names each source as the rest of the page does, one name per source", () => {
@@ -349,6 +404,7 @@ describe("SessionsSection", () => {
 				<StrictMode>
 					<SessionsSection
 						sessions={SESSIONS}
+						sessionCount={SESSIONS.length}
 						labelFor={labelFor}
 						windowLabel="Last 30 days"
 					/>
@@ -393,6 +449,7 @@ describe("SessionsSection", () => {
 			view.rerender(
 				<SessionsSection
 					sessions={[SESSIONS[1] as SessionTotals]}
+					sessionCount={1}
 					labelFor={labelFor}
 					windowLabel="Last 7 days"
 				/>,

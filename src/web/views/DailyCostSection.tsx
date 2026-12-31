@@ -510,8 +510,11 @@ export function DailyCostSection({
 			<Tooltip cursor={cursor} content={tooltip} />
 			{average !== null && (
 				<ReferenceLine
-					// A mean of days' values is never above the tallest of them, so it never needs the axis grown.
+					// A mean is never above the tallest day, but the float sum can land a hair over it (three
+					// $0.10 days average 0.10000000000000002, above the $0.10 top tick), and recharts drops a
+					// line past the axis by default. "visible" keeps it; it never needs the axis grown.
 					y={average}
+					ifOverflow="visible"
 					stroke={THIS_PERIOD_COLOR}
 				/>
 			)}

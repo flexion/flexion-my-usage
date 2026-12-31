@@ -152,6 +152,8 @@ function sameEffectiveRates(a: ModelRates, b: ModelRates): boolean {
 		a.output === b.output &&
 		a.cacheRead === b.cacheRead &&
 		a.cacheWrite === b.cacheWrite &&
+		a.cacheWrite1h === b.cacheWrite1h &&
+		JSON.stringify(a.tiers) === JSON.stringify(b.tiers) &&
 		(a.reasoning ?? a.output) === (b.reasoning ?? b.output)
 	);
 }

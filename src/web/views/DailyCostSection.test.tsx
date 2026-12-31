@@ -21,7 +21,13 @@ import type {
 	TokenBuckets,
 } from "../../usage-payload";
 import { expectNoAxeViolations } from "../a11y.fixtures.js";
-import { MONEY_AXIS_WIDTH, OTHER_COLOR, STACK_COLORS } from "../lib/chartTheme";
+import {
+	MONEY_AXIS_WIDTH,
+	OTHER_COLOR,
+	REFERENCE_COLOR,
+	STACK_COLORS,
+	THIS_PERIOD_COLOR,
+} from "../lib/chartTheme";
 import { modelKey, modelLabeler } from "../lib/modelStacks";
 import { neverLoadDay } from "../loadDay.fixtures.js";
 import { pressMatchKey } from "../pressMatch.fixtures.js";
@@ -91,16 +97,21 @@ const DAYS = [
 /** The window before this one, when a test is not about it: no usage at all. */
 const NO_PREVIOUS: PeriodTotals = { notionalCost: 0, tokens: 0, responses: 0 };
 
+/** A day after every window these tests draw, so each of a window's days is a completed one. */
+const LATER = "2030-01-01";
+
 function renderSection(
 	days: DayBucket[] = DAYS,
 	windowLabel = "Last 3 days",
 	sources: string[] = [],
 	previous: PeriodTotals = NO_PREVIOUS,
+	today = LATER,
 ) {
 	return render(
 		<DailyCostSection
 			days={days}
 			previous={previous}
+			today={today}
 			sources={sources}
 			labelFor={modelLabeler(days)}
 			windowLabel={windowLabel}
@@ -1326,6 +1337,7 @@ describe("DailyCostSection: its choices in the page URL", () => {
 				<DailyCostSection
 					days={days}
 					previous={NO_PREVIOUS}
+					today={LATER}
 					sources={ALL_SOURCES}
 					labelFor={modelLabeler(days)}
 					windowLabel="Another window"
@@ -1382,25 +1394,42 @@ describe("DailyCostSection: its choices in the page URL", () => {
 	});
 });
 
-// The previous window's daily average, as a dashed line across the chart (myusage-gow.38): which
-// days ran above the earlier pace.
-describe("DailyCostSection: the previous period's daily average", () => {
-	// The three days in DAYS are a window of three days; the 37.20 and 3.6M before it average
-	// $12.40 and 1.2M a day.
+// The two daily averages, as lines across the chart named in a legend under it (myusage-gow.38,
+// myusage-gow.69): this window's average per completed day, solid, and the previous window's,
+// dashed. Neither carries text in the plot, where a label sat over the x-axis day numbers.
+describe("DailyCostSection: the period averages", () => {
+	// The three days in DAYS are a window of three days: $3, $3 and $0 (and 1,000, 50 and 0 tokens)
+	// average $2.00 and 350 a day; the 37.20 and 3.6M before it average $12.40 and 1.2M a day.
 	const PREVIOUS: PeriodTotals = {
 		notionalCost: 37.2,
 		tokens: 3_600_000,
 		responses: 9,
 	};
-	const COST_LABEL = "prev avg $12.40/day";
-	const TOKENS_LABEL = "prev avg 1.20M/day";
-	const draw = (previous: PeriodTotals = PREVIOUS, days = DAYS) =>
-		renderSection(days, "Last days", ["claude", "codex"], previous);
+	const THIS_COST = "This period avg $2.00/day";
+	const THIS_TOKENS = "This period avg 350/day";
+	const PREV_COST = "Prev period avg $12.40/day";
+	const PREV_TOKENS = "Prev period avg 1.20M/day";
+	const draw = (
+		previous: PeriodTotals = PREVIOUS,
+		days = DAYS,
+		today = LATER,
+	) => renderSection(days, "Last days", ["claude", "codex"], previous, today);
 	const click = (name: string) =>
 		fireEvent.click(screen.getByRole("button", { name }));
-	const label = () => screen.queryByText(/^prev avg /)?.textContent ?? null;
-	const lines = (container: HTMLElement) =>
-		container.querySelectorAll(".recharts-reference-line-line");
+	const lines = (container: HTMLElement) => [
+		...container.querySelectorAll(".recharts-reference-line-line"),
+	];
+	const solid = (container: HTMLElement) =>
+		lines(container).filter((l) => !l.getAttribute("stroke-dasharray"));
+	const dashed = (container: HTMLElement) =>
+		lines(container).filter((l) => l.getAttribute("stroke-dasharray"));
+	const legend = () => screen.queryByRole("list", { name: "Period averages" });
+	const entries = () =>
+		legend()
+			? [...(legend() as HTMLElement).querySelectorAll("li")].map(
+					(li) => li.textContent,
+				)
+			: [];
 	/** The y axis's drawn ticks, as numbers (cost mode: "$100.00" is 100). */
 	const yTicks = (container: HTMLElement) =>
 		[
@@ -1408,94 +1437,198 @@ describe("DailyCostSection: the previous period's daily average", () => {
 				".recharts-yAxis-tick-labels .recharts-cartesian-axis-tick-value",
 			),
 		].map((t) => Number((t.textContent ?? "").replace("$", "")));
-
-	it("labels a dashed line with the previous average in cost, in each stack", () => {
-		const { container } = draw();
-		// Opens By model.
-		expect(label()).toBe(COST_LABEL);
-		expect(lines(container)).toHaveLength(1);
-		expect(lines(container)[0]?.getAttribute("stroke-dasharray")).toBeTruthy();
-		click("By source");
-		expect(label()).toBe(COST_LABEL);
-		expect(lines(container)).toHaveLength(1);
-		click("Total");
-		expect(label()).toBe(COST_LABEL);
-		expect(lines(container)).toHaveLength(1);
-	});
-
-	it("labels it with the token average in Tokens, in each stack", () => {
-		const { container } = draw();
-		click("Tokens");
-		expect(label()).toBe(TOKENS_LABEL);
-		click("By source");
-		expect(label()).toBe(TOKENS_LABEL);
-		click("Total");
-		expect(label()).toBe(TOKENS_LABEL);
-		expect(lines(container)).toHaveLength(1);
-	});
-
-	it("is drawn in the area drawing of a window longer than MAX_BAR_DAYS, at that window's day count", () => {
-		const long = Array.from({ length: MAX_BAR_DAYS + 1 }, (_, i) => {
+	const longWindow = (n: number) =>
+		Array.from({ length: n }, (_, i) => {
 			const date = new Date(Date.UTC(2026, 0, 1 + i));
 			return day(date.toISOString().slice(0, 10), [totals("alpha", 1, 10)]);
 		});
+
+	// The window of 7 days ending today: six days at $10 and $3 so far today.
+	const WEEK_DAYS = [24, 25, 26, 27, 28, 29].map((d) =>
+		day(`2026-12-${d}`, [totals("alpha", 10, 1000)]),
+	);
+	const WEEK = [...WEEK_DAYS, day("2026-12-30", [totals("alpha", 3, 300)])];
+	const WEEK_PREVIOUS: PeriodTotals = {
+		notionalCost: 35,
+		tokens: 7000,
+		responses: 7,
+	};
+
+	it("draws a solid line and a dashed one, with a legend naming both, in cost in each stack", () => {
+		const { container } = draw();
+		// Opens By model.
+		for (const stack of ["By model", "By source", "Total"]) {
+			click(stack);
+			expect(solid(container)).toHaveLength(1);
+			expect(dashed(container)).toHaveLength(1);
+			expect(lines(container)).toHaveLength(2);
+			expect(entries()).toEqual([THIS_COST, PREV_COST]);
+		}
+	});
+
+	it("draws both in Tokens too, in each stack, with the token averages", () => {
+		const { container } = draw();
+		click("Tokens");
+		for (const stack of ["By model", "By source", "Total"]) {
+			click(stack);
+			expect(solid(container)).toHaveLength(1);
+			expect(dashed(container)).toHaveLength(1);
+			expect(entries()).toEqual([THIS_TOKENS, PREV_TOKENS]);
+		}
+	});
+
+	it("draws both in the area drawing of a window longer than MAX_BAR_DAYS, at that window's day count", () => {
 		const { container } = draw(
 			{ notionalCost: 1210, tokens: 12_100, responses: 1 },
-			long,
+			longWindow(MAX_BAR_DAYS + 1),
 		);
 		expect(container.querySelectorAll(".recharts-area").length).toBeGreaterThan(
 			0,
 		);
-		expect(label()).toBe("prev avg $10.00/day");
-		expect(lines(container)).toHaveLength(1);
+		expect(solid(container)).toHaveLength(1);
+		expect(dashed(container)).toHaveLength(1);
+		expect(entries()).toEqual([
+			"This period avg $1.00/day",
+			"Prev period avg $10.00/day",
+		]);
 		click("Tokens");
-		expect(label()).toBe("prev avg 100/day");
+		expect(solid(container)).toHaveLength(1);
+		expect(dashed(container)).toHaveLength(1);
+		expect(entries()).toEqual([
+			"This period avg 10/day",
+			"Prev period avg 100/day",
+		]);
 	});
 
-	it("is not drawn in the pie", () => {
+	it("draws neither in the pie, and names neither", () => {
 		const { container } = draw();
 		click("Pie");
 		expect(container.querySelector(".recharts-pie")).not.toBeNull();
-		expect(label()).toBeNull();
 		expect(lines(container)).toHaveLength(0);
+		expect(legend()).toBeNull();
 		click("By source");
-		expect(label()).toBeNull();
+		expect(lines(container)).toHaveLength(0);
+		expect(legend()).toBeNull();
+		// Back to bars: both return.
+		click("Bars");
+		expect(lines(container)).toHaveLength(2);
+		expect(entries()).toEqual([THIS_COST, PREV_COST]);
 	});
 
-	it("is not drawn when the previous window had none of the measure", () => {
+	it("holds no text of a line inside the chart's svg", () => {
+		const { container } = draw();
+		for (const stack of ["By model", "By source", "Total"]) {
+			click(stack);
+			expect(
+				container.querySelectorAll(".recharts-reference-line text"),
+			).toHaveLength(0);
+			expect(container.querySelector("svg")?.textContent).not.toMatch(/avg/i);
+		}
+	});
+
+	it("leaves today out of this window's average: six $10 days and $3 today average $10.00, not $9.00", () => {
+		draw(WEEK_PREVIOUS, WEEK, "2026-12-30");
+		expect(entries()).toEqual([
+			"This period avg $10.00/day",
+			"Prev period avg $5.00/day",
+		]);
+		expect(legend()?.textContent).not.toContain("$9.00");
+		click("Tokens");
+		// 1,000 on each of six days and 300 today: 1,000 a day; 7,000 before it over 7 days: 1,000.
+		expect(entries()).toEqual([
+			"This period avg 1.0k/day",
+			"Prev period avg 1.0k/day",
+		]);
+	});
+
+	it("counts every day of a custom range that ended before today", () => {
+		draw(WEEK_PREVIOUS, WEEK, "2026-12-31");
+		// 63 over 7 days.
+		expect(entries()).toEqual([
+			"This period avg $9.00/day",
+			"Prev period avg $5.00/day",
+		]);
+	});
+
+	it("says no day has completed for a window that is only today, and still draws the previous average", () => {
+		const { container } = draw(
+			{ ...PREVIOUS, notionalCost: 35 },
+			[day("2026-12-30", [totals("alpha", 3, 300)])],
+			"2026-12-30",
+		);
+		expect(entries()).toEqual([
+			"This period avg: no completed day yet",
+			"Prev period avg $35.00/day",
+		]);
+		expect(solid(container)).toHaveLength(0);
+		expect(dashed(container)).toHaveLength(1);
+	});
+
+	it("draws this window's line at zero when every completed day was quiet and only today has usage", () => {
+		const { container } = draw(
+			NO_PREVIOUS,
+			[
+				day("2026-12-28", []),
+				day("2026-12-29", []),
+				day("2026-12-30", [totals("alpha", 3, 300)]),
+			],
+			"2026-12-30",
+		);
+		expect(entries()).toEqual(["This period avg $0.00/day"]);
+		expect(solid(container)).toHaveLength(1);
+		expect(dashed(container)).toHaveLength(0);
+	});
+
+	it("still draws this window's line when every completed day costs the same and the float mean tops the axis", () => {
+		// Three days of $0.10: the mean 0.1 + 0.1 + 0.1 over 3 is 0.10000000000000002, a hair above
+		// the $0.10 top tick. A line past the axis is dropped unless it is told to stay.
+		const same = ["2026-12-27", "2026-12-28", "2026-12-29"].map((d) =>
+			day(d, [totals("alpha", 0.1, 100)]),
+		);
+		const { container } = draw(NO_PREVIOUS, same, "2026-12-30");
+		for (const stack of ["By model", "Total"]) {
+			click(stack);
+			expect(entries()).toEqual(["This period avg $0.10/day"]);
+			expect(solid(container)).toHaveLength(1);
+			expect(dashed(container)).toHaveLength(0);
+		}
+	});
+
+	it("has no previous line and no entry for it when the previous window had none of the measure", () => {
 		const { container } = draw({ ...PREVIOUS, notionalCost: 0 });
-		expect(label()).toBeNull();
-		expect(lines(container)).toHaveLength(0);
+		expect(entries()).toEqual([THIS_COST]);
+		expect(solid(container)).toHaveLength(1);
+		expect(dashed(container)).toHaveLength(0);
 		// Tokens it did have: the measure decides, not the whole window.
 		click("Tokens");
-		expect(label()).toBe(TOKENS_LABEL);
+		expect(entries()).toEqual([THIS_TOKENS, PREV_TOKENS]);
+		expect(dashed(container)).toHaveLength(1);
 	});
 
-	it("is each payload's own previous total over the window's day count, not a fixed text", () => {
-		const first = draw({ ...PREVIOUS, notionalCost: 30 });
-		expect(label()).toBe("prev avg $10.00/day");
-		first.unmount();
-		draw({ ...PREVIOUS, notionalCost: 6 });
-		expect(label()).toBe("prev avg $2.00/day");
-		click("Tokens");
-		expect(label()).toBe(TOKENS_LABEL);
+	it("has the this-period entry alone, as no completed day, when there is no previous usage either", () => {
+		const { container } = draw(
+			NO_PREVIOUS,
+			[day("2026-12-30", [totals("alpha", 3, 300)])],
+			"2026-12-30",
+		);
+		expect(entries()).toEqual(["This period avg: no completed day yet"]);
+		expect(lines(container)).toHaveLength(0);
 	});
 
-	it("grows the y axis to include a previous average above every bar", () => {
-		// The days' tallest is $3; the line is at $100 a day.
+	it("grows the y axis to include an average above every bar", () => {
+		// The days' tallest is $3; the previous line is at $100 a day.
 		const { container } = draw({ ...PREVIOUS, notionalCost: 300 });
 		click("Total");
-		const ticks = yTicks(container);
-		expect(Math.max(...ticks)).toBeGreaterThanOrEqual(100);
-		expect(label()).toBe("prev avg $100.00/day");
+		expect(Math.max(...yTicks(container))).toBeGreaterThanOrEqual(100);
+		expect(entries()[1]).toBe("Prev period avg $100.00/day");
 		// And with a line below the bars, the axis is the bars' own, not stretched.
 		cleanup();
 		const low = draw({ ...PREVIOUS, notionalCost: 0.3 });
 		expect(Math.max(...yTicks(low.container))).toBeLessThan(100);
 	});
 
-	it("draws the line at the average's height on the y axis, not at the previous total or any other multiple", () => {
-		// 7.20 over three days is $2.40 a day, between the $3 axis top and the ticks below it.
+	it("draws each line at its average's height on the y axis, not at a total or any other multiple", () => {
+		// 7.20 over three days is $2.40 a day before; this window's is $2.00 a day.
 		const { container } = draw({ ...PREVIOUS, notionalCost: 7.2 });
 		click("Total");
 		const ticks = [
@@ -1506,48 +1639,102 @@ describe("DailyCostSection: the previous period's daily average", () => {
 			value: Number((t.textContent ?? "").replace("$", "")),
 			y: Number(t.getAttribute("y")),
 		}));
-		const line = lines(container)[0];
-		const lineY = Number(line?.getAttribute("y1"));
-		expect(line?.getAttribute("y2")).toBe(line?.getAttribute("y1"));
 		expect(ticks.length).toBeGreaterThan(2);
 		// The axis starts at zero and the top tick is the largest value: a linear map from value to y.
 		const top = ticks.reduce((a, b) => (b.value > a.value ? b : a));
 		const bottom = ticks.reduce((a, b) => (b.value < a.value ? b : a));
 		expect(bottom.value).toBe(0);
-		expect(top.value).toBeGreaterThan(2.4);
-		expect(top.value).toBeLessThan(7.2);
-		const expectedY =
-			bottom.y + ((top.y - bottom.y) * (2.4 - bottom.value)) / top.value;
-		expect(lineY).toBeCloseTo(expectedY, 0);
-		// Above the tick just below $2.40 and below the one just above it.
-		const below = Math.max(
-			...ticks.filter((t) => t.value <= 2.4).map((t) => t.value),
+		const at = (value: number) =>
+			bottom.y + ((top.y - bottom.y) * (value - bottom.value)) / top.value;
+		const heightOf = (line: Element | undefined) => {
+			expect(line?.getAttribute("y2")).toBe(line?.getAttribute("y1"));
+			return Number(line?.getAttribute("y1"));
+		};
+		expect(heightOf(dashed(container)[0])).toBeCloseTo(at(2.4), 0);
+		expect(heightOf(solid(container)[0])).toBeCloseTo(at(2), 0);
+		// The previous line sits above this window's.
+		expect(heightOf(dashed(container)[0])).toBeLessThan(
+			heightOf(solid(container)[0]),
 		);
-		const above = Math.min(
-			...ticks.filter((t) => t.value > 2.4).map((t) => t.value),
-		);
-		const yOf = (v: number) => ticks.find((t) => t.value === v)?.y as number;
-		expect(lineY).toBeLessThanOrEqual(yOf(below));
-		expect(lineY).toBeGreaterThanOrEqual(yOf(above));
 	});
 
-	it("names the previous average in the chart's accessible summary, and has no axe violation", async () => {
-		const { container } = draw();
-		const names = (line: string) => (name: string) =>
-			name.includes(`The dashed line is at ${line}. The data table below`);
-		expect(screen.getByRole("img", { name: names(COST_LABEL) })).toBeTruthy();
+	it("names both averages in the chart's accessible summary, and leaves the data table as it was", async () => {
+		draw();
+		const summary = () =>
+			screen.getByRole("img", { name: /^Daily / }).getAttribute("aria-label");
+		expect(summary()).toContain(
+			`${THIS_COST}. ${PREV_COST}. The data table below has every figure.`,
+		);
 		click("Tokens");
-		expect(screen.getByRole("img", { name: names(TOKENS_LABEL) })).toBeTruthy();
-		await expectNoAxeViolations(container);
+		expect(summary()).toContain(
+			`${THIS_TOKENS}. ${PREV_TOKENS}. The data table below has every figure.`,
+		);
+		click("Cost");
+		click("Total");
+		fireEvent.click(screen.getByText("Daily Cost data table"));
+		const table = await screen.findByRole("table");
+		expect(
+			[...table.querySelectorAll("thead th")].map((th) => th.textContent),
+		).toEqual(["Day", "Total"]);
+		expect(table.textContent).not.toMatch(/avg/);
 	});
 
-	it("says nothing of a line in the summary when there is none", () => {
-		draw(NO_PREVIOUS);
+	it("names this window's average, or that no day has completed, in the summary", () => {
+		draw(
+			WEEK_PREVIOUS,
+			[day("2026-12-30", [totals("alpha", 3, 300)])],
+			"2026-12-30",
+		);
 		expect(
-			screen
-				.getByRole("img", { name: /^Daily Cost by model/ })
-				.getAttribute("aria-label"),
-		).not.toMatch(/dashed line/);
+			screen.getByRole("img", { name: /^Daily / }).getAttribute("aria-label"),
+		).toContain(
+			"This period avg: no completed day yet. Prev period avg $35.00/day. The data table",
+		);
+	});
+
+	it("names only this period's average in the summary when the previous window had none", () => {
+		draw(NO_PREVIOUS);
+		const name =
+			screen.getByRole("img", { name: /^Daily / }).getAttribute("aria-label") ??
+			"";
+		expect(name).toContain(`${THIS_COST}. The data table`);
+		expect(name).not.toMatch(/Prev period|dashed/);
+	});
+
+	it("draws the two lines in different colours and by different dashes, and aria-hides the swatches", () => {
+		const { container } = draw();
+		const [thisLine] = solid(container);
+		const [prevLine] = dashed(container);
+		expect(thisLine?.getAttribute("stroke")).toBe(THIS_PERIOD_COLOR);
+		expect(prevLine?.getAttribute("stroke")).toBe(REFERENCE_COLOR);
+		const swatches = [...(legend() as HTMLElement).querySelectorAll("svg")];
+		expect(swatches).toHaveLength(2);
+		for (const swatch of swatches) {
+			expect(swatch.getAttribute("aria-hidden")).toBe("true");
+		}
+		// Each swatch is its line: the colour and the dash.
+		const stroke = (el: Element) =>
+			el.querySelector("line")?.getAttribute("stroke");
+		const dash = (el: Element) =>
+			el.querySelector("line")?.getAttribute("stroke-dasharray");
+		expect(stroke(swatches[0] as Element)).toBe(THIS_PERIOD_COLOR);
+		expect(dash(swatches[0] as Element)).toBeFalsy();
+		expect(stroke(swatches[1] as Element)).toBe(REFERENCE_COLOR);
+		expect(dash(swatches[1] as Element)).toBeTruthy();
+	});
+
+	it("has no axe violation, in either measure and for a window that is only today", async () => {
+		const { container } = draw();
+		await expectNoAxeViolations(container);
+		click("Tokens");
+		await expectNoAxeViolations(container);
+		cleanup();
+		const todayOnly = draw(
+			WEEK_PREVIOUS,
+			[day("2026-12-30", [totals("alpha", 3, 300)])],
+			"2026-12-30",
+		);
+		await expectNoAxeViolations(todayOnly.container);
 	});
 });
 
@@ -1623,6 +1810,7 @@ describe("DailyCostSection: stepping the day drawer to a neighbouring day", () =
 			<DailyCostSection
 				days={STEP_DAYS}
 				previous={NO_PREVIOUS}
+				today={LATER}
 				sources={[]}
 				labelFor={modelLabeler(STEP_DAYS)}
 				windowLabel="Last 7 days"

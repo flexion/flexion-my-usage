@@ -58,6 +58,7 @@ const EMPTY: UsagePayload = {
 	sessions: [],
 	breakdown: [],
 	skipped: { skipped: 0, total: 1 },
+	reading: { newest: {}, skipped: 0, total: 1 },
 	planMonthlyPrice: null,
 };
 
@@ -265,7 +266,7 @@ describe("text alternatives for the charts", () => {
 		await renderApp();
 		const daily = section("Daily Cost");
 		expect(chartImage(daily).getAttribute("aria-label")).toBe(
-			"Daily Cost by model, 3 days from 2026-09-01 to 2026-09-03. Total $7.75, highest day 2026-09-03 at $4.00. The dashed line is at prev avg $1.67/day. The data table below has every figure.",
+			"Daily Cost by model, 3 days from 2026-09-01 to 2026-09-03. Total $7.75, highest day 2026-09-03 at $4.00. This period avg $2.58/day. Prev period avg $1.67/day. The data table below has every figure.",
 		);
 		const rows = await tableOf(daily, "Daily Cost data table");
 		expect(rows[0]).toEqual([
@@ -428,7 +429,7 @@ describe("live regions", () => {
 	const announcer = (container: HTMLElement) =>
 		container.querySelector("[aria-live]") as HTMLElement;
 
-	it("one polite region announces loading and what loaded; the skipped-databases note is the only other live element", async () => {
+	it("one polite region announces loading and what loaded; the skipped-usage-files note is the only other live element", async () => {
 		let resolve: (payload: UsagePayload) => void = () => {};
 		const pending = new Promise<UsagePayload>((r) => {
 			resolve = r;
@@ -439,11 +440,11 @@ describe("live regions", () => {
 		expect(liveRegions(container)).toEqual([announcer(container)]);
 		expect(announcer(container).getAttribute("aria-live")).toBe("polite");
 		expect(announcer(container).textContent).toBe("Loading usage");
-		// The fixture's own data: one of three databases could not be read.
+		// The fixture's own data: one of three usage files could not be read.
 		resolve(FULL_PAYLOAD);
 		await screen.findByRole("region", { name: "Notional Cost" });
 		const note = screen.getByRole("status");
-		expect(note.textContent).toContain("1 of 3 databases could not be read");
+		expect(note.textContent).toContain("1 of 3 usage files could not be read");
 		expect(liveRegions(container)).toEqual([announcer(container), note]);
 		expect(announcer(container).textContent).toBe(
 			"Usage loaded: Last 30 days, all sources",

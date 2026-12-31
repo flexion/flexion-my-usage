@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import {
+	act,
 	cleanup,
 	fireEvent,
 	render,
@@ -7,7 +8,7 @@ import {
 	within,
 } from "@testing-library/react";
 import { StrictMode } from "react";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { ModelTotals, SessionTotals } from "../../usage-payload";
 import { sourceLabel } from "../../usage-source";
 import { expectNoAxeViolations } from "../a11y.fixtures.js";
@@ -22,6 +23,11 @@ import { pressKey } from "../sortPress.fixtures.js";
 import { SessionsSection } from "./SessionsSection";
 
 afterEach(cleanup);
+// The sort is kept in the address (myusage-gow.74): every test starts from a bare one, on a fresh
+// history entry, so a count of entries can see a push that a test earlier left room for.
+beforeEach(() => {
+	window.history.pushState(null, "", "/");
+});
 restoreScreenWidthAfterEach();
 
 const model = (name: string, over: Partial<ModelTotals> = {}): ModelTotals => ({
@@ -535,4 +541,111 @@ describe("SessionsSection, narrow screens", () => {
 		const view = renderSection(SORTABLE);
 		await expectNoAxeViolations(view.container);
 	}, 20_000);
+});
+
+// The table's sort is kept in the address (myusage-gow.74), as `sessions=<column>.<asc|desc>`, so a
+// pick of another window or source (which unmounts the section), a refresh and a reload keep it.
+describe("SessionsSection: the sort kept in the address", () => {
+	const at = (search: string) =>
+		window.history.replaceState(null, "", `/${search}`);
+	const popstate = () =>
+		act(() => {
+			window.dispatchEvent(new PopStateEvent("popstate"));
+		});
+
+	it("opens sorted as the address says: aria-sort on the header and the rows in that order", () => {
+		at("?sessions=tokens.desc");
+		renderSection(SORTABLE);
+		expect(header("Tokens").getAttribute("aria-sort")).toBe("descending");
+		expect(shown()).toEqual(["s3", "s1", "s4", "s2", "a5"]);
+		cleanup();
+		at("?sessions=tokens.asc");
+		renderSection(SORTABLE);
+		expect(header("Tokens").getAttribute("aria-sort")).toBe("ascending");
+		expect(shown()).toEqual(["s2", "a5", "s4", "s1", "s3"]);
+	});
+
+	it("a press writes the sort on the same history entry, and every other parameter stays", () => {
+		at("?window=7d&source=claude&keep=1#sessions");
+		renderSection(SORTABLE);
+		const entries = window.history.length;
+		fireEvent.click(sortButton("Tokens"));
+		expect(window.location.search).toBe(
+			"?window=7d&source=claude&keep=1&sessions=tokens.desc",
+		);
+		expect(window.location.hash).toBe("#sessions");
+		expect(window.history.length).toBe(entries);
+		expect(shown()).toEqual(["s3", "s1", "s4", "s2", "a5"]);
+		fireEvent.click(sortButton("Tokens"));
+		expect(window.location.search).toBe(
+			"?window=7d&source=claude&keep=1&sessions=tokens.asc",
+		);
+		expect(window.history.length).toBe(entries);
+		expect(header("Tokens").getAttribute("aria-sort")).toBe("ascending");
+		expect(shown()).toEqual(["s2", "a5", "s4", "s1", "s3"]);
+	});
+
+	it("a press leaves another table's sort in the address", () => {
+		at("?projects=tokens.desc");
+		renderSection(SORTABLE);
+		fireEvent.click(sortButton("Tokens"));
+		expect(window.location.search).toBe(
+			"?projects=tokens.desc&sessions=tokens.desc",
+		);
+	});
+
+	it("the default order writes no parameter: the bare address stays bare", () => {
+		renderSection(SORTABLE);
+		expect(window.location.search).toBe("");
+		expect(shown()).toEqual(["s1", "s2", "s3", "s4", "a5"]);
+		for (const cell of screen.getAllByRole("columnheader")) {
+			expect(cell.getAttribute("aria-sort")).toBeNull();
+		}
+	});
+
+	it("a popstate alone reorders the rows and moves aria-sort", () => {
+		renderSection(SORTABLE);
+		expect(shown()).toEqual(["s1", "s2", "s3", "s4", "a5"]);
+		at("?sessions=tokens.desc");
+		popstate();
+		expect(header("Tokens").getAttribute("aria-sort")).toBe("descending");
+		expect(shown()).toEqual(["s3", "s1", "s4", "s2", "a5"]);
+		at("?sessions=tokens.asc");
+		popstate();
+		expect(header("Tokens").getAttribute("aria-sort")).toBe("ascending");
+		expect(shown()).toEqual(["s2", "a5", "s4", "s1", "s3"]);
+		at("");
+		popstate();
+		expect(header("Tokens").getAttribute("aria-sort")).toBeNull();
+		expect(shown()).toEqual(["s1", "s2", "s3", "s4", "a5"]);
+	});
+
+	it.each([
+		"?sessions=bogus.desc",
+		"?sessions=tokens.up",
+		"?sessions=tokens",
+		"?sessions=",
+	])(
+		"%s opens in the default order, with no header sorted, and leaves the address alone",
+		(search) => {
+			at(`${search}&window=7d`);
+			const entries = window.history.length;
+			renderSection(SORTABLE);
+			expect(shown()).toEqual(["s1", "s2", "s3", "s4", "a5"]);
+			for (const cell of screen.getAllByRole("columnheader")) {
+				expect(cell.getAttribute("aria-sort")).toBeNull();
+			}
+			expect(window.location.search).toBe(`${search}&window=7d`);
+			expect(window.history.length).toBe(entries);
+		},
+	);
+
+	it("a section mounted afresh (as the dashboard is at every window pick) opens on the sort chosen", () => {
+		const first = renderSection(SORTABLE);
+		fireEvent.click(sortButton("Tokens"));
+		first.unmount();
+		renderSection(SORTABLE);
+		expect(header("Tokens").getAttribute("aria-sort")).toBe("descending");
+		expect(shown()).toEqual(["s3", "s1", "s4", "s2", "a5"]);
+	});
 });

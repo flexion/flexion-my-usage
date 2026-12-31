@@ -12,7 +12,9 @@
 // pages quote them; they are converted to the per-token rates the table uses.
 //
 // An override wins over the table for every rate it gives; a rate it leaves out comes from the
-// table's entry for that row (the one pricing-match.ts resolves). Without a table entry the
+// table's entry for that row (the one pricing-match.ts resolves). A rate it gives applies at every
+// size of response: the table's long-context tier rates for that bucket are dropped, while the
+// tier rates for the buckets it leaves out stay. Without a table entry the
 // override must give both `input` and `output`, or it cannot price the row and is not applied.
 //
 // A file that is unreadable or malformed anywhere is reported on stderr and ignored as a whole:
@@ -21,7 +23,12 @@
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { Resolution } from "./pricing-match.js";
-import { describeError, type ModelRates, type Warn } from "./pricing-table.js";
+import {
+	describeError,
+	type ModelRates,
+	type RateTier,
+	type Warn,
+} from "./pricing-table.js";
 
 export const OVERRIDES_FILE_NAME = "price-overrides.json";
 
@@ -56,6 +63,7 @@ const TABLE_RATES = [
 	"output",
 	"cacheRead",
 	"cacheWrite",
+	"cacheWrite1h",
 	"reasoning",
 ] as const;
 type TableRate = (typeof TABLE_RATES)[number];
@@ -171,6 +179,21 @@ export async function loadPriceOverrides(
 	return new Map();
 }
 
+/** The table's `tiers` without the rates `given` replaces (they apply at every size); a tier left empty goes too. */
+function tiersWithout(
+	tiers: RateTier[] | undefined,
+	given: RateOverride,
+): RateTier[] {
+	return (tiers ?? []).flatMap(({ threshold, ...rates }) => {
+		for (const field of RATE_FIELDS) {
+			if (given[field] !== undefined) delete rates[field];
+		}
+		// As for the base rates, one cache-write rate covers the 1-hour writes too.
+		if (given.cacheWrite !== undefined) delete rates.cacheWrite1h;
+		return Object.keys(rates).length > 0 ? [{ threshold, ...rates }] : [];
+	});
+}
+
 /**
  * The resolution to price a row with once its override, if any, is applied. An override's
  * rates win; the rest come from the table's resolution when it has one. A row the override
@@ -195,12 +218,22 @@ export function applyOverride(
 		output,
 	};
 	if (override.cacheRead !== undefined) rates.cacheRead = override.cacheRead;
-	if (override.cacheWrite !== undefined) rates.cacheWrite = override.cacheWrite;
+	if (override.cacheWrite !== undefined) {
+		// The one cache-write rate the file can give applies to both kinds of write, so the
+		// table's 1-hour rate, which would price some of them higher, no longer applies.
+		rates.cacheWrite = override.cacheWrite;
+		delete rates.cacheWrite1h;
+	}
+	delete rates.tiers;
+	const tiers = tiersWithout(base?.rates.tiers, override);
+	if (tiers.length > 0) rates.tiers = tiers;
 	// The key is named only while a rate in effect still comes from that entry.
 	const given: Partial<Record<TableRate, number>> = override;
-	const fromTable = TABLE_RATES.some(
-		(field) => given[field] === undefined && rates[field] !== undefined,
-	);
+	const fromTable =
+		tiers.length > 0 ||
+		TABLE_RATES.some(
+			(field) => given[field] === undefined && rates[field] !== undefined,
+		);
 	return {
 		ok: true,
 		rates,

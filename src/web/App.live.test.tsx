@@ -48,10 +48,16 @@ const EMPTY_DAY = {
 };
 
 /**
- * A quiet window (two days, no usage) whose only mark is the number of databases it says were scanned, so a test can
- * tell which answer is on the page: "1 of 3 databases could not be read" is the third answer.
+ * A quiet window (two days, no usage) whose only mark is the number of usage files it says were scanned, so a test can
+ * tell which answer is on the page: "1 of 3 usage files could not be read" is the third answer. It
+ * carries `version`, the reading of the snapshot it was built from (myusage-gow.63): the page's
+ * baseline for the next check.
  */
-function payload(generation: number, laterDayResponses = 0): UsagePayload {
+function payload(
+	generation: number,
+	laterDayResponses = 0,
+	version: UsageVersion = reading({ claude: "t1" }),
+): UsagePayload {
 	return {
 		days: [
 			{ day: "2026-09-01", ...EMPTY_DAY },
@@ -92,12 +98,13 @@ function payload(generation: number, laterDayResponses = 0): UsagePayload {
 		sources: ["claude", "codex"],
 		planMonthlyPrice: null,
 		skipped: { skipped: 1, total: generation },
+		reading: version,
 	};
 }
 const onPage = (generation: number) =>
-	`1 of ${generation} databases could not be read - see terminal for details.`;
+	`1 of ${generation} usage file${generation === 1 ? "" : "s"} could not be read - see terminal for details.`;
 
-/** A check's answer: the newest usage per source, and how many databases failed of how many. */
+/** A check's answer: the newest usage per source, and how many usage files failed of how many. */
 const reading = (
 	newest: Record<string, string>,
 	skipped = 1,
@@ -131,7 +138,9 @@ function setup(
 	const loads: [WindowSelection, string | null][] = [];
 	const load = vi.fn(async (window: WindowSelection, source: string | null) => {
 		loads.push([window, source]);
-		return payload(server.generation, server.laterDayResponses);
+		return payload(server.generation, server.laterDayResponses, {
+			...server.version,
+		});
 	});
 	const loadVersion = vi.fn(async () => {
 		if (server.failing) throw new Error("server went away");
@@ -173,10 +182,20 @@ function setup(
 	};
 }
 
-/** The page has taken in its first answer and had its baseline check. */
+/**
+ * Waits until the page is watching for new usage: its poll is scheduled and its visibility listener
+ * attached. An answer on screen is not that: React commits the answer first and runs the effect
+ * that starts the poll after it, so a minute turned right after the answer shows can fall on a page
+ * that has no timer yet and do nothing. The scheduling is what a check needs, so it is what the test waits for.
+ */
+async function watching(fake: ReturnType<typeof fakePollEnv>) {
+	await waitFor(() => expect(fake.listeners()).toBe(1));
+}
+
+/** The page has taken in its first answer, and with it its baseline: no check has been made. */
 async function ready(t: ReturnType<typeof setup>, generation = 1) {
 	await screen.findByText(onPage(generation));
-	await act(async () => {});
+	await watching(t.fake);
 	return t;
 }
 
@@ -222,15 +241,68 @@ describe("App: live refresh", () => {
 		expect(screen.getByText("Updated just now")).toBeTruthy();
 	});
 
-	it("compares the next check to the version it just refetched at, so a quiet minute after a change refetches nothing", async () => {
+	it("takes its baseline from the payload it refetched, not from the check that asked for it: usage landing while the refetch is on its way is not refetched again", async () => {
 		const t = await ready(setup());
+		// A check sees t2 and is held; t3 lands before the refetch it causes is made, so the payload
+		// is built from a snapshot reading t3 while the check answered t2.
 		t.land(reading({ claude: "t2" }));
-		await t.minute();
-		await screen.findByText(onPage(2));
-		await t.minute();
-		await t.minute();
+		let release: () => void = () => {};
+		t.server.hold = new Promise<void>((resolve) => {
+			release = resolve;
+		});
+		await act(async () => {
+			t.fake.tick();
+		});
+		t.land(reading({ claude: "t3" }));
+		await act(async () => {
+			release();
+		});
+		await screen.findByText(onPage(3));
 		expect(t.load).toHaveBeenCalledTimes(2);
-		expect(screen.getByText("Updated 2 minutes ago")).toBeTruthy();
+		expect(t.loadVersion).toHaveBeenCalledTimes(1);
+		t.server.hold = undefined;
+		// The next check answers t3, the payload's reading. A baseline taken from the earlier
+		// check's t2 would refetch here.
+		await t.minute();
+		expect(t.loadVersion).toHaveBeenCalledTimes(2);
+		expect(t.load).toHaveBeenCalledTimes(2);
+	});
+
+	it("refetches exactly once when the payload reads T1 and the check answers T2, and again for nothing once the payload reads T2", async () => {
+		const fake = fakePollEnv();
+		const T1 = reading({ claude: "t1" });
+		const T2 = reading({ claude: "t2" });
+		// The check always answers T2; the first payload reads T1, the refetched one T2.
+		let asked = 0;
+		const load = vi.fn(async () => {
+			asked += 1;
+			return payload(asked, 0, asked === 1 ? T1 : T2);
+		});
+		const loadVersion = vi.fn(async () => ({ ...T2 }));
+		render(
+			<App
+				loadDay={neverLoadDay}
+				save={noSave}
+				load={load}
+				live={{ loadVersion, env: fake.env }}
+			/>,
+		);
+		await screen.findByText(onPage(1));
+		await watching(fake);
+		expect(loadVersion).not.toHaveBeenCalled();
+		await act(async () => {
+			fake.tick();
+		});
+		await screen.findByText(onPage(2));
+		expect(load).toHaveBeenCalledTimes(2);
+		await act(async () => {
+			fake.tick();
+		});
+		await act(async () => {
+			fake.tick();
+		});
+		expect(loadVersion).toHaveBeenCalledTimes(3);
+		expect(load).toHaveBeenCalledTimes(2);
 	});
 
 	it("refetches the window and source on show now, the same ones it loaded", async () => {
@@ -251,8 +323,9 @@ describe("App: live refresh", () => {
 		const fake = fakePollEnv();
 		let generation = 1;
 		let release: (() => void) | undefined;
+		let version: UsageVersion = reading({ claude: "t1" });
 		const load = vi.fn(async () => {
-			const answer = payload(generation);
+			const answer = payload(generation, 0, { ...version });
 			if (generation > 1) {
 				await new Promise<void>((resolve) => {
 					release = resolve;
@@ -260,7 +333,6 @@ describe("App: live refresh", () => {
 			}
 			return answer;
 		});
-		let version: UsageVersion = reading({ claude: "t1" });
 		render(
 			<App
 				loadDay={neverLoadDay}
@@ -270,7 +342,7 @@ describe("App: live refresh", () => {
 			/>,
 		);
 		await screen.findByText(onPage(1));
-		await act(async () => {});
+		await watching(fake);
 		generation = 2;
 		version = reading({ claude: "t2" });
 		await act(async () => {
@@ -292,7 +364,7 @@ describe("App: live refresh", () => {
 		let version: UsageVersion = reading({ claude: "t1" });
 		const load = vi.fn(async () => {
 			if (failing) throw new Error("couldn't load usage data (HTTP 500)");
-			return payload(generation);
+			return payload(generation, 0, { ...version });
 		});
 		render(
 			<App
@@ -303,7 +375,7 @@ describe("App: live refresh", () => {
 			/>,
 		);
 		await screen.findByText(onPage(1));
-		await act(async () => {});
+		await watching(fake);
 		generation = 2;
 		version = reading({ claude: "t2" });
 		failing = true;
@@ -358,7 +430,10 @@ describe("App: live refresh", () => {
 		const fake = fakePollEnv();
 		let version: UsageVersion = reading({ claude: "t1" });
 		let sources = ["claude", "codex"];
-		const load = vi.fn(async () => ({ ...payload(1), sources }));
+		const load = vi.fn(async () => ({
+			...payload(1, 0, { ...version }),
+			sources,
+		}));
 		render(
 			<App
 				loadDay={neverLoadDay}
@@ -368,7 +443,7 @@ describe("App: live refresh", () => {
 			/>,
 		);
 		await screen.findByText(onPage(1));
-		await act(async () => {});
+		await watching(fake);
 		const offered = () =>
 			within(screen.getByRole("group", { name: "Source" }))
 				.getAllByRole("button")
@@ -413,7 +488,7 @@ describe("App: live refresh", () => {
 		});
 		fireEvent.click(screen.getByRole("button", { name: "Apply" }));
 		await screen.findByText(onPage(1));
-		await act(async () => {});
+		await watching(t.fake);
 		expect(t.loads).toEqual([[{ from: "2026-03-01", to: "2026-03-10" }, null]]);
 		expect(t.fake.scheduled()).toEqual([60_000]);
 		expect(screen.getByText("Updated just now")).toBeTruthy();
@@ -435,9 +510,10 @@ describe("App: live refresh", () => {
 		const t = await ready(setup());
 		t.server.failing = true;
 		await t.minute();
-		expect(t.loadVersion).toHaveBeenCalledTimes(2);
+		expect(t.loadVersion).toHaveBeenCalledTimes(1);
 		expect(screen.getByText("Updated 1 minute ago")).toBeTruthy();
 		await t.minute();
+		expect(t.loadVersion).toHaveBeenCalledTimes(2);
 		expect(screen.getByText("Updated 2 minutes ago")).toBeTruthy();
 		expect(screen.queryByRole("alert")).toBeNull();
 		// The numbers already on show stay.
@@ -445,62 +521,92 @@ describe("App: live refresh", () => {
 		expect(t.load).toHaveBeenCalledTimes(1);
 	});
 
-	it("takes the baseline reading before asking for the payload: usage landing while the reading is being taken is already in the first payload", async () => {
+	it("opens on one request: no version is asked for before the first poll, and the page is ready as soon as the payload loads", async () => {
+		const t = setup();
+		await screen.findByText(onPage(1));
+		expect(t.loadVersion).not.toHaveBeenCalled();
+		expect(t.load).toHaveBeenCalledTimes(1);
+		expect(screen.getByText("Updated just now")).toBeTruthy();
+		await watching(t.fake);
+		expect(t.loadVersion).not.toHaveBeenCalled();
+		expect(t.fake.scheduled()).toEqual([60_000]);
+	});
+
+	it("shows the loaded figures and 'Updated just now' though the version check never answers", async () => {
 		const fake = fakePollEnv();
-		let version: UsageVersion = reading({ claude: "t1" });
-		let generation = 1;
-		let release: () => void = () => {};
-		const held = new Promise<void>((resolve) => {
-			release = resolve;
-		});
-		// Like the real check, which looks at the sources and answers with what it found by then.
-		const loadVersion = vi.fn(async () => {
-			await held;
-			return { ...version };
-		});
-		const load = vi.fn(async () => payload(generation));
+		const loadVersion = vi.fn(() => new Promise<UsageVersion>(() => {}));
 		render(
 			<App
 				loadDay={neverLoadDay}
 				save={noSave}
-				load={load}
+				load={async () => payload(1)}
 				live={{ loadVersion, env: fake.env }}
 			/>,
 		);
-		// Usage lands while the reading is on its way. The payload asked for after it has it; a
-		// payload asked for alongside it (before the reading was in) would not.
-		version = reading({ claude: "t2" });
-		generation = 2;
-		await act(async () => {
-			release();
-		});
-		await screen.findByText(onPage(2));
-		expect(load).toHaveBeenCalledTimes(1);
+		await screen.findByText(onPage(1));
+		expect(screen.getByText("Updated just now")).toBeTruthy();
+		expect(screen.queryByLabelText("Loading usage")).toBeNull();
+		expect(loadVersion).not.toHaveBeenCalled();
 	});
 
-	it("takes the baseline reading once, for the first load: picking another window asks only for its payload", async () => {
+	it("calls loadVersion once at the first poll a minute later: an equal reading refetches nothing, a different one refetches once", async () => {
 		const t = await ready(setup());
+		expect(t.loadVersion).not.toHaveBeenCalled();
+		await t.minute();
 		expect(t.loadVersion).toHaveBeenCalledTimes(1);
-		fireEvent.click(screen.getByRole("button", { name: "7 days" }));
-		await waitFor(() => expect(t.load).toHaveBeenCalledTimes(2));
-		await screen.findByText(onPage(1));
-		expect(t.loadVersion).toHaveBeenCalledTimes(1);
-		// Later landings are still seen: the next check differs from the reading taken at the start.
+		expect(t.load).toHaveBeenCalledTimes(1);
 		t.land(reading({ claude: "t2" }));
 		await t.minute();
 		await screen.findByText(onPage(2));
+		expect(t.loadVersion).toHaveBeenCalledTimes(2);
+		expect(t.load).toHaveBeenCalledTimes(2);
+		// The baseline is now the refetched payload's reading: the same answer again refetches nothing.
+		await t.minute();
+		expect(t.loadVersion).toHaveBeenCalledTimes(3);
+		expect(t.load).toHaveBeenCalledTimes(2);
+	});
+
+	it("takes the baseline from the payload at every window pick, with no version request: a landing already in the new payload is not refetched", async () => {
+		const t = await ready(setup());
+		// Usage lands before the reader picks 7 days: the 7-day payload is built from a snapshot that has it.
+		t.land(reading({ claude: "t2" }));
+		fireEvent.click(screen.getByRole("button", { name: "7 days" }));
+		await screen.findByText(onPage(2));
+		await watching(t.fake);
+		expect(t.load).toHaveBeenCalledTimes(2);
+		expect(t.loadVersion).not.toHaveBeenCalled();
+		await t.minute();
+		// The check answers t2, the reading the shown payload came from: nothing to refetch.
+		expect(t.loadVersion).toHaveBeenCalledTimes(1);
+		expect(t.load).toHaveBeenCalledTimes(2);
+		// Later landings are still seen.
+		t.land(reading({ claude: "t3" }));
+		await t.minute();
+		await screen.findByText(onPage(3));
 		expect(t.loads.map(([window]) => window)).toEqual(["30d", "7d", "7d"]);
 	});
 
-	it("refetches at the next check when usage landed between the baseline and the payload", async () => {
+	it("takes the baseline from the payload at a source pick, with no version request", async () => {
+		const t = await ready(setup());
+		t.land(reading({ claude: "t2" }));
+		fireEvent.click(screen.getByRole("button", { name: "Codex" }));
+		await screen.findByText(onPage(2));
+		await watching(t.fake);
+		expect(t.loads.map(([, source]) => source)).toEqual([null, "codex"]);
+		expect(t.loadVersion).not.toHaveBeenCalled();
+		await t.minute();
+		expect(t.loadVersion).toHaveBeenCalledTimes(1);
+		expect(t.load).toHaveBeenCalledTimes(2);
+	});
+
+	it("misses nothing that lands after the payload's snapshot: the first check refetches when it reads newer than the payload", async () => {
 		const fake = fakePollEnv();
 		let version: UsageVersion = reading({ claude: "t1" });
-		let generation = 1;
 		const load = vi.fn(async () => {
-			// Usage lands while the first payload is on its way: the payload may or may not hold it.
+			// The payload is built from the snapshot taken now; usage lands just after it.
+			const answer = payload(1, 0, { ...version });
 			version = reading({ claude: "t2" });
-			generation = 2;
-			return payload(generation);
+			return answer;
 		});
 		render(
 			<App
@@ -510,8 +616,8 @@ describe("App: live refresh", () => {
 				live={{ loadVersion: async () => ({ ...version }), env: fake.env }}
 			/>,
 		);
-		await screen.findByText(onPage(2));
-		await act(async () => {});
+		await screen.findByText(onPage(1));
+		await watching(fake);
 		expect(load).toHaveBeenCalledTimes(1);
 		await act(async () => {
 			fake.tick();
@@ -519,16 +625,25 @@ describe("App: live refresh", () => {
 		await waitFor(() => expect(load).toHaveBeenCalledTimes(2));
 	});
 
-	it("still loads the page when the baseline check fails, and the first check then refetches once", async () => {
+	it("keeps the baseline when the first check fails: the next one compares to the payload's reading", async () => {
 		const t = setup(false, true);
 		await screen.findByText(onPage(1));
-		await act(async () => {});
+		await watching(t.fake);
+		expect(t.loadVersion).not.toHaveBeenCalled();
+		// The first poll fails: quiet, nothing refetched.
+		await t.minute();
+		expect(t.loadVersion).toHaveBeenCalledTimes(1);
 		expect(t.load).toHaveBeenCalledTimes(1);
+		expect(screen.queryByRole("alert")).toBeNull();
+		// The server is back with the reading the page already holds: still nothing to refetch.
 		t.server.failing = false;
 		await t.minute();
-		await waitFor(() => expect(t.load).toHaveBeenCalledTimes(2));
+		expect(t.loadVersion).toHaveBeenCalledTimes(2);
+		expect(t.load).toHaveBeenCalledTimes(1);
+		// And with a newer one: one refetch.
+		t.land(reading({ claude: "t2" }));
 		await t.minute();
-		expect(t.load).toHaveBeenCalledTimes(2);
+		await waitFor(() => expect(t.load).toHaveBeenCalledTimes(2));
 	});
 
 	it("refetches what is being shown now: a refetch under an old window never replaces the new answer, and the next check asks for the new window", async () => {
@@ -539,7 +654,7 @@ describe("App: live refresh", () => {
 		const held: (() => void)[] = [];
 		const load = vi.fn(async (window: WindowSelection) => {
 			asked.push(window);
-			const answer = payload(generation);
+			const answer = payload(generation, 0, { ...version });
 			// The refetch of the 30-day window, once usage has landed, is slow.
 			if (window === "30d" && generation === 2) {
 				await new Promise<void>((resolve) => held.push(resolve));
@@ -555,7 +670,7 @@ describe("App: live refresh", () => {
 			/>,
 		);
 		await screen.findByText(onPage(1));
-		await act(async () => {});
+		await watching(fake);
 		generation = 2;
 		version = reading({ claude: "t2" });
 		await act(async () => {
@@ -571,6 +686,7 @@ describe("App: live refresh", () => {
 		});
 		expect(screen.getByText(onPage(3))).toBeTruthy();
 		expect(screen.queryByText(onPage(2))).toBeNull();
+		await watching(fake);
 		expect(fake.scheduled()).toEqual([60_000]);
 		// And the next landing is fetched for 7 days, not the 30 the page started on.
 		generation = 4;
@@ -596,13 +712,13 @@ describe("App: live refresh", () => {
 			t.fake.setHidden(true);
 			t.fake.setHidden(false);
 		});
-		expect(t.loadVersion).toHaveBeenCalledTimes(2);
+		expect(t.loadVersion).toHaveBeenCalledTimes(1);
 		await act(async () => {
 			release();
 		});
 		await screen.findByText(onPage(2));
 		expect(t.load).toHaveBeenCalledTimes(2);
-		expect(t.loadVersion).toHaveBeenCalledTimes(2);
+		expect(t.loadVersion).toHaveBeenCalledTimes(1);
 	});
 
 	it("does not refetch for a check that resolves after the tab was hidden, and picks it up on return", async () => {
@@ -671,14 +787,15 @@ describe("App: live refresh", () => {
 	});
 });
 
-// A database that fails to read, or reads again, moves no source's newest usage, yet it changes
-// what the page says about unreadable databases (myusage-8z8). The check carries the counts so the
+// A usage file that fails to read, or reads again, moves no source's newest usage, yet it changes
+// what the page says about unreadable usage files (myusage-8z8). The check carries the counts so the
 // page refetches then; the fake server below answers both routes from the same counts, as the
 // real one does.
-describe("App: live refresh of the unreadable-databases note", () => {
+describe("App: live refresh of the unreadable-usage-files note", () => {
 	const NEWEST = { opencode: "2026-03-15T11:00:00.000Z" };
-	const NOTE = "1 of 2 databases could not be read - see terminal for details.";
-	const NOTE_PATTERN = /databases could not be read/;
+	const NOTE =
+		"1 of 2 usage files could not be read - see terminal for details.";
+	const NOTE_PATTERN = /usage files could not be read/;
 
 	function setupCounts(skipped: number, total: number) {
 		const fake = fakePollEnv();
@@ -686,6 +803,7 @@ describe("App: live refresh of the unreadable-databases note", () => {
 		const load = vi.fn(async () => ({
 			...payload(1),
 			skipped: { skipped: server.skipped, total: server.total },
+			reading: reading({ ...NEWEST }, server.skipped, server.total),
 		}));
 		const loadVersion = vi.fn(async () =>
 			reading({ ...NEWEST }, server.skipped, server.total),
@@ -703,13 +821,13 @@ describe("App: live refresh of the unreadable-databases note", () => {
 				fake.tick();
 			});
 		};
-		return { server, load, minute };
+		return { fake, server, load, minute };
 	}
 
 	it("names a database that starts failing, though no source has newer usage", async () => {
 		const t = setupCounts(0, 2);
 		await screen.findByText("Updated just now");
-		await act(async () => {});
+		await watching(t.fake);
 		expect(screen.queryByText(NOTE_PATTERN)).toBeNull();
 		t.server.skipped = 1;
 		await t.minute();
@@ -717,10 +835,10 @@ describe("App: live refresh of the unreadable-databases note", () => {
 		expect(t.load).toHaveBeenCalledTimes(2);
 	});
 
-	it("drops the note once the database reads again, though no source has newer usage", async () => {
+	it("drops the note once the usage file reads again, though no source has newer usage", async () => {
 		const t = setupCounts(1, 2);
 		await screen.findByText(NOTE);
-		await act(async () => {});
+		await watching(t.fake);
 		t.server.skipped = 0;
 		await t.minute();
 		await waitFor(() => expect(screen.queryByText(NOTE_PATTERN)).toBeNull());
@@ -730,7 +848,7 @@ describe("App: live refresh of the unreadable-databases note", () => {
 	it("does not refetch while the counts stay the same", async () => {
 		const t = setupCounts(1, 2);
 		await screen.findByText(NOTE);
-		await act(async () => {});
+		await watching(t.fake);
 		await t.minute();
 		await t.minute();
 		expect(t.load).toHaveBeenCalledTimes(1);
@@ -783,11 +901,11 @@ describe("App: live refresh of what failed to draw (myusage-gow.55)", () => {
 			},
 			null,
 		] as const;
+		let version = reading({ claude: "t1" });
 		const { turn, load } = wire((generation) => ({
-			...payload(generation + 1),
+			...payload(generation + 1, 0, { ...version }),
 			skills: skills[generation],
 		}));
-		let version = reading({ claude: "t1" });
 		render(
 			<App
 				loadDay={neverLoadDay}
@@ -801,6 +919,7 @@ describe("App: live refresh of what failed to draw (myusage-gow.55)", () => {
 				"alert",
 			);
 		await screen.findByText(onPage(1));
+		await watching(fake);
 		expect(message()).not.toBeNull();
 
 		// Usage lands: the refreshed answer is a new object, with skills this time.
@@ -824,11 +943,11 @@ describe("App: live refresh of what failed to draw (myusage-gow.55)", () => {
 	it("tries the whole page again on the refreshed answer when the first was bad outside any section", async () => {
 		const fake = fakePollEnv();
 		// The days are empty in the first answer: the page reads them before any section draws.
+		let version = reading({ claude: "t1" });
 		const { turn, load } = wire((generation) => ({
-			...payload(generation + 1),
+			...payload(generation + 1, 0, { ...version }),
 			...(generation === 0 ? { days: {} } : {}),
 		}));
-		let version = reading({ claude: "t1" });
 		render(
 			<App
 				loadDay={neverLoadDay}
@@ -838,6 +957,7 @@ describe("App: live refresh of what failed to draw (myusage-gow.55)", () => {
 			/>,
 		);
 		const alert = await screen.findByRole("alert");
+		await watching(fake);
 		expect(alert.textContent).toContain("This section could not be drawn.");
 		expect(screen.getAllByRole("alert")).toHaveLength(1);
 		expect(screen.queryByRole("navigation", { name: "Sections" })).toBeNull();
@@ -928,7 +1048,10 @@ describe("App: a day change while the page is open", () => {
 		const load = vi.fn(
 			async (_window: WindowSelection, _source: string | null) => {
 				if (server.loadFailing) throw new Error("couldn't load usage data");
-				const answer = endingOn(clock.now);
+				const answer = {
+					...endingOn(clock.now),
+					reading: { ...server.version },
+				};
 				if (server.hold !== undefined) await server.hold;
 				return answer;
 			},
@@ -970,7 +1093,7 @@ describe("App: a day change while the page is open", () => {
 	it("refetches the same window and source at the first check after midnight, though nothing new landed, and the chart ends on the new day", async () => {
 		const t = open("?window=7d&source=claude");
 		await chartSpan("2026-08-31", "2026-09-01");
-		await act(async () => {});
+		await watching(t.fake);
 		expect(t.load).toHaveBeenCalledTimes(1);
 		await t.checkAt(nextDay());
 		await chartSpan("2026-09-01", "2026-09-02");
@@ -982,7 +1105,7 @@ describe("App: a day change while the page is open", () => {
 	it("refetches once per day change: the next check the same day does not, a second midnight does again", async () => {
 		const t = open();
 		await chartSpan("2026-08-31", "2026-09-01");
-		await act(async () => {});
+		await watching(t.fake);
 		await t.checkAt(nextDay());
 		await chartSpan("2026-09-01", "2026-09-02");
 		await t.checkAt(sameDayLater());
@@ -996,7 +1119,7 @@ describe("App: a day change while the page is open", () => {
 	it("does not refetch a custom range for a day change", async () => {
 		const t = open("?window=custom&from=2026-08-25&to=2026-08-30");
 		await screen.findByText(onPage(1));
-		await act(async () => {});
+		await watching(t.fake);
 		const checksBefore = t.loadVersion.mock.calls.length;
 		await t.checkAt(nextDay());
 		await t.checkAt(dayAfter());
@@ -1008,7 +1131,7 @@ describe("App: a day change while the page is open", () => {
 	it("refetches once when a tab hidden across midnight is shown", async () => {
 		const t = open();
 		await chartSpan("2026-08-31", "2026-09-01");
-		await act(async () => {});
+		await watching(t.fake);
 		t.fake.setHidden(true);
 		await t.checkAt(nextDay());
 		await t.checkAt(sameDayLater());
@@ -1025,7 +1148,7 @@ describe("App: a day change while the page is open", () => {
 	it("stays quiet when the check after midnight fails, and the next check still refetches", async () => {
 		const t = open();
 		await chartSpan("2026-08-31", "2026-09-01");
-		await act(async () => {});
+		await watching(t.fake);
 		t.server.loadFailing = true;
 		await t.checkAt(nextDay());
 		await waitFor(() => expect(t.load).toHaveBeenCalledTimes(2));
@@ -1040,7 +1163,7 @@ describe("App: a day change while the page is open", () => {
 	it("refetches at the first check after midnight on the Today preset", async () => {
 		const t = open("?window=today");
 		await chartSpan("2026-08-31", "2026-09-01");
-		await act(async () => {});
+		await watching(t.fake);
 		expect(t.load.mock.calls[0]).toEqual(["today", null]);
 		await t.checkAt(nextDay());
 		await chartSpan("2026-09-01", "2026-09-02");
@@ -1051,7 +1174,7 @@ describe("App: a day change while the page is open", () => {
 	it("refetches at the next check when the first load was asked before midnight and answered after it", async () => {
 		const answer = deferred();
 		const t = open("", answer.promise);
-		await act(async () => {});
+		await waitFor(() => expect(t.load).toHaveBeenCalledTimes(1));
 		expect(t.load).toHaveBeenCalledTimes(1);
 		// Midnight passes while the request is in flight; it answers with the day it was asked on.
 		t.clock.now = nextDay();
@@ -1068,7 +1191,7 @@ describe("App: a day change while the page is open", () => {
 		const answer = deferred();
 		const t = open();
 		await chartSpan("2026-08-31", "2026-09-01");
-		await act(async () => {});
+		await watching(t.fake);
 		// New usage lands, and the refetch it causes stays in flight past midnight.
 		t.server.version = reading({ claude: "t2" });
 		t.server.hold = answer.promise;

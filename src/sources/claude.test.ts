@@ -18,6 +18,7 @@ import {
 	type ListDirectory,
 } from "./claude.js";
 import { combineSources } from "./combine.js";
+import { dedupeRows } from "./dedupe.js";
 
 // Fixtures are small transcripts written into a throwaway directory. The tests point
 // CLAUDE_CONFIG_DIR / HOME at that directory, so nothing here ever reads the real ~/.claude.
@@ -62,6 +63,8 @@ interface LineOptions {
 	content?: unknown;
 	/** Extra top-level fields on the line, e.g. isSidechain. */
 	top?: Record<string, unknown>;
+	/** The message's `stop_reason`, as written (null, a string, or anything); left off when not given. */
+	stopReason?: unknown;
 }
 
 function assistantLine(options: LineOptions = {}): string {
@@ -84,6 +87,7 @@ function assistantLine(options: LineOptions = {}): string {
 				cache_read_input_tokens: 30,
 				cache_creation_input_tokens: 40,
 			},
+			...("stopReason" in options ? { stop_reason: options.stopReason } : {}),
 		},
 	});
 }
@@ -690,6 +694,119 @@ describe("claudeSource.read", () => {
 		});
 	});
 
+	it("reads how many of a response's cache-write tokens were 1-hour writes from cache_creation", async () => {
+		const [row] = await readLines([
+			assistantLine({
+				usage: {
+					input_tokens: 10,
+					output_tokens: 20,
+					cache_read_input_tokens: 30,
+					cache_creation_input_tokens: 1000,
+					cache_creation: {
+						ephemeral_5m_input_tokens: 400,
+						ephemeral_1h_input_tokens: 600,
+					},
+				},
+			}),
+		]);
+
+		expect(row?.tokens).toEqual({
+			input: 10,
+			output: 20,
+			reasoning: 0,
+			cacheRead: 30,
+			cacheWrite: 1000,
+			cacheWrite1h: 600,
+		});
+	});
+
+	it("caps the 1-hour count at the cache-write total, and reads a missing, negative or non-numeric one as 0", async () => {
+		const usage = (cacheCreation: unknown) => ({
+			input_tokens: 1,
+			cache_creation_input_tokens: 1000,
+			cache_creation: cacheCreation,
+		});
+		const rows = await readLines([
+			assistantLine({
+				id: "above",
+				usage: usage({ ephemeral_1h_input_tokens: 5000 }),
+			}),
+			assistantLine({
+				id: "negative",
+				usage: usage({ ephemeral_1h_input_tokens: -3 }),
+			}),
+			assistantLine({
+				id: "text",
+				usage: usage({ ephemeral_1h_input_tokens: "600" }),
+			}),
+			assistantLine({
+				id: "only5m",
+				usage: usage({ ephemeral_5m_input_tokens: 1000 }),
+			}),
+			assistantLine({ id: "notObject", usage: usage("oops") }),
+			assistantLine({
+				id: "noTotal",
+				usage: {
+					input_tokens: 1,
+					cache_creation: { ephemeral_1h_input_tokens: 600 },
+				},
+			}),
+			assistantLine({ id: "noObject", usage: usage(undefined) }),
+		]);
+		const ids = [
+			"above",
+			"negative",
+			"text",
+			"only5m",
+			"notObject",
+			"noTotal",
+			"noObject",
+		];
+		// A bad 1-hour count never costs the response itself: every one is read.
+		expect(rows.map((row) => row.messageId).sort()).toEqual([...ids].sort());
+		const oneHour = (id: string) =>
+			rows.find((row) => row.messageId === id)?.tokens.cacheWrite1h ?? 0;
+
+		expect(oneHour("above")).toBe(1000);
+		for (const id of ids.slice(1)) expect(oneHour(id)).toBe(0);
+		// The cache-write total itself is unchanged by any of it (noTotal reported none).
+		for (const id of ids) {
+			const expected = id === "noTotal" ? 0 : 1000;
+			expect(rows.find((row) => row.messageId === id)?.tokens.cacheWrite).toBe(
+				expected,
+			);
+		}
+	});
+
+	it("keeps the 1-hour cache-write count of the copy de-duplication keeps", async () => {
+		const home = await isolatedHome();
+		vi.stubEnv("CLAUDE_CONFIG_DIR", home);
+		const usage = (output: number, oneHour: number) => ({
+			input_tokens: 1,
+			output_tokens: output,
+			cache_creation_input_tokens: 1000,
+			cache_creation: { ephemeral_1h_input_tokens: oneHour },
+		});
+		// The copy in "resumed" has more output, so it is the one de-duplication keeps.
+		await writeTranscript(home, "-proj", "original", [
+			assistantLine({ id: "grew", usage: usage(5, 100) }),
+		]);
+		await writeTranscript(home, "-proj", "resumed", [
+			assistantLine({ id: "grew", usage: usage(50, 900) }),
+		]);
+
+		const handles = await claudeSource.discover();
+		expect(handles).toHaveLength(2);
+		const read = await Promise.all(
+			handles.map((handle) => claudeSource.read(handle)),
+		);
+		const kept = dedupeRows(read.flat());
+
+		expect(read.flat()).toHaveLength(2);
+		expect(kept).toHaveLength(1);
+		expect(kept[0]?.tokens.cacheWrite1h).toBe(900);
+	});
+
 	it("turns a bucket JSON.parse reads as infinity into 0", async () => {
 		// JSON.stringify cannot write 1e999, so the raw line is edited after the fact.
 		const raw = assistantLine().replace(
@@ -1044,6 +1161,145 @@ describe("claudeSource.read: tools", () => {
 		]);
 		expect(rows[0]?.toolCalls).toEqual(["Bash"]);
 		expect(JSON.stringify(rows)).not.toContain("SECRET");
+	});
+});
+
+describe("claudeSource.read: stop reason", () => {
+	// A read of `lines`, as [messageId, stop reason].
+	async function stopsOf(lines: string[]) {
+		const rows = await readLines(lines);
+		return rows.map((row) => [row.messageId, row.stopReason]);
+	}
+
+	it("takes the reason from the line that has one: null on the first two lines of a response, tool_use on the last", async () => {
+		expect(
+			await stopsOf([
+				assistantLine({
+					id: "a",
+					usage: { output_tokens: 5 },
+					stopReason: null,
+				}),
+				assistantLine({
+					id: "a",
+					usage: { output_tokens: 9 },
+					stopReason: null,
+				}),
+				assistantLine({
+					id: "a",
+					usage: { output_tokens: 12 },
+					stopReason: "tool_use",
+				}),
+			]),
+		).toEqual([["a", "tool_use"]]);
+	});
+
+	it("keeps the reason when the line that has it is not the line with the most output", async () => {
+		expect(
+			await stopsOf([
+				assistantLine({
+					id: "a",
+					usage: { output_tokens: 50 },
+					stopReason: null,
+				}),
+				assistantLine({
+					id: "a",
+					usage: { output_tokens: 5 },
+					stopReason: "end_turn",
+				}),
+			]),
+		).toEqual([["a", "end_turn"]]);
+	});
+
+	it("gives none to a response whose lines carry no reason, or a null one", async () => {
+		expect(
+			await stopsOf([
+				assistantLine({ id: "a" }),
+				assistantLine({ id: "b", stopReason: null }),
+			]),
+		).toEqual([
+			["a", undefined],
+			["b", undefined],
+		]);
+	});
+
+	it.each([
+		["a 200-character value", "a".repeat(200)],
+		["a value with a space", "tool use"],
+		["a value with an upper-case letter", "Tool_use"],
+		["a value with a digit", "tool2"],
+		["an empty string", ""],
+		["a number", 7],
+		["an object", { reason: "end_turn" }],
+		["a list", ["end_turn"]],
+		["true", true],
+	])("drops %s", async (_name, value) => {
+		const rows = await readLines([assistantLine({ stopReason: value })]);
+		expect(rows).toHaveLength(1);
+		expect(rows[0]?.stopReason).toBeUndefined();
+	});
+
+	it("keeps a reason of 32 characters and drops one of 33", async () => {
+		const edge = `${"a".repeat(15)}_${"b".repeat(16)}`;
+		expect(edge).toHaveLength(32);
+		expect(
+			await stopsOf([assistantLine({ id: "a", stopReason: edge })]),
+		).toEqual([["a", edge]]);
+		expect(
+			await stopsOf([assistantLine({ id: "b", stopReason: `${edge}c` })]),
+		).toEqual([["b", undefined]]);
+	});
+
+	it("ignores an unusable reason on a later line of a response that had a good one", async () => {
+		expect(
+			await stopsOf([
+				assistantLine({ id: "a", stopReason: "max_tokens" }),
+				assistantLine({ id: "a", stopReason: "Not A Word" }),
+			]),
+		).toEqual([["a", "max_tokens"]]);
+	});
+
+	it("takes the reason from the latest line that has a usable one", async () => {
+		expect(
+			await stopsOf([
+				assistantLine({ id: "a", stopReason: "tool_use" }),
+				assistantLine({ id: "a", stopReason: "end_turn" }),
+			]),
+		).toEqual([["a", "end_turn"]]);
+	});
+
+	it("reads nothing else new from the line: the row is the same with the reason added", async () => {
+		const [without] = await readLines([assistantLine({ stopReason: null })]);
+		const [row] = await readLines([assistantLine({ stopReason: "end_turn" })]);
+		expect(row).toEqual({ ...without, stopReason: "end_turn" });
+	});
+
+	it("keeps, of two copies of a response in two transcripts, the reason of the copy de-duplication keeps", async () => {
+		const home = await isolatedHome();
+		vi.stubEnv("CLAUDE_CONFIG_DIR", home);
+		// The copy in "resumed" has more output, so it is the one kept, and its reason comes with it.
+		await writeTranscript(home, "-proj", "original", [
+			assistantLine({
+				id: "grew",
+				usage: { output_tokens: 5 },
+				stopReason: "tool_use",
+			}),
+		]);
+		await writeTranscript(home, "-proj", "resumed", [
+			assistantLine({
+				id: "grew",
+				usage: { output_tokens: 50 },
+				stopReason: "end_turn",
+			}),
+		]);
+		const handles = await claudeSource.discover();
+		const read = await Promise.all(
+			handles.map((handle) => claudeSource.read(handle)),
+		);
+		const kept = dedupeRows(read.flat());
+		expect(read.flat()).toHaveLength(2);
+		expect(kept).toHaveLength(1);
+		expect(kept[0]?.tokens.output).toBe(50);
+		expect(kept[0]?.stopReason).toBe("end_turn");
 	});
 });
 

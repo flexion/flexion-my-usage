@@ -397,6 +397,7 @@ function response(extra: Partial<DayResponse> = {}): DayResponse {
 		reasoning: 0,
 		cost: 0.25,
 		tools: 0,
+		stopReason: null,
 		responseMs: 2_500,
 		...extra,
 	};
@@ -474,6 +475,7 @@ describe("DayDetail: the day's responses", () => {
 							reasoning: 300,
 							cost: 4.5,
 							tools: null,
+							stopReason: null,
 							responseMs: 90_000,
 						}),
 						response({
@@ -482,9 +484,19 @@ describe("DayDetail: the day's responses", () => {
 							model: "free",
 							cost: null,
 							tools: 3,
+							stopReason: "end_turn",
 							responseMs: null,
 						}),
-						response({ cost: 0.004, tools: 0, responseMs: 850 }),
+						response({
+							cost: 0.004,
+							tools: 0,
+							stopReason: "max_tokens",
+							responseMs: 850,
+						}),
+						response({
+							time: new Date(2026, 8, 1, 8, 0, 0).toISOString(),
+							stopReason: "tool_use",
+						}),
 					])
 				}
 			/>,
@@ -501,6 +513,7 @@ describe("DayDetail: the day's responses", () => {
 				"1.0k",
 				"$4.50",
 				"-",
+				"-",
 				"1 min 30 s",
 			],
 			[
@@ -513,6 +526,7 @@ describe("DayDetail: the day's responses", () => {
 				"400",
 				"no rate",
 				"3",
+				"end_turn",
 				"-",
 			],
 			[
@@ -525,7 +539,21 @@ describe("DayDetail: the day's responses", () => {
 				"400",
 				"$0.0040",
 				"0",
+				"max_tokens (cut off)",
 				"850 ms",
+			],
+			[
+				"08:00:00",
+				"Claude Code",
+				"small",
+				"100",
+				"200",
+				"300",
+				"400",
+				"$0.25",
+				"0",
+				"tool_use",
+				"2.5 s",
 			],
 		]);
 		expect(
@@ -542,9 +570,32 @@ describe("DayDetail: the day's responses", () => {
 			"Output",
 			"Cost",
 			"Tools",
+			"Stop",
 			"Response time",
 		]);
 		expect(screen.queryByText(/Showing the newest/)).toBeNull();
+	});
+
+	it("marks a response cut off at max_tokens by weight as well as colour, and no other", async () => {
+		render(
+			<Harness
+				loadResponses={async () =>
+					answerFor([
+						response({ stopReason: "max_tokens" }),
+						response({
+							time: new Date(2026, 8, 1, 9, 0, 0).toISOString(),
+							stopReason: "end_turn",
+						}),
+					])
+				}
+			/>,
+		);
+		const cut = await screen.findByText("max_tokens (cut off)");
+		expect(cut.style.fontWeight).toBe("700");
+		expect(cut.style.color).toBe("var(--color-warning)");
+		const plain = screen.getByText("end_turn");
+		expect(plain.style.fontWeight).toBe("");
+		expect(plain.style.color).toBe("");
 	});
 
 	it("says it shows the newest 500 of N when the day holds more", async () => {
@@ -802,7 +853,12 @@ describe("DayDetail: the day's responses", () => {
 			<Harness
 				loadResponses={async () =>
 					answerFor([
-						response({ cost: null, tools: null, responseMs: null }),
+						response({
+							cost: null,
+							tools: null,
+							stopReason: "max_tokens",
+							responseMs: null,
+						}),
 						response({ time: new Date(2026, 8, 1, 9, 0, 0).toISOString() }),
 					])
 				}

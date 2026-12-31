@@ -1,5 +1,5 @@
 import { percentile } from "./percentile.js";
-import type { PricedRow } from "./pricing.js";
+import { cacheWrite1hOf, type PricedRow } from "./pricing.js";
 import {
 	CACHE_BEHAVIORS,
 	cacheBehavior,
@@ -14,6 +14,7 @@ import {
 	type OverallLatency,
 	type PeriodTotals,
 	type PreviousModelTotals,
+	type PricedBuckets,
 	type PricedTokens,
 	type ProjectTotals,
 	type RateCard,
@@ -141,6 +142,10 @@ export interface RowTable {
 	reasoning: Float64Array;
 	cacheRead: Float64Array;
 	cacheWrite: Float64Array;
+	/** The part of `cacheWrite` made to the 1-hour cache. */
+	cacheWrite1h: Float64Array;
+	/** The long-context threshold the row was priced at, 0 for a row priced at the base rates. */
+	longContext: Float64Array;
 	notionalCost: Float64Array;
 	durationMs: Float64Array;
 	flags: Uint16Array;
@@ -175,6 +180,8 @@ export function tabulate(rows: readonly PricedRow[]): RowTable {
 		reasoning: new Float64Array(n),
 		cacheRead: new Float64Array(n),
 		cacheWrite: new Float64Array(n),
+		cacheWrite1h: new Float64Array(n),
+		longContext: new Float64Array(n),
 		notionalCost: new Float64Array(n),
 		durationMs: new Float64Array(n),
 		flags: new Uint16Array(n),
@@ -247,6 +254,8 @@ export function tabulate(rows: readonly PricedRow[]): RowTable {
 		table.reasoning[i] = row.tokens.reasoning;
 		table.cacheRead[i] = row.tokens.cacheRead;
 		table.cacheWrite[i] = row.tokens.cacheWrite;
+		table.cacheWrite1h[i] = cacheWrite1hOf(row.tokens);
+		table.longContext[i] = row.longContextThreshold ?? 0;
 		table.notionalCost[i] = row.notionalCost;
 		table.durationMs[i] = row.durationMs ?? 0;
 		let flags = 0;
@@ -994,43 +1003,74 @@ function ratesCollector(t: RowTable): Collector<RateCard[]> {
 	};
 }
 
+/** Row `i`'s six bucket counts added into `sums` at `at`: the five buckets, then the 1-hour cache writes. */
+function addBuckets(sums: Float64Array, at: number, t: RowTable, i: number) {
+	sums[at] = (sums[at] as number) + (t.input[i] as number);
+	sums[at + 1] = (sums[at + 1] as number) + (t.output[i] as number);
+	sums[at + 2] = (sums[at + 2] as number) + (t.reasoning[i] as number);
+	sums[at + 3] = (sums[at + 3] as number) + (t.cacheRead[i] as number);
+	sums[at + 4] = (sums[at + 4] as number) + (t.cacheWrite[i] as number);
+	sums[at + 5] = (sums[at + 5] as number) + (t.cacheWrite1h[i] as number);
+}
+
+/** The buckets `addBuckets` summed at `at`; the 1-hour cache writes only when there are some. */
+function bucketsAt(sums: Float64Array, at: number): PricedBuckets {
+	const oneHour = sums[at + 5] as number;
+	return {
+		input: sums[at] as number,
+		output: sums[at + 1] as number,
+		reasoning: sums[at + 2] as number,
+		cacheRead: sums[at + 3] as number,
+		cacheWrite: sums[at + 4] as number,
+		...(oneHour > 0 ? { cacheWrite1h: oneHour } : {}),
+	};
+}
+
 /**
  * Each model's five buckets over its priced responses only (myusage-gow.52), for every model with
  * a response in the window, in the order its rows first appeared. A response flagged unpriced adds
- * nothing, whichever of its buckets had no rate.
+ * nothing, whichever of its buckets had no rate. The buckets of the responses priced at a
+ * long-context tier are also kept apart per threshold (myusage-gow.71), so that the page can bill
+ * them at the tier's rates and the rest at the base rates.
  */
 function pricedTokensCollector(t: RowTable): Collector<PricedTokens[]> {
 	const seriesCount = t.seriesInfo.length;
 	const seen = new Uint8Array(seriesCount);
-	const sums = new Float64Array(seriesCount * 5);
+	const sums = new Float64Array(seriesCount * 6);
+	// Per series, its tiers' sums by threshold.
+	const tierSums = new Map<number, Map<number, Float64Array>>();
 	return {
 		add(i) {
 			const series = t.series[i] as number;
 			seen[series] = 1;
 			if ((t.flags[i] as number) & UNPRICED) return;
-			const at = series * 5;
-			sums[at] = (sums[at] as number) + (t.input[i] as number);
-			sums[at + 1] = (sums[at + 1] as number) + (t.output[i] as number);
-			sums[at + 2] = (sums[at + 2] as number) + (t.reasoning[i] as number);
-			sums[at + 3] = (sums[at + 3] as number) + (t.cacheRead[i] as number);
-			sums[at + 4] = (sums[at + 4] as number) + (t.cacheWrite[i] as number);
+			addBuckets(sums, series * 6, t, i);
+			const threshold = t.longContext[i] as number;
+			if (threshold === 0) return;
+			const ofSeries = tierSums.get(series) ?? new Map<number, Float64Array>();
+			const tier = ofSeries.get(threshold) ?? new Float64Array(6);
+			addBuckets(tier, 0, t, i);
+			ofSeries.set(threshold, tier);
+			tierSums.set(series, ofSeries);
 		},
 		finish() {
-			return t.seriesInfo.flatMap(({ provider, model }, series) =>
-				seen[series] === 1
-					? [
-							{
-								provider,
-								model,
-								input: sums[series * 5] as number,
-								output: sums[series * 5 + 1] as number,
-								reasoning: sums[series * 5 + 2] as number,
-								cacheRead: sums[series * 5 + 3] as number,
-								cacheWrite: sums[series * 5 + 4] as number,
-							},
-						]
-					: [],
-			);
+			return t.seriesInfo.flatMap(({ provider, model }, series) => {
+				if (seen[series] !== 1) return [];
+				const tiers = [...(tierSums.get(series) ?? [])]
+					.sort(([a], [b]) => a - b)
+					.map(([threshold, tier]) => ({
+						threshold,
+						...bucketsAt(tier, 0),
+					}));
+				return [
+					{
+						provider,
+						model,
+						...bucketsAt(sums, series * 6),
+						...(tiers.length > 0 ? { tiers } : {}),
+					},
+				];
+			});
 		},
 	};
 }

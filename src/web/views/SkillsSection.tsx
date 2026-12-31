@@ -12,11 +12,13 @@ import { TableScroller } from "../components/TableScroller";
 import { formatCurrency, formatInt, formatPercent } from "../lib/formatters";
 import {
 	nextSkillSort,
-	type SkillSort,
+	SKILL_SORT_PARAM,
 	type SkillSortKey,
 	skillRows,
 	sortSkillRows,
 } from "../lib/skillGroups";
+import { sameSort } from "../lib/tableSort";
+import { useUrlParam } from "../lib/useUrlParam";
 import { SECTION_IDS } from "../sections";
 
 const COLUMNS: { key: SkillSortKey; title: string; left?: boolean }[] = [
@@ -60,7 +62,14 @@ export function SkillsSection({
 	windowLabel: string;
 }) {
 	const [open, setOpen] = useState<ReadonlySet<string>>(new Set());
-	const [sort, setSort] = useState<SkillSort | null>(null);
+	// The sort is in the address (myusage-gow.74), not state here: the dashboard is swapped for a
+	// loading skeleton at every window or source pick, which unmounts this section. A press is the
+	// same place drawn differently, so it rewrites the current history entry.
+	const [sort, chooseSort] = useUrlParam(
+		SKILL_SORT_PARAM.read,
+		SKILL_SORT_PARAM.write,
+		sameSort,
+	);
 	const toggle = (prefix: string) =>
 		setOpen((now) => {
 			const next = new Set(now);
@@ -110,7 +119,9 @@ export function SkillsSection({
 											title={title}
 											left={left}
 											direction={sort?.key === key ? sort.direction : null}
-											onSort={() => setSort(nextSkillSort(sort, key))}
+											onSort={() =>
+												chooseSort(nextSkillSort(sort, key), "replace")
+											}
 										/>
 									))}
 								</tr>

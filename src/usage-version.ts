@@ -1,6 +1,7 @@
 // The change check behind live refresh (myusage-gow.28): the newest usage timestamp per source
 // and how many databases could not be read (myusage-8z8), and whether two such readings differ. Shared by the server (which builds the reading for the
 // version route) and the page (which polls it and refetches the full payload only when it moves).
+// The data route carries the same reading, so the page can set its baseline from the first payload.
 // Kept free of imports on purpose, like usage-payload.ts: src/web/ type-checks against this file
 // under its own DOM-only tsconfig.
 

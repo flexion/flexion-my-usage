@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import {
+	act,
 	cleanup,
 	fireEvent,
 	render,
@@ -8,7 +9,7 @@ import {
 	within,
 } from "@testing-library/react";
 import { StrictMode, useState } from "react";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type {
 	DayBucket,
 	ModelTotals,
@@ -29,6 +30,11 @@ import { pressMatchKey } from "../pressMatch.fixtures.js";
 import { DayDetail } from "./DayDetail";
 import { ModelTableSection } from "./ModelTableSection";
 
+// The rank is kept in the address (myusage-gow.73): every test starts from a bare one, on a fresh
+// history entry, so a count of entries can see a push that a test earlier left room for.
+beforeEach(() => {
+	window.history.pushState(null, "", "/");
+});
 afterEach(cleanup);
 afterEach(() => {
 	document.body.style.paddingRight = "";
@@ -159,20 +165,31 @@ describe("ModelTableSection", () => {
 		);
 	});
 
-	it("shows the window's invocations and tokens as KPIs, summed over every model, priced or not", () => {
+	it("shows the window's responses and tokens as KPIs, summed over every model, priced or not", () => {
 		section(kpiModels());
-		const invocations = screen.getByRole("region", { name: "Invocations" });
-		expect(invocations.textContent).toContain("4,321");
-		expect(invocations.textContent).toContain(WINDOW);
+		const responses = screen.getByRole("region", {
+			name: "Responses in By model",
+		});
+		expect(responses.textContent).toContain("4,321");
+		expect(responses.textContent).toContain(WINDOW);
 		const tokens = screen.getByRole("region", { name: "Tokens" });
 		expect(tokens.textContent).toContain("3.46M");
 		expect(tokens.textContent).toContain(WINDOW);
 	});
 
-	it("separates thousands in the invocations KPI", () => {
+	it("names the figure Responses and calls nothing in the section Invocations", () => {
+		const { container } = section(kpiModels());
+		expect(
+			screen.getByRole("region", { name: "Responses in By model" }).textContent,
+		).toMatch(/^Responses/);
+		expect(container.innerHTML).not.toMatch(/invocations/i);
+		expect(screen.queryByRole("region", { name: "Invocations" })).toBeNull();
+	});
+
+	it("separates thousands in the responses KPI", () => {
 		section([row("claude-opus-4-1", 1, 10, 0, 1_234_567)]);
 		expect(
-			screen.getByRole("region", { name: "Invocations" }).textContent,
+			screen.getByRole("region", { name: "Responses in By model" }).textContent,
 		).toContain("1,234,567");
 	});
 
@@ -265,7 +282,8 @@ describe("ModelTableSection", () => {
 		for (const measure of ["Cost", "Tokens", "Responses"] as const) {
 			rankBy(measure);
 			expect(
-				screen.getByRole("region", { name: "Invocations" }).textContent,
+				screen.getByRole("region", { name: "Responses in By model" })
+					.textContent,
 			).toContain("4,321");
 			expect(
 				screen.getByRole("region", { name: "Tokens" }).textContent,
@@ -603,7 +621,96 @@ describe("ModelTableSection", () => {
 		expect(screen.getByText("No usage recorded in this window.")).toBeTruthy();
 		expect(screen.queryByRole("table")).toBeNull();
 		expect(screen.queryByRole("group", { name: "Rank by" })).toBeNull();
-		expect(screen.queryByRole("region", { name: "Invocations" })).toBeNull();
+		expect(
+			screen.queryByRole("region", { name: "Responses in By model" }),
+		).toBeNull();
+	});
+});
+
+// Which measure ranks the table is kept in the address (myusage-gow.73), beside the window and the
+// source, so a pick of another window (which unmounts the section) or a reload keeps it.
+describe("ModelTableSection: the rank kept in the address", () => {
+	const at = (search: string) =>
+		window.history.replaceState(null, "", `/${search}`);
+	const pressedMeasures = () =>
+		screen.getAllByRole("button", { pressed: true }).map((b) => b.textContent);
+	const twoModels = () => [
+		row("claude-opus-4-1", 9, 100, 0, 5),
+		row("claude-haiku-4-5", 1, 300, 0, 7),
+	];
+
+	it("opens on the measure the address names, and ranks the table by it", () => {
+		at("?rank=tokens&dist=tokens");
+		section(twoModels());
+		expect(pressedMeasures()).toEqual(["Tokens"]);
+		expect(sortedColumn()).toEqual([["Tokens", "descending"]]);
+		expect(bodyLabels()).toEqual(["claude-haiku-4-5", "claude-opus-4-1"]);
+	});
+
+	it("opens on Responses when the address says so", () => {
+		at("?rank=responses");
+		section(twoModels());
+		expect(pressedMeasures()).toEqual(["Responses"]);
+		expect(sortedColumn()).toEqual([["Responses", "descending"]]);
+	});
+
+	it("a click writes the rank to the address on the same history entry, and every other parameter stays", () => {
+		at("?window=7d&source=claude&dist=tokens&keep=1#by-model");
+		section(twoModels());
+		const entries = window.history.length;
+		rankBy("Tokens");
+		expect(window.location.search).toBe(
+			"?window=7d&source=claude&dist=tokens&keep=1&rank=tokens",
+		);
+		expect(window.location.hash).toBe("#by-model");
+		expect(window.history.length).toBe(entries);
+		expect(pressedMeasures()).toEqual(["Tokens"]);
+		rankBy("Cost");
+		expect(window.location.search).toBe(
+			"?window=7d&source=claude&dist=tokens&keep=1",
+		);
+		expect(window.history.length).toBe(entries);
+	});
+
+	it("a default writes no parameter: the bare address stays bare", () => {
+		section(twoModels());
+		rankBy("Responses");
+		expect(window.location.search).toBe("?rank=responses");
+		rankBy("Cost");
+		expect(window.location.search).toBe("");
+	});
+
+	it("a popstate alone moves the pressed toggle and the ranking", () => {
+		section(twoModels());
+		expect(pressedMeasures()).toEqual(["Cost"]);
+		at("?rank=tokens");
+		act(() => {
+			window.dispatchEvent(new PopStateEvent("popstate"));
+		});
+		expect(pressedMeasures()).toEqual(["Tokens"]);
+		expect(bodyLabels()).toEqual(["claude-haiku-4-5", "claude-opus-4-1"]);
+		at("");
+		act(() => {
+			window.dispatchEvent(new PopStateEvent("popstate"));
+		});
+		expect(pressedMeasures()).toEqual(["Cost"]);
+	});
+
+	it("a value it does not know opens on Cost and leaves the address alone", () => {
+		at("?rank=bogus&window=7d");
+		const entries = window.history.length;
+		section(twoModels());
+		expect(pressedMeasures()).toEqual(["Cost"]);
+		expect(window.location.search).toBe("?rank=bogus&window=7d");
+		expect(window.history.length).toBe(entries);
+	});
+
+	it("a section mounted afresh (as the dashboard is at every window pick) opens on the rank chosen", () => {
+		const first = section(twoModels());
+		rankBy("Responses");
+		first.unmount();
+		section(twoModels());
+		expect(pressedMeasures()).toEqual(["Responses"]);
 	});
 });
 

@@ -33,7 +33,9 @@ import { RangeForm } from "./components/RangeForm";
 import { SectionNav } from "./components/SectionNav";
 import { SkeletonChart, SkeletonKpiRow } from "./components/Skeleton";
 import { csvFilename } from "./lib/csv";
+import { localDay } from "./lib/dailyAverage";
 import { errorText } from "./lib/errorText";
+import { formatInt } from "./lib/formatters";
 import { type PollEnv, startPolling } from "./lib/livePolling";
 import { modelLabeler, rankModels } from "./lib/modelStacks";
 import { monthProjection } from "./lib/projection";
@@ -95,8 +97,8 @@ function dayKey(date: Date): number {
 }
 
 /**
- * Names how many discovered databases failed to read, or nothing when none did. Count-only on
- * purpose: which database failed, and why, already went to the terminal, and a failed database
+ * Names how many discovered usage files failed to read, or nothing when none did. Count-only on
+ * purpose: which usage file failed, and why, already went to the terminal, and a failed file
  * contributes no rows, so there is nothing to flag per day.
  */
 function SkipNote({ skipped }: { skipped: SkippedDatabases }) {
@@ -113,8 +115,9 @@ function SkipNote({ skipped }: { skipped: SkippedDatabases }) {
 				fontSize: "0.8125rem",
 			}}
 		>
-			{skipped.skipped} of {skipped.total} databases could not be read - see
-			terminal for details.
+			{`${formatInt(skipped.skipped)} of ${formatInt(skipped.total)} usage ${
+				skipped.total === 1 ? "file" : "files"
+			} could not be read - see terminal for details.`}
 		</p>
 	);
 }
@@ -138,6 +141,7 @@ function Dashboard({
 	loadDay,
 	outliersHidden,
 	onToggleOutliers,
+	today,
 }: {
 	payload: UsagePayload;
 	window: WindowSelection;
@@ -149,6 +153,8 @@ function Dashboard({
 	/** Whether the reader has hidden the Efficiency chart's outlier days (held by App). */
 	outliersHidden: boolean;
 	onToggleOutliers: () => void;
+	/** The local calendar day today, which the Daily Cost average leaves out of a window ending on it. */
+	today: string;
 }) {
 	const {
 		days,
@@ -206,6 +212,7 @@ function Dashboard({
 				<DailyCostSection
 					days={days}
 					previous={previous}
+					today={today}
 					labelFor={labelFor}
 					windowLabel={selectionLabel(window)}
 					sources={payload.sources}
@@ -323,6 +330,7 @@ function Body({
 	loadDay,
 	outliersHidden,
 	onToggleOutliers,
+	today,
 }: {
 	state: State;
 	/** The window or range the page is on now, which the ready payload must answer. */
@@ -332,6 +340,8 @@ function Body({
 	loadDay: LoadDay;
 	outliersHidden: boolean;
 	onToggleOutliers: () => void;
+	/** The local calendar day today (see Dashboard). */
+	today: string;
 }) {
 	// An answer for a window or source the reader has just left (Back or Forward moved the URL, and
 	// the load for the new one starts only after this render) is not shown: the sections would
@@ -380,6 +390,7 @@ function Body({
 				loadDay={loadDay}
 				outliersHidden={outliersHidden}
 				onToggleOutliers={onToggleOutliers}
+				today={today}
 			/>
 		</ErrorBoundary>
 	);
@@ -394,6 +405,9 @@ const WINDOW_PICKER_OPTIONS: ToggleOption<
 >[] = [...WINDOW_OPTIONS, { value: CUSTOM_WINDOW, label: "Custom" }];
 
 const NO_RANGE: DateRange = { from: "", to: "" };
+
+/** The baseline before any payload has loaded; a check never runs while it is still the one held. */
+const NO_READING: UsageVersion = { newest: {}, skipped: 0, total: 0 };
 
 /** One day's individual responses, for one source (null: all of them). */
 type LoadDay = (day: string, source: string | null) => Promise<DayResponses>;
@@ -456,11 +470,11 @@ export function App({
 			? requestedSource
 			: null;
 	useScrollToHash(state.status === "ready");
-	const loadVersion = live?.loadVersion;
-	// The reading the payload on show is at least as new as, and when the page last took in usage
-	// (and what the clock said at the last check, so the line keeps ageing when a check finds
-	// nothing or fails).
-	const known = useRef<UsageVersion | null>(null);
+	// The reading of the snapshot the payload on show was built from: what a check is compared to.
+	// Always set by the time a check runs, since checks only run while an answer is on show. The
+	// two times beside it are when the page last took in usage and what the clock said at the last
+	// check, so the line keeps ageing when a check finds nothing or fails.
+	const known = useRef<UsageVersion>(NO_READING);
 	// The local calendar day the payload on show was asked for on: the fixed windows end today, so
 	// when the day moves on the next check refetches them though no usage landed (myusage-gow.59).
 	const loadedDay = useRef(0);
@@ -475,25 +489,15 @@ export function App({
 		// An answer for a window the reader has since left must not replace the current one.
 		let current = true;
 		setState({ status: "loading" });
-		// With live refresh, the baseline reading is taken BEFORE the payload, so usage that lands
-		// in between shows up as a change at the next check instead of being missed: the payload is
-		// never older than the reading it is compared against. It is taken once, for the page's
-		// first load (a check asks the server to look at the sources again, which is not worth
-		// doing at every window or source the reader picks): readings are compared by difference,
-		// so a later payload that is newer than the reading is at worst refetched once. A baseline
-		// that can't be had is no reading, and the first check refetches.
+		// The baseline reading comes from the payload on show, never from a check of its own: the
+		// payload carries the reading of the snapshot it was built from, so a later check that reads
+		// differently refetches, and nothing landing between the two can be missed (myusage-gow.63).
+		// The page opens on this one request; the first check is a minute away.
 		const day = dayKey(now());
-		const answer = async () => ({
-			version:
-				loadVersion === undefined || known.current !== null
-					? known.current
-					: await loadVersion().catch(() => null),
-			payload: await load(selection, requestedSource),
-		});
-		answer().then(
-			({ version, payload }) => {
+		load(selection, requestedSource).then(
+			(payload) => {
 				if (!current) return;
-				known.current = version;
+				known.current = payload.reading;
 				loadedDay.current = day;
 				const stamp = now().getTime();
 				setLoadedAt(stamp);
@@ -517,7 +521,7 @@ export function App({
 		return () => {
 			current = false;
 		};
-	}, [load, loadVersion, selection, problem, requestedSource, now]);
+	}, [load, selection, problem, requestedSource, now]);
 	const ready = state.status === "ready";
 	// Live refresh: while the answer is on show and the tab is visible, look every minute for
 	// new usage. Starts over with the selection (the effect's own cleanup retires the old one), so
@@ -539,16 +543,10 @@ export function App({
 				const day = dayKey(now());
 				const dayMoved =
 					typeof selection === "string" && loadedDay.current !== day;
-				if (
-					!dayMoved &&
-					known.current !== null &&
-					!versionChanged(known.current, version)
-				) {
-					return;
-				}
+				if (!dayMoved && !versionChanged(known.current, version)) return;
 				const payload = await load(selection, requestedSource);
 				if (!active) return;
-				known.current = version;
+				known.current = payload.reading;
 				loadedDay.current = day;
 				const stamp = now().getTime();
 				setLoadedAt(stamp);
@@ -676,6 +674,7 @@ export function App({
 				loadDay={loadDay}
 				outliersHidden={outliersHidden}
 				onToggleOutliers={() => setOutliersHidden((hidden) => !hidden)}
+				today={localDay(now())}
 			/>
 		</main>
 	);

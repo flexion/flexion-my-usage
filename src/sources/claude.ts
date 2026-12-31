@@ -4,6 +4,7 @@ import { homedir } from "node:os";
 import { basename, join } from "node:path";
 import { fileLines } from "./lines.js";
 import { handleDiscoverError } from "./opencode.js";
+import { stopReasonOf } from "./stop-reason.js";
 import type {
 	NormalizedUsageRow,
 	SourceHandle,
@@ -53,6 +54,10 @@ import type {
 // de-duplicates a call written on more than one line of the response). The block's `input` - the
 // command, path or prompt the model sent - is never read, and no row carries it. Calls made by a
 // sub-agent (`isSidechain`) count too: they are responses of their own.
+//
+// Stop reason: the response's `message.stop_reason`, kept when it is a short lowercase word (see
+// stop-reason.js). A response written as several lines carries it on the last, with null before,
+// so the reason is the latest line's that has one.
 //
 // Duration: a response's duration is the time from the latest user line before it (a prompt or a
 // tool result) to the response's last line. Lines of any other type (system, progress,
@@ -152,13 +157,18 @@ function parseRow(
 	const timestamp = new Date(rawTimestamp);
 	if (Number.isNaN(timestamp.getTime())) return undefined;
 
-	const tokens = {
+	const tokens: NormalizedUsageRow["tokens"] = {
 		input: bucket(usage.input_tokens),
 		output: bucket(usage.output_tokens),
 		reasoning: 0,
 		cacheRead: bucket(usage.cache_read_input_tokens),
 		cacheWrite: bucket(usage.cache_creation_input_tokens),
 	};
+	const oneHour = Math.min(
+		bucket(asRecord(usage.cache_creation)?.ephemeral_1h_input_tokens),
+		tokens.cacheWrite,
+	);
+	if (oneHour > 0) tokens.cacheWrite1h = oneHour;
 	// A response that reported no usage at all carries nothing to aggregate.
 	if (
 		tokens.input + tokens.output + tokens.cacheRead + tokens.cacheWrite ===
@@ -166,7 +176,8 @@ function parseRow(
 	) {
 		return undefined;
 	}
-	// The folder the line was written in: a path, the only thing read from the line beside usage.
+	// The folder the line was written in: a path. Tools, skills and the stop reason are read from the
+	// line elsewhere (in read); this is the only other thing parseRow takes beside usage.
 	const cwd = text(record.cwd);
 	return {
 		source: SOURCE,
@@ -242,6 +253,8 @@ interface Response {
 	invocations: string[];
 	/** The names of the tools the response called, one per call. */
 	tools: string[];
+	/** The stop reason of the latest line that had a usable one. */
+	stopReason: string | undefined;
 	/** When the user line just before the response's first line was written, if it says. */
 	startedAt: number | undefined;
 	/** When the response's latest usable line was written; meaningful once `row` is set. */
@@ -374,11 +387,14 @@ export const claudeSource = {
 					skill: activeSkill,
 					invocations: [],
 					tools: [],
+					stopReason: undefined,
 					startedAt: lastUserAt,
 					endedAt: 0,
 				};
 				byMessageId.set(messageId, response);
 			}
+			response.stopReason =
+				stopReasonOf(message.stop_reason) ?? response.stopReason;
 			for (const call of toolCalls(message)) {
 				if (seenToolCalls.has(call.id)) continue;
 				seenToolCalls.add(call.id);
@@ -413,6 +429,7 @@ export const claudeSource = {
 			skill,
 			invocations,
 			tools,
+			stopReason,
 			startedAt,
 			endedAt,
 		} of byMessageId.values()) {
@@ -426,6 +443,7 @@ export const claudeSource = {
 				...(invocations.length === 0 ? {} : { skillInvocations: invocations }),
 				toolsReported: true,
 				...(tools.length === 0 ? {} : { toolCalls: tools }),
+				...(stopReason === undefined ? {} : { stopReason }),
 			});
 		}
 		return rows;

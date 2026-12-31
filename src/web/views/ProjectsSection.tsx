@@ -19,12 +19,14 @@ import {
 } from "../lib/formatters";
 import {
 	nextProjectSort,
+	PROJECT_SORT_PARAM,
 	PROJECT_TOP_N,
-	type ProjectSort,
 	type ProjectSortKey,
 	projectCount,
 	projectRows,
 } from "../lib/projects";
+import { sameSort } from "../lib/tableSort";
+import { useUrlParam } from "../lib/useUrlParam";
 import { SECTION_IDS } from "../sections";
 
 const TH: CSSProperties = {
@@ -80,7 +82,14 @@ export function ProjectsSection({
 	windowLabel: string;
 }) {
 	const [showAll, setShowAll] = useState(false);
-	const [sort, setSort] = useState<ProjectSort | null>(null);
+	// The sort is in the address (myusage-gow.74), not state here: the dashboard is swapped for a
+	// loading skeleton at every window or source pick, which unmounts this section. A press is the
+	// same place drawn differently, so it rewrites the current history entry.
+	const [sort, chooseSort] = useUrlParam(
+		PROJECT_SORT_PARAM.read,
+		PROJECT_SORT_PARAM.write,
+		sameSort,
+	);
 	const rows = projectRows(projects, { showAll, sort });
 	const count = projectCount(projects);
 	return (
@@ -113,7 +122,9 @@ export function ProjectsSection({
 											title={title}
 											left={left}
 											direction={sort?.key === key ? sort.direction : null}
-											onSort={() => setSort(nextProjectSort(sort, key))}
+											onSort={() =>
+												chooseSort(nextProjectSort(sort, key), "replace")
+											}
 										/>
 									))}
 									<th style={TH}>Share</th>

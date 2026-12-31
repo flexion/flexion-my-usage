@@ -41,6 +41,9 @@ const TD: CSSProperties = {
 	whiteSpace: "nowrap",
 };
 
+/** The reason that a response was cut off (and paid for, incomplete): marked by weight and colour. */
+const CUT_OFF = "max_tokens";
+
 const LEFT: CSSProperties = { textAlign: "left" };
 
 /** The time of day, local, to the second: 14:03:09. The day is the drawer's own heading. */
@@ -52,6 +55,16 @@ function clock(iso: string): string {
 
 /** What the day's answer said, or that it is still on its way or could not be had. */
 type Listing = { day: string; answer: DayResponses | "failed" };
+
+function StopReason({ reason }: { reason: string | null }) {
+	if (reason === null) return "-";
+	if (reason !== CUT_OFF) return reason;
+	return (
+		<span style={{ fontWeight: 700, color: "var(--color-warning)" }}>
+			{reason} (cut off)
+		</span>
+	);
+}
 
 function ResponseRow({
 	response,
@@ -74,6 +87,9 @@ function ResponseRow({
 			</td>
 			<td style={TD}>
 				{response.tools === null ? "-" : formatInt(response.tools)}
+			</td>
+			<td style={{ ...TD, ...LEFT }}>
+				<StopReason reason={response.stopReason} />
 			</td>
 			<td style={TD}>
 				{response.responseMs === null
@@ -128,6 +144,7 @@ function ResponseList({
 							</th>
 							<th style={TH}>Cost</th>
 							<th style={TH}>Tools</th>
+							<th style={{ ...TH, ...LEFT }}>Stop</th>
 							<th style={TH}>Response time</th>
 						</tr>
 					</thead>

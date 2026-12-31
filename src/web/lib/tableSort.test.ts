@@ -1,5 +1,15 @@
 import { describe, expect, it } from "vitest";
-import { nextSort, sortedBy, type TableSort } from "./tableSort";
+import { LATENCY_SORT_PARAM } from "./latency";
+import { PROJECT_SORT_PARAM } from "./projects";
+import { SESSION_SORT_PARAM } from "./sessions";
+import { SKILL_SORT_PARAM } from "./skillGroups";
+import {
+	nextSort,
+	sameSort,
+	sortedBy,
+	sortParam,
+	type TableSort,
+} from "./tableSort";
 
 type Key = "name" | "size" | "age";
 
@@ -149,5 +159,152 @@ describe("sortedBy", () => {
 			}
 		}
 		expect(DEFAULT).toEqual(before);
+	});
+});
+
+// A table's sort in the address (myusage-gow.74): `<param>=<column>.<asc|desc>`.
+describe("sortParam", () => {
+	const KEYS: readonly Key[] = ["name", "size", "age"];
+	const { read, write } = sortParam("things", KEYS);
+
+	it("reads a column and a direction", () => {
+		expect(read("?things=size.desc")).toEqual({
+			key: "size",
+			direction: "desc",
+		});
+		expect(read("?window=7d&things=name.asc&x=1")).toEqual({
+			key: "name",
+			direction: "asc",
+		});
+	});
+
+	it("reads no sort for a parameter that is missing, empty or not a column and a direction", () => {
+		for (const search of [
+			"",
+			"?window=7d",
+			"?things=",
+			"?things=size",
+			"?things=size.",
+			"?things=.desc",
+			"?things=bogus.desc",
+			"?things=size.up",
+			"?things=size.DESC",
+			"?things=Size.desc",
+			"?things=size.desc.asc",
+			"?things=constructor.desc",
+			"?things=size.constructor",
+			"?other=size.desc",
+		]) {
+			expect(read(search)).toBeNull();
+		}
+	});
+
+	it("writes the sort, keeping every other parameter as it was", () => {
+		expect(write("", { key: "age", direction: "asc" })).toBe("?things=age.asc");
+		expect(
+			write("?window=7d&source=claude", { key: "size", direction: "desc" }),
+		).toBe("?window=7d&source=claude&things=size.desc");
+		expect(
+			write("?window=7d&things=size.desc&keep=1", {
+				key: "name",
+				direction: "asc",
+			}),
+		).toBe("?window=7d&things=name.asc&keep=1");
+	});
+
+	it("writes nothing for the default order, and keeps the other parameters", () => {
+		expect(write("?things=size.desc", null)).toBe("");
+		expect(write("", null)).toBe("");
+		expect(write("?window=7d&things=size.desc&keep=1", null)).toBe(
+			"?window=7d&keep=1",
+		);
+	});
+
+	it("keeps the sorts of two tables apart", () => {
+		const other = sortParam("others", KEYS);
+		const both = other.write(
+			write("?window=7d", { key: "size", direction: "desc" }),
+			{ key: "age", direction: "asc" },
+		);
+		expect(both).toBe("?window=7d&things=size.desc&others=age.asc");
+		expect(read(both)).toEqual({ key: "size", direction: "desc" });
+		expect(other.read(both)).toEqual({ key: "age", direction: "asc" });
+		expect(write(both, null)).toBe("?window=7d&others=age.asc");
+	});
+});
+
+describe("sameSort", () => {
+	it("is true for two defaults and for the same column running the same way", () => {
+		expect(sameSort(null, null)).toBe(true);
+		expect(
+			sameSort({ key: "a", direction: "asc" }, { key: "a", direction: "asc" }),
+		).toBe(true);
+	});
+
+	it("is false for another column, another direction, or a sort against the default", () => {
+		expect(
+			sameSort({ key: "a", direction: "asc" }, { key: "b", direction: "asc" }),
+		).toBe(false);
+		expect(
+			sameSort({ key: "a", direction: "asc" }, { key: "a", direction: "desc" }),
+		).toBe(false);
+		expect(sameSort(null, { key: "a", direction: "asc" })).toBe(false);
+		expect(sameSort({ key: "a", direction: "asc" }, null)).toBe(false);
+	});
+});
+
+// Each table's own parameter and its own columns.
+describe.each([
+	[
+		"projects",
+		PROJECT_SORT_PARAM,
+		["label", "responses", "tokens", "notionalCost"],
+	],
+	[
+		"sessions",
+		SESSION_SORT_PARAM,
+		["start", "source", "project", "responses", "tokens", "notionalCost"],
+	],
+	[
+		"skills",
+		SKILL_SORT_PARAM,
+		["skill", "invocations", "responses", "notionalCost"],
+	],
+	["latency", LATENCY_SORT_PARAM, ["model", "responses", "p50", "p95", "p99"]],
+] as const)("the %s table's sort in the address", (param, table, columns) => {
+	const read = table.read as (search: string) => TableSort<string> | null;
+	const write = table.write as (
+		search: string,
+		sort: TableSort<string> | null,
+	) => string;
+
+	it.each(
+		columns.flatMap((key) => [
+			[key, "asc"],
+			[key, "desc"],
+		]),
+	)("round-trips %s.%s through the address", (key, direction) => {
+		const sort = { key, direction } as TableSort<string>;
+		expect(write("?window=7d", sort)).toBe(
+			`?window=7d&${param}=${key}.${direction}`,
+		);
+		expect(read(`?${param}=${key}.${direction}`)).toEqual(sort);
+		expect(write(`?${param}=${key}.${direction}`, null)).toBe("");
+	});
+
+	it("reads no sort for a column the table does not have, or a direction it does not know", () => {
+		expect(read(`?${param}=bogus.desc`)).toBeNull();
+		expect(read(`?${param}=${columns[0]}.up`)).toBeNull();
+		expect(read(`?${param}=`)).toBeNull();
+		expect(read("")).toBeNull();
+	});
+
+	it("does not read another table's parameter", () => {
+		const others = ["projects", "sessions", "skills", "latency"].filter(
+			(name) => name !== param,
+		);
+		for (const other of others) {
+			expect(read(`?${other}=${columns[0]}.asc`)).toBeNull();
+		}
 	});
 });

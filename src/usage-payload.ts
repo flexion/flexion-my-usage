@@ -1,9 +1,12 @@
 // The data route's wire contract (myusage-4xu.118): what GET /api/usage.json returns and the
 // frontend under src/web/ reads. Kept free of imports on purpose - src/web/ type-checks against
 // this file under its own DOM-only tsconfig, so anything this file pulled in (node:* modules,
-// the pricing pipeline) would drag Node's types into the browser build's program too.
+// the pricing pipeline) would drag Node's types into the browser build's program too. The one
+// exception is a type from usage-version.ts, which is import-free itself.
 // aggregate.ts re-exports the bucket types (DayBucket, ModelTotals, TokenMix) from here, so the
 // aggregation code and the page share one definition instead of two that could drift.
+
+import type { UsageVersion } from "./usage-version.js";
 
 /** Where the server serves the payload and the page fetches it from. */
 export const DATA_PATH = "/api/usage.json";
@@ -79,9 +82,28 @@ export interface RatesPerMillion {
 	cacheRead: number | null;
 	/** Null when the entry has no cache-write rate: responses that wrote the cache are unpriced. */
 	cacheWrite: number | null;
+	/**
+	 * Present only when the entry has a 1-hour cache-write rate (and no override of the cache-write
+	 * rate replaced it): the rate of the part of the cache writes made to the 1-hour cache.
+	 */
+	cacheWrite1h?: number;
 	/** Null when the entry has no reasoning rate of its own: reasoning is then billed as output. */
 	reasoning: number | null;
+	/**
+	 * The long-context tiers (myusage-gow.71), smallest threshold first; present only when the entry
+	 * has some. Each holds the rates in effect above its threshold, the base rate standing in for
+	 * one the tier lacks.
+	 */
+	tiers?: TierRatesPerMillion[];
 }
+
+/**
+ * What a response is priced at when its input, cache-read and cache-write tokens add up to more
+ * than `threshold` tokens (myusage-gow.71): every one of its tokens, at these rates.
+ */
+export type TierRatesPerMillion = Omit<RatesPerMillion, "tiers"> & {
+	threshold: number;
+};
 
 /**
  * The rates one model was priced with on the server's last look at the sources, and where they
@@ -111,9 +133,29 @@ export interface RateCard {
  * page multiplies them by the model's rates to say what its cost went on, and they then add up to
  * the model's notional cost.
  */
-export interface PricedTokens extends TokenBuckets {
+export interface PricedTokens extends PricedBuckets {
 	provider: string;
 	model: string;
+	/**
+	 * The buckets of the responses priced at a long-context tier, one entry per threshold that priced
+	 * any (myusage-gow.71), smallest first. They are part of the buckets above, not on top of them:
+	 * the rest were priced at the model's base rates. Absent when no response was priced at a tier.
+	 */
+	tiers?: TierTokens[];
+}
+
+/** Token buckets of priced responses. */
+export interface PricedBuckets extends TokenBuckets {
+	/**
+	 * The part of `cacheWrite` made to the 1-hour cache, billed at the model's 1-hour rate when it
+	 * has one. Present only when it is above zero.
+	 */
+	cacheWrite1h?: number;
+}
+
+/** The buckets of the responses priced at the tier with this threshold. */
+export interface TierTokens extends PricedBuckets {
+	threshold: number;
 }
 
 /** A model with usage no published rate covered, its unpriced tokens summed over the window. */
@@ -550,6 +592,14 @@ export interface UsagePayload {
 	 */
 	planMonthlyPrice: number | null;
 	skipped: SkippedDatabases;
+	/**
+	 * The reading (the version route's answer: newest response time per source, and the skipped and
+	 * total database counts) of the look this payload was built from (myusage-gow.63). The page
+	 * keeps it as its baseline, so a later check that reads differently refetches, and usage that
+	 * lands after the look cannot be missed, because both come from one snapshot. The page then
+	 * needs no version request before it shows its first answer.
+	 */
+	reading: UsageVersion;
 }
 
 /** The data route's response body. */

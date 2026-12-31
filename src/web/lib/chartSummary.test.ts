@@ -7,6 +7,7 @@ import {
 	distributionSummary,
 	previousAverageLabel,
 	seriesTable,
+	thisPeriodAverageLabel,
 } from "./chartSummary";
 import { dayDistribution } from "./distribution";
 import { formatTokens } from "./formatters";
@@ -31,20 +32,50 @@ describe("dayPoints", () => {
 	});
 });
 
+describe("thisPeriodAverageLabel", () => {
+	it("is the average as the cost formatter prints it", () => {
+		expect(thisPeriodAverageLabel(10, money)).toBe(
+			"This period avg $10.00/day",
+		);
+	});
+
+	it("is the token average for tokens", () => {
+		expect(thisPeriodAverageLabel(1_200_000, formatTokens)).toBe(
+			"This period avg 1.20M/day",
+		);
+	});
+
+	it("says no day has completed when there is no average", () => {
+		expect(thisPeriodAverageLabel(null, money)).toBe(
+			"This period avg: no completed day yet",
+		);
+	});
+
+	it("prints an average of zero as a figure, not as no day", () => {
+		expect(thisPeriodAverageLabel(0, money)).toBe("This period avg $0.00/day");
+	});
+});
+
 describe("previousAverageLabel", () => {
 	it("is the previous total over the window's day count, as the cost formatter prints it", () => {
-		expect(previousAverageLabel(37.2, 3, money)).toBe("prev avg $12.40/day");
+		expect(previousAverageLabel(37.2, 3, money)).toBe(
+			"Prev period avg $12.40/day",
+		);
 	});
 
 	it("is the token average for tokens", () => {
 		expect(previousAverageLabel(3_600_000, 3, formatTokens)).toBe(
-			"prev avg 1.20M/day",
+			"Prev period avg 1.20M/day",
 		);
 	});
 
 	it("divides by however many days the window has", () => {
-		expect(previousAverageLabel(30, 1, money)).toBe("prev avg $30.00/day");
-		expect(previousAverageLabel(30, 30, money)).toBe("prev avg $1.00/day");
+		expect(previousAverageLabel(30, 1, money)).toBe(
+			"Prev period avg $30.00/day",
+		);
+		expect(previousAverageLabel(30, 30, money)).toBe(
+			"Prev period avg $1.00/day",
+		);
 	});
 
 	it("has nothing to say for a previous total of 0", () => {
@@ -67,17 +98,24 @@ describe("dailySummary", () => {
 		).toMatch(/^Daily Tokens, 3 days/);
 	});
 
-	it("names the previous average in the words the chart's line carries", () => {
+	it("names each average the chart's lines carry, in the words its legend uses", () => {
 		expect(
-			dailySummary(
-				"Daily Cost",
-				"model",
-				dayPoints(DAYS, "cost"),
-				money,
-				"prev avg $12.40/day",
-			),
+			dailySummary("Daily Cost", "model", dayPoints(DAYS, "cost"), money, [
+				"This period avg $3.17/day",
+				"Prev period avg $12.40/day",
+			]),
 		).toBe(
-			"Daily Cost by model, 3 days from 2026-09-01 to 2026-09-03. Total $9.50, highest day 2026-09-02 at $4.00. The dashed line is at prev avg $12.40/day. The data table below has every figure.",
+			"Daily Cost by model, 3 days from 2026-09-01 to 2026-09-03. Total $9.50, highest day 2026-09-02 at $4.00. This period avg $3.17/day. Prev period avg $12.40/day. The data table below has every figure.",
+		);
+	});
+
+	it("names only the averages it is given", () => {
+		expect(
+			dailySummary("Daily Cost", null, dayPoints(DAYS, "cost"), money, [
+				"This period avg: no completed day yet",
+			]),
+		).toMatch(
+			/\$4\.00\. This period avg: no completed day yet\. The data table below/,
 		);
 	});
 

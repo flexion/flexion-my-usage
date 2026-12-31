@@ -187,9 +187,41 @@ const PAYLOAD: UsagePayload = {
 	sources: [],
 	planMonthlyPrice: null,
 	skipped: { skipped: 0, total: 1 },
+	reading: { newest: {}, skipped: 0, total: 1 },
 };
 
 describe("App", () => {
+	it("hands the Daily Cost chart the page's own today: a window ending on it leaves it out of the average", async () => {
+		// PAYLOAD's two days are 2026-09-01 ($1.25) and 2026-09-02 (nothing).
+		const averages = () =>
+			screen.findByRole("list", { name: "Period averages" });
+		render(
+			<App
+				loadDay={neverLoadDay}
+				save={noSave}
+				load={async () => PAYLOAD}
+				now={() => new Date(2026, 8, 2, 12)}
+			/>,
+		);
+		// Today is the second day: the average is the first day's alone.
+		expect((await averages()).textContent).toContain(
+			"This period avg $1.25/day",
+		);
+		cleanup();
+		render(
+			<App
+				loadDay={neverLoadDay}
+				save={noSave}
+				load={async () => PAYLOAD}
+				now={() => new Date(2026, 8, 3, 12)}
+			/>,
+		);
+		// A day on, both days have completed: $1.25 over two.
+		expect((await averages()).textContent).toContain(
+			"This period avg $0.63/day",
+		);
+	}, 20_000);
+
 	it("shows no Plan Value tile when no subscription price was given", async () => {
 		render(
 			<App loadDay={neverLoadDay} save={noSave} load={async () => PAYLOAD} />,
@@ -237,8 +269,9 @@ describe("App", () => {
 		// The model section's KPIs are this window's responses and tokens.
 		const models = screen.getByRole("region", { name: "By model" });
 		expect(
-			within(models).getByRole("region", { name: "Invocations" }).textContent,
-		).toBe("Invocations2Last 30 days");
+			within(models).getByRole("region", { name: "Responses in By model" })
+				.textContent,
+		).toBe("Responses2Last 30 days");
 		expect(
 			within(models).getByRole("region", { name: "Tokens" }).textContent,
 		).toBe("Tokens400Last 30 days");
@@ -756,18 +789,36 @@ describe("App", () => {
 		);
 	});
 
-	it("names skipped databases on the page itself", async () => {
-		render(
-			<App
-				loadDay={neverLoadDay}
-				save={noSave}
-				load={async () => ({ ...PAYLOAD, skipped: { skipped: 1, total: 3 } })}
-			/>,
-		);
-		expect((await screen.findByRole("status")).textContent).toBe(
-			"1 of 3 databases could not be read - see terminal for details.",
-		);
-	});
+	it.each([
+		[
+			5,
+			12345,
+			"5 of 12,345 usage files could not be read - see terminal for details.",
+		],
+		[
+			1234,
+			12345,
+			"1,234 of 12,345 usage files could not be read - see terminal for details.",
+		],
+		[
+			1,
+			12345,
+			"1 of 12,345 usage files could not be read - see terminal for details.",
+		],
+		[1, 1, "1 of 1 usage file could not be read - see terminal for details."],
+	])(
+		"names %i of %i skipped usage files on the page itself",
+		async (skipped, total, note) => {
+			render(
+				<App
+					loadDay={neverLoadDay}
+					save={noSave}
+					load={async () => ({ ...PAYLOAD, skipped: { skipped, total } })}
+				/>,
+			);
+			expect((await screen.findByRole("status")).textContent).toBe(note);
+		},
+	);
 
 	describe("one drawer at a time, a day's or a session's", () => {
 		const reserved = "min(26rem, 60vw)";
@@ -1490,6 +1541,7 @@ function payloadFor(window: WindowSelection, cost: number): UsagePayload {
 		sources: [],
 		planMonthlyPrice: null,
 		skipped: { skipped: 0, total: 1 },
+		reading: { newest: {}, skipped: 0, total: 1 },
 	};
 }
 
@@ -2052,8 +2104,11 @@ describe("App: hiding outlier days on the Efficiency chart", () => {
 			skipped: 0,
 			total: 1,
 		};
-		const load = vi.fn(async (window: WindowSelection, source: string | null) =>
-			outlierPayload(window, source, generation === 1 ? 200_000 : 250_000),
+		const load = vi.fn(
+			async (window: WindowSelection, source: string | null) => ({
+				...outlierPayload(window, source, generation === 1 ? 200_000 : 250_000),
+				reading: { ...version },
+			}),
 		);
 		render(
 			<App
@@ -2076,6 +2131,443 @@ describe("App: hiding outlier days on the Efficiency chart", () => {
 		expect(
 			(await toggle("Show 1 outlier day")).getAttribute("aria-pressed"),
 		).toBe("true");
+	});
+});
+
+// By Model's Rank by and the Distribution measure are kept in the address (myusage-gow.73), beside
+// the window and the source. Body swaps the dashboard for a loading skeleton at every window or
+// source pick, which unmounts both sections, so a choice held in the sections would go back to Cost.
+describe("App: the By Model rank and the Distribution measure", () => {
+	/** Two models the two measures rank oppositely: alpha leads on cost, beta on tokens. */
+	function twoModels(
+		window: WindowSelection,
+		source: string | null,
+	): UsagePayload {
+		const base = payloadForSource(window, source);
+		const [first] = base.days as [DayBucket];
+		const model = (name: string, cost: number, tokens: number) => ({
+			provider: "p",
+			model: name,
+			notionalCost: cost,
+			tokens,
+			unpricedTokens: 0,
+			responses: 1,
+		});
+		return {
+			...base,
+			days: [
+				{
+					...first,
+					byModel: {
+						"p/alpha": model("alpha", 9, 100),
+						"p/beta": model("beta", 1, 300),
+					},
+					notionalCost: 10,
+					tokens: 400,
+				},
+			],
+		};
+	}
+	const load = async (window: WindowSelection, source: string | null) =>
+		twoModels(window, source);
+
+	const inGroup = (group: string, name: string) =>
+		within(screen.getByRole("group", { name })).getByRole("button", {
+			name: group,
+		});
+	const rankPressed = (name: string) =>
+		inGroup(name, "Rank by").getAttribute("aria-pressed");
+	const distPressed = (name: string) =>
+		inGroup(name, "Distribution measure").getAttribute("aria-pressed");
+	/** The By Model table's models, top row first. */
+	const ranked = () =>
+		within(
+			within(screen.getByRole("region", { name: "By model" })).getAllByRole(
+				"table",
+			)[0] as HTMLElement,
+		)
+			.getAllByRole("row")
+			.slice(1)
+			.map((r) => /^[a-z]+/.exec(r.textContent ?? "")?.[0]);
+	const ready = () => screen.findByRole("region", { name: "By model" });
+
+	it("starts on the rank and measure the URL names, so a reload keeps them", async () => {
+		window.history.replaceState(
+			null,
+			"",
+			"/?window=7d&rank=tokens&dist=tokens",
+		);
+		render(<App loadDay={neverLoadDay} save={noSave} load={load} />);
+		await ready();
+		expect(rankPressed("Tokens")).toBe("true");
+		expect(rankPressed("Cost")).toBe("false");
+		expect(distPressed("Tokens")).toBe("true");
+		expect(distPressed("Cost")).toBe("false");
+		expect(ranked()).toEqual(["beta", "alpha"]);
+	});
+
+	it("keeps Rank by Tokens when the 7 days window is picked: still ranked by tokens once it has loaded, and both parameters in the address", async () => {
+		render(<App loadDay={neverLoadDay} save={noSave} load={load} />);
+		await ready();
+		expect(ranked()).toEqual(["alpha", "beta"]);
+		fireEvent.click(inGroup("Tokens", "Rank by"));
+		expect(ranked()).toEqual(["beta", "alpha"]);
+		fireEvent.click(screen.getByRole("button", { name: "7 days" }));
+		expect(await screen.findByLabelText("Loading usage")).toBeTruthy();
+		await ready();
+		expect(rankPressed("Tokens")).toBe("true");
+		expect(ranked()).toEqual(["beta", "alpha"]);
+		expect(window.location.search).toContain("rank=tokens");
+		expect(window.location.search).toContain("window=7d");
+	});
+
+	it("keeps the Distribution measure when a window or a source is picked", async () => {
+		render(<App loadDay={neverLoadDay} save={noSave} load={load} />);
+		await ready();
+		fireEvent.click(inGroup("Tokens", "Distribution measure"));
+		fireEvent.click(screen.getByRole("button", { name: "90 days" }));
+		await ready();
+		expect(distPressed("Tokens")).toBe("true");
+		expect(rankPressed("Cost")).toBe("true");
+		fireEvent.click(await screen.findByRole("button", { name: "Claude Code" }));
+		await ready();
+		expect(distPressed("Tokens")).toBe("true");
+		expect(new URLSearchParams(window.location.search).get("dist")).toBe(
+			"tokens",
+		);
+		expect(new URLSearchParams(window.location.search).get("source")).toBe(
+			"claude",
+		);
+	});
+
+	it("keeps the rank when a source is picked", async () => {
+		render(<App loadDay={neverLoadDay} save={noSave} load={load} />);
+		await ready();
+		fireEvent.click(inGroup("Responses", "Rank by"));
+		fireEvent.click(await screen.findByRole("button", { name: "Codex" }));
+		await ready();
+		expect(rankPressed("Responses")).toBe("true");
+		expect(window.location.search).toContain("rank=responses");
+		expect(window.location.search).toContain("source=codex");
+	});
+
+	it("a toggle replaces the history entry, so a window pick then Back returns to the entry that holds the rank", async () => {
+		render(<App loadDay={neverLoadDay} save={noSave} load={load} />);
+		await ready();
+		const entries = window.history.length;
+		fireEvent.click(inGroup("Tokens", "Rank by"));
+		fireEvent.click(inGroup("Tokens", "Distribution measure"));
+		expect(window.history.length).toBe(entries);
+		fireEvent.click(screen.getByRole("button", { name: "7 days" }));
+		await ready();
+		expect(window.history.length).toBe(entries + 1);
+		await act(async () => {
+			window.history.back();
+		});
+		await waitFor(() => expect(pressed("30 days")).toBe("true"));
+		await ready();
+		expect(rankPressed("Tokens")).toBe("true");
+		expect(distPressed("Tokens")).toBe("true");
+		expect(window.location.search).toBe("?rank=tokens&dist=tokens");
+		await act(async () => {
+			window.history.forward();
+		});
+		await waitFor(() => expect(pressed("7 days")).toBe("true"));
+		await ready();
+		expect(rankPressed("Tokens")).toBe("true");
+		expect(window.location.search).toBe("?rank=tokens&dist=tokens&window=7d");
+	});
+
+	it("keeps both choices through a live refresh, whose new payload arrives ranked by the choice", async () => {
+		const fake = fakePollEnv();
+		let generation = 1;
+		let version: UsageVersion = {
+			newest: { claude: "t1" },
+			skipped: 0,
+			total: 1,
+		};
+		// The refreshed payload holds a third model: the most tokens, the least cost.
+		const refreshing = async (
+			window: WindowSelection,
+			source: string | null,
+		) => {
+			const base = twoModels(window, source);
+			if (generation === 1) return base;
+			const [first] = base.days as [DayBucket];
+			return {
+				...base,
+				days: [
+					{
+						...first,
+						byModel: {
+							...first.byModel,
+							"p/gamma": {
+								provider: "p",
+								model: "gamma",
+								notionalCost: 0.5,
+								tokens: 900,
+								unpricedTokens: 0,
+								responses: 1,
+							},
+						},
+					},
+				],
+			};
+		};
+		render(
+			<App
+				loadDay={neverLoadDay}
+				save={noSave}
+				load={refreshing}
+				live={{ loadVersion: async () => ({ ...version }), env: fake.env }}
+			/>,
+		);
+		await ready();
+		fireEvent.click(inGroup("Tokens", "Rank by"));
+		fireEvent.click(inGroup("Tokens", "Distribution measure"));
+		expect(ranked()).toEqual(["beta", "alpha"]);
+		await act(async () => {});
+		generation = 2;
+		version = { newest: { claude: "t2" }, skipped: 0, total: 1 };
+		await act(async () => {
+			fake.tick();
+		});
+		await waitFor(() => expect(ranked()).toEqual(["gamma", "beta", "alpha"]));
+		expect(rankPressed("Tokens")).toBe("true");
+		expect(distPressed("Tokens")).toBe("true");
+	});
+});
+
+// Each table's sort is kept in the address (myusage-gow.74), as `projects`, `sessions`, `skills`
+// and `latency` with `<column>.<asc|desc>`. Body swaps the dashboard for a loading skeleton at every
+// window or source pick, which unmounts the tables, so a sort held in them would go back to the
+// default order.
+describe("App: the tables' sorts", () => {
+	/** Three models and two sessions that the default order and the p95 or Tokens order rank apart. */
+	function tables(
+		window: WindowSelection,
+		source: string | null,
+	): UsagePayload {
+		const base = payloadForSource(window, source);
+		const model = (name: string, responses: number, p95: number) => ({
+			provider: "p",
+			model: name,
+			responses,
+			p50: 500,
+			p95,
+			p99: p95,
+		});
+		const [first] = PAYLOAD.sessions as [SessionTotals];
+		return {
+			...base,
+			latency: {
+				...PAYLOAD.latency,
+				byModel: [
+					model("alpha", 5, 3_800),
+					model("beta", 2, 9_000),
+					model("gamma", 1, 1_000),
+				],
+			},
+			sessions: [
+				first,
+				{
+					...first,
+					sessionId: "ses_other",
+					project: "/home/me/code/lib",
+					tokens: 900,
+					notionalCost: 0.5,
+				},
+			],
+		};
+	}
+	const load = async (window: WindowSelection, source: string | null) =>
+		tables(window, source);
+
+	const latencyTable = async () =>
+		within(
+			await screen.findByRole("table", { name: "Response latency by model" }),
+		);
+	const latencyP95 = async () =>
+		(await latencyTable()).getByRole("columnheader", { name: "p95" });
+	const latencyModels = async () =>
+		(await latencyTable())
+			.getAllByRole("row")
+			.slice(1)
+			.map((r) => /alpha|beta|gamma|delta/.exec(r.textContent ?? "")?.[0]);
+	const sessionsRegion = async () =>
+		within(await screen.findByRole("region", { name: "Sessions" }));
+	const sessionProjects = async () =>
+		(await sessionsRegion())
+			.getAllByRole("row")
+			.slice(1)
+			.map((r) => /code\/(app|lib)/.exec(r.textContent ?? "")?.[1]);
+	const sessionTokens = async () =>
+		(await sessionsRegion()).getByRole("columnheader", { name: "Tokens" });
+	const search = () => new URLSearchParams(window.location.search);
+
+	it("keeps the Response latency sort by p95 when the 7 days window is picked: the header is sorted, the rows are in order, and both parameters are in the address", async () => {
+		render(<App loadDay={neverLoadDay} save={noSave} load={load} />);
+		expect(await latencyModels()).toEqual(["alpha", "beta", "gamma"]);
+		fireEvent.click(
+			within(await latencyP95()).getByRole("button", { name: "p95" }),
+		);
+		expect((await latencyP95()).getAttribute("aria-sort")).toBe("descending");
+		expect(await latencyModels()).toEqual(["beta", "alpha", "gamma"]);
+		fireEvent.click(screen.getByRole("button", { name: "7 days" }));
+		expect(await screen.findByLabelText("Loading usage")).toBeTruthy();
+		expect((await latencyP95()).getAttribute("aria-sort")).toBe("descending");
+		expect(await latencyModels()).toEqual(["beta", "alpha", "gamma"]);
+		expect(search().get("latency")).toBe("p95.desc");
+		expect(search().get("window")).toBe("7d");
+	});
+
+	it("keeps the sort when a source is picked", async () => {
+		render(<App loadDay={neverLoadDay} save={noSave} load={load} />);
+		fireEvent.click(
+			within(await sessionTokens()).getByRole("button", { name: "Tokens" }),
+		);
+		fireEvent.click(await screen.findByRole("button", { name: "Codex" }));
+		expect((await sessionTokens()).getAttribute("aria-sort")).toBe(
+			"descending",
+		);
+		expect(await sessionProjects()).toEqual(["lib", "app"]);
+		expect(search().get("sessions")).toBe("tokens.desc");
+		expect(search().get("source")).toBe("codex");
+	});
+
+	it("keeps two tables' sorts at once", async () => {
+		render(<App loadDay={neverLoadDay} save={noSave} load={load} />);
+		fireEvent.click(
+			within(await sessionTokens()).getByRole("button", { name: "Tokens" }),
+		);
+		fireEvent.click(
+			within(await latencyP95()).getByRole("button", { name: "p95" }),
+		);
+		expect(search().get("sessions")).toBe("tokens.desc");
+		expect(search().get("latency")).toBe("p95.desc");
+		fireEvent.click(screen.getByRole("button", { name: "90 days" }));
+		expect((await sessionTokens()).getAttribute("aria-sort")).toBe(
+			"descending",
+		);
+		expect((await latencyP95()).getAttribute("aria-sort")).toBe("descending");
+		expect(await sessionProjects()).toEqual(["lib", "app"]);
+		expect(await latencyModels()).toEqual(["beta", "alpha", "gamma"]);
+		expect(search().get("sessions")).toBe("tokens.desc");
+		expect(search().get("latency")).toBe("p95.desc");
+		expect(search().get("window")).toBe("90d");
+	});
+
+	it("opens on the sort the address names, so a reload keeps it", async () => {
+		window.history.replaceState(
+			null,
+			"",
+			"/?latency=p95.asc&sessions=tokens.desc",
+		);
+		render(<App loadDay={neverLoadDay} save={noSave} load={load} />);
+		expect(await latencyModels()).toEqual(["gamma", "alpha", "beta"]);
+		expect((await latencyP95()).getAttribute("aria-sort")).toBe("ascending");
+		expect(await sessionProjects()).toEqual(["lib", "app"]);
+	});
+
+	it("a press replaces the history entry, so a window pick then Back returns to the entry that holds the sort", async () => {
+		render(<App loadDay={neverLoadDay} save={noSave} load={load} />);
+		await sessionsRegion();
+		const entries = window.history.length;
+		fireEvent.click(
+			within(await sessionTokens()).getByRole("button", { name: "Tokens" }),
+		);
+		expect(window.history.length).toBe(entries);
+		fireEvent.click(screen.getByRole("button", { name: "7 days" }));
+		await sessionsRegion();
+		expect(window.history.length).toBe(entries + 1);
+		await act(async () => {
+			window.history.back();
+		});
+		await waitFor(() => expect(pressed("30 days")).toBe("true"));
+		expect((await sessionTokens()).getAttribute("aria-sort")).toBe(
+			"descending",
+		);
+		expect(window.location.search).toBe("?sessions=tokens.desc");
+		await act(async () => {
+			window.history.forward();
+		});
+		await waitFor(() => expect(pressed("7 days")).toBe("true"));
+		expect((await sessionTokens()).getAttribute("aria-sort")).toBe(
+			"descending",
+		);
+		expect(window.location.search).toBe("?sessions=tokens.desc&window=7d");
+	});
+
+	it("keeps the sort through a live refresh, whose new payload arrives in the sorted order", async () => {
+		const fake = fakePollEnv();
+		let generation = 1;
+		let version: UsageVersion = {
+			newest: { claude: "t1" },
+			skipped: 0,
+			total: 1,
+		};
+		// The refreshed payload holds a fourth model, slower than any other.
+		const refreshing = async (
+			window: WindowSelection,
+			source: string | null,
+		) => {
+			const base = tables(window, source);
+			if (generation === 1) return base;
+			return {
+				...base,
+				latency: {
+					...base.latency,
+					byModel: [
+						...base.latency.byModel,
+						{
+							provider: "p",
+							model: "delta",
+							responses: 1,
+							p50: 500,
+							p95: 20_000,
+							p99: 20_000,
+						},
+					],
+				},
+			};
+		};
+		render(
+			<App
+				loadDay={neverLoadDay}
+				save={noSave}
+				load={refreshing}
+				live={{ loadVersion: async () => ({ ...version }), env: fake.env }}
+			/>,
+		);
+		fireEvent.click(
+			within(await latencyP95()).getByRole("button", { name: "p95" }),
+		);
+		expect(await latencyModels()).toEqual(["beta", "alpha", "gamma"]);
+		await act(async () => {});
+		generation = 2;
+		version = { newest: { claude: "t2" }, skipped: 0, total: 1 };
+		await act(async () => {
+			fake.tick();
+		});
+		await waitFor(async () =>
+			expect(await latencyModels()).toEqual([
+				"delta",
+				"beta",
+				"alpha",
+				"gamma",
+			]),
+		);
+		expect((await latencyP95()).getAttribute("aria-sort")).toBe("descending");
+	});
+
+	it("reads a column it does not know as the default order, with no header sorted, and does not throw", async () => {
+		window.history.replaceState(null, "", "/?sessions=bogus.up");
+		render(<App loadDay={neverLoadDay} save={noSave} load={load} />);
+		expect(await sessionProjects()).toEqual(["app", "lib"]);
+		for (const cell of (await sessionsRegion()).getAllByRole("columnheader")) {
+			expect(cell.getAttribute("aria-sort")).toBeNull();
+		}
+		expect(window.location.search).toBe("?sessions=bogus.up");
 	});
 });
 
@@ -2175,6 +2667,7 @@ describe("App: the source filter", () => {
 						reasoning: 0,
 						cost: 0.5,
 						tools: null,
+						stopReason: null,
 						responseMs: null,
 					},
 				],
@@ -2205,6 +2698,7 @@ describe("App: the source filter", () => {
 					reasoning: 0,
 					cost: 0.5,
 					tools: null,
+					stopReason: null,
 					responseMs: null,
 				},
 			],

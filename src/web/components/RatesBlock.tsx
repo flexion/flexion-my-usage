@@ -2,10 +2,10 @@
 // in USD per million tokens and one line on where they came from, so a person can check a cost by
 // hand. The rate cards are the data route's, as of the page's last load of its numbers; an edited
 // overrides file shows after the page is reloaded.
-import type { CSSProperties, ReactNode } from "react";
+import { type CSSProperties, Fragment, type ReactNode } from "react";
 import { overrideKeyText } from "../../price-overrides-starter";
 import type { RateCard, RatesPerMillion } from "../../usage-payload";
-import { formatRate } from "../lib/formatters";
+import { formatInt, formatRate } from "../lib/formatters";
 import type { ModelRow } from "../lib/modelStacks";
 
 const NOTE: CSSProperties = {
@@ -33,13 +33,21 @@ const TD: CSSProperties = {
 const NONE = "none";
 const BILLED_AS_OUTPUT = "billed as output";
 
-function rateRows(rates: RatesPerMillion): [string, string][] {
+function rateRows(rates: Omit<RatesPerMillion, "tiers">): [string, string][] {
 	const shown = (rate: number | null, none: string) =>
 		rate === null ? none : formatRate(rate);
 	return [
 		["Input", formatRate(rates.input)],
 		["Cache read", shown(rates.cacheRead, NONE)],
 		["Cache write", shown(rates.cacheWrite, NONE)],
+		...(rates.cacheWrite1h === undefined
+			? []
+			: [
+					["Cache write (1 hour)", formatRate(rates.cacheWrite1h)] as [
+						string,
+						string,
+					],
+				]),
 		["Output", formatRate(rates.output)],
 		["Reasoning", shown(rates.reasoning, BILLED_AS_OUTPUT)],
 	];
@@ -71,15 +79,16 @@ function sourceOf(card: RateCard): ReactNode {
 }
 
 function RateTable({
-	label,
+	name,
 	rates,
 }: {
-	label: string;
-	rates: RatesPerMillion;
+	/** The table's accessible name, up to the units. */
+	name: string;
+	rates: Omit<RatesPerMillion, "tiers">;
 }) {
 	return (
 		<table
-			aria-label={`Rates for ${label}, USD per million tokens`}
+			aria-label={`${name}, USD per million tokens`}
 			style={{ borderCollapse: "collapse" }}
 		>
 			<thead>
@@ -139,7 +148,20 @@ function ModelRates({
 				</p>
 			) : (
 				<>
-					<RateTable label={label} rates={rates} />
+					<RateTable name={`Rates for ${label}`} rates={rates} />
+					{rates.tiers?.map((tier) => (
+						<Fragment key={tier.threshold}>
+							<p style={NOTE}>
+								A response whose input, cache read and cache write tokens add up
+								to more than {formatInt(tier.threshold)} is priced, all of its
+								tokens, at:
+							</p>
+							<RateTable
+								name={`Rates above ${formatInt(tier.threshold)} tokens for ${label}`}
+								rates={tier}
+							/>
+						</Fragment>
+					))}
 					{rates.cacheRead === null && (
 						<p style={NOTE}>
 							No cache read rate: responses with cache read tokens are unpriced.

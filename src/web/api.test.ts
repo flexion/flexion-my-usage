@@ -45,6 +45,7 @@ const PAYLOAD: UsagePayload = {
 	sources: [],
 	planMonthlyPrice: null,
 	skipped: { skipped: 0, total: 1 },
+	reading: { newest: {}, skipped: 0, total: 1 },
 };
 
 describe("loadUsage", () => {

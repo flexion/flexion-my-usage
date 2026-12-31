@@ -50,11 +50,17 @@ export const OTHER_COLOR = "#64748b";
 export const P90_COLOR = "#f59e0b";
 
 /**
- * The Daily chart's previous-period average line and its label: light slate, 4.5:1 or better on the
- * card surfaces only. The label hangs over the bars at the chart's right edge, where it is weaker
- * (the bars are the ground it sits on there), so the text alternative also states the figure.
+ * The Daily chart's previous-period average line, drawn dashed, and the Distribution histogram's
+ * Mean mark and label: light slate, 4.5:1 or better on the card surfaces (the label's text needs
+ * it; the line's 3:1 is cleared by the same margin).
  */
 export const REFERENCE_COLOR = "#cbd5e1";
+
+/**
+ * The Daily chart's line for this window's own average, drawn solid beside the dashed
+ * REFERENCE_COLOR one: a sky blue, 3:1 or better on the card surfaces as a graphic must be.
+ */
+export const THIS_PERIOD_COLOR = "#7dd3fc";
 
 /** Text on an accent fill: the selected toggle option and the Download button. */
 export const ON_ACCENT = "#ffffff";

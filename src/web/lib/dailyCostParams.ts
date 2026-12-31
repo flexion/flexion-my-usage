@@ -1,10 +1,11 @@
 // What the Daily Cost card keeps in the page URL's query string, beside the window and the source
 // (see useUrlParam): its stack, chart shape and measure, and the day whose detail is open. Plain
-// strings in and out, no React: each reader answers the default for a parameter that is missing
+// strings in and out, no React (the reading and writing is urlChoice's): each reader answers the default for a parameter that is missing
 // or not one the card knows (an edited link), and each writer drops the parameter for the default
 // so the bare address stays bare, and leaves every other parameter as it was.
 import { isDay } from "../../usage-window";
 import type { Metric } from "./chartMeasure";
+import { choiceFromSearch, withParam } from "./urlChoice";
 
 export type StackBy = "none" | "model" | "source";
 export type ChartShape = "bars" | "pie";
@@ -16,29 +17,6 @@ const METRICS: readonly Metric[] = ["cost", "tokens"];
 const DEFAULT_STACK: StackBy = "model";
 const DEFAULT_SHAPE: ChartShape = "bars";
 const DEFAULT_METRIC: Metric = "cost";
-
-function choiceFromSearch<T extends string>(
-	search: string,
-	param: string,
-	allowed: readonly T[],
-	fallback: T,
-): T {
-	const value = new URLSearchParams(search).get(param);
-	return allowed.find((choice) => choice === value) ?? fallback;
-}
-
-/** `search` with `param` set to `value`, or without it when `value` is null. */
-function withParam(
-	search: string,
-	param: string,
-	value: string | null,
-): string {
-	const params = new URLSearchParams(search);
-	if (value === null) params.delete(param);
-	else params.set(param, value);
-	const next = params.toString();
-	return next === "" ? "" : `?${next}`;
-}
 
 export function stackFromSearch(search: string): StackBy {
 	return choiceFromSearch(search, "stack", STACKS, DEFAULT_STACK);

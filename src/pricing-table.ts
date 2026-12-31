@@ -54,8 +54,26 @@ export interface ModelRates {
 	cacheRead?: number;
 	/** `cache_creation_input_token_cost`, when published. */
 	cacheWrite?: number;
+	/** `cache_creation_input_token_cost_above_1hr`, the 1-hour cache-write rate, when published. */
+	cacheWrite1h?: number;
 	/** `output_cost_per_reasoning_token`, when billed separately. */
 	reasoning?: number;
+	/** The long-context tiers, smallest threshold first; absent when the entry has none. */
+	tiers?: RateTier[];
+}
+
+/**
+ * The rates a response is priced at when its input side (input, cache-read and cache-write tokens)
+ * is above `threshold`, read from the entry's `*_above_<N>k_tokens` keys (threshold N x 1000). Each
+ * rate is present only when the entry gave it; one it lacks is the base rate.
+ */
+export interface RateTier {
+	threshold: number;
+	input?: number;
+	output?: number;
+	cacheRead?: number;
+	cacheWrite?: number;
+	cacheWrite1h?: number;
 }
 
 /** Table key (LiteLLM model id, optionally provider-prefixed) to its rates. */
@@ -138,6 +156,48 @@ function optionalRate(value: unknown): number | undefined | null {
 	return isRate(value) ? value : null;
 }
 
+/** The base keys that have a tier, by the tier field each fills. */
+const TIER_FIELDS: ReadonlyMap<string, keyof Omit<RateTier, "threshold">> =
+	new Map([
+		["input_cost_per_token", "input"],
+		["output_cost_per_token", "output"],
+		["cache_read_input_token_cost", "cacheRead"],
+		["cache_creation_input_token_cost", "cacheWrite"],
+		["cache_creation_input_token_cost_above_1hr", "cacheWrite1h"],
+	]);
+
+/** A tier key: a base key, then `_above_<N>k_tokens`. */
+const TIER_KEY = /^(.+)_above_([1-9]\d*)k_tokens$/;
+
+/**
+ * The entry's tiers, smallest threshold first, each with its fields in TIER_FIELDS order so two
+ * entries with the same rates compare equal whatever order their keys were written in; null when
+ * one of their rates is invalid.
+ */
+function parseTiers(entry: Record<string, unknown>): RateTier[] | null {
+	const byThreshold = new Map<number, Map<string, number>>();
+	for (const [key, rate] of Object.entries(entry)) {
+		const match = TIER_KEY.exec(key);
+		const field = match && TIER_FIELDS.get(match[1] as string);
+		if (!match || !field) continue;
+		if (!isRate(rate)) return null;
+		const threshold = Number(match[2]) * 1000;
+		const fields = byThreshold.get(threshold) ?? new Map<string, number>();
+		fields.set(field, rate);
+		byThreshold.set(threshold, fields);
+	}
+	return [...byThreshold]
+		.sort(([a], [b]) => a - b)
+		.map(([threshold, fields]) => {
+			const tier: RateTier = { threshold };
+			for (const field of TIER_FIELDS.values()) {
+				const rate = fields.get(field);
+				if (rate !== undefined) tier[field] = rate;
+			}
+			return tier;
+		});
+}
+
 function parseEntry(value: unknown): ModelRates | undefined {
 	if (!isRecord(value)) return undefined;
 	const provider = value.litellm_provider;
@@ -148,14 +208,26 @@ function parseEntry(value: unknown): ModelRates | undefined {
 	}
 	const cacheRead = optionalRate(value.cache_read_input_token_cost);
 	const cacheWrite = optionalRate(value.cache_creation_input_token_cost);
+	const cacheWrite1h = optionalRate(
+		value.cache_creation_input_token_cost_above_1hr,
+	);
 	const reasoning = optionalRate(value.output_cost_per_reasoning_token);
-	if (cacheRead === null || cacheWrite === null || reasoning === null) {
+	const tiers = parseTiers(value);
+	if (
+		tiers === null ||
+		cacheRead === null ||
+		cacheWrite === null ||
+		cacheWrite1h === null ||
+		reasoning === null
+	) {
 		return undefined;
 	}
 	const rates: ModelRates = { provider, input, output };
 	if (cacheRead !== undefined) rates.cacheRead = cacheRead;
 	if (cacheWrite !== undefined) rates.cacheWrite = cacheWrite;
+	if (cacheWrite1h !== undefined) rates.cacheWrite1h = cacheWrite1h;
 	if (reasoning !== undefined) rates.reasoning = reasoning;
+	if (tiers.length > 0) rates.tiers = tiers;
 	return rates;
 }
 

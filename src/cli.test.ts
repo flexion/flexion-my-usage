@@ -2955,10 +2955,8 @@ describe("runCli: one day's responses", () => {
 	});
 });
 
-// A look reads a session file again only when its size or modification time moved, or when its
-// last read failed (myusage-gow.62): the page polls every minute, and re-reading every session
-// file each time took over a minute on a machine with 23,000 of them. `stat` is the fake disk's
-// answer; `read` records which files were actually read.
+// The first scan of a large tree can take minutes, so it says so once on stderr (myusage-gow.90);
+// stdout stays exactly what a script reading the Serving line expects.
 describe("runCli: a line while a large first scan runs (myusage-gow.90)", () => {
 	const handlesOf = (n: number): SourceHandle[] =>
 		Array.from({ length: n }, (_, i) => ({
@@ -2976,10 +2974,12 @@ describe("runCli: a line while a large first scan runs (myusage-gow.90)", () => 
 			open = resolve;
 		});
 		let readsStarted = 0;
+		let stderrAtFirstRead: string | undefined;
 		const r = record({
 			discover: async () => handles,
 			read: async (handle) => {
 				readsStarted++;
+				stderrAtFirstRead ??= r.stderr;
 				await gate;
 				return [{ ...row(handle.path, 1), source: "claude" }];
 			},
@@ -2990,6 +2990,7 @@ describe("runCli: a line while a large first scan runs (myusage-gow.90)", () => 
 
 		// The reads have begun and none can finish: the line was written after discovery, before they ended.
 		expect(readsStarted).toBeGreaterThan(0);
+		expect(stderrAtFirstRead).toBe("my-usage: reading 501 usage files...\n");
 		expect(r.stderr).toBe("my-usage: reading 501 usage files...\n");
 		expect(r.stdout).toBe("");
 
@@ -3048,28 +3049,51 @@ describe("runCli: a line while a large first scan runs (myusage-gow.90)", () => 
 
 	it("prints no such line for a look started by the version route, even above 500 files", async () => {
 		let found = handlesOf(2);
+		let discovers = 0;
+		const readPaths = new Set<string>();
 		const r = record({
-			discover: async () => found,
-			read: async (handle) => [{ ...row(handle.path, 1), source: "claude" }],
+			discover: async () => {
+				discovers++;
+				return found;
+			},
+			read: async (handle) => {
+				readPaths.add(handle.path);
+				return [{ ...row(handle.path, 1), source: "claude" }];
+			},
 		});
-		await runCli([], r.deps);
+		expect(await runCli([], r.deps)).toBe(EXIT_OK);
 		expect(r.stderr).toBe("");
+		expect(discovers).toBe(1);
 
 		found = handlesOf(700);
 		await r.served?.site.version();
 
+		// The later look really saw all 700 files, and still said nothing.
+		expect(discovers).toBe(2);
+		expect(readPaths.size).toBe(700);
 		expect(r.stderr).toBe("");
 	});
 
 	it("says it once in a run: a later look after a large first one adds nothing", async () => {
+		let discovers = 0;
+		const readPaths = new Set<string>();
 		const r = record({
-			discover: async () => handlesOf(501),
-			read: async (handle) => [{ ...row(handle.path, 1), source: "claude" }],
+			discover: async () => {
+				discovers++;
+				return handlesOf(discovers === 1 ? 501 : 700);
+			},
+			read: async (handle) => {
+				readPaths.add(handle.path);
+				return [{ ...row(handle.path, 1), source: "claude" }];
+			},
 		});
-		await runCli([], r.deps);
+		expect(await runCli([], r.deps)).toBe(EXIT_OK);
+		expect(r.stderr).toBe("my-usage: reading 501 usage files...\n");
 		await r.served?.site.version();
 		await r.served?.site.version();
 
+		expect(discovers).toBe(3);
+		expect(readPaths.size).toBe(700);
 		expect(r.stderr).toBe("my-usage: reading 501 usage files...\n");
 	});
 });

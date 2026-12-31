@@ -1258,23 +1258,19 @@ describe("claudeSource.read: stop reason", () => {
 		).toEqual([["a", "max_tokens"]]);
 	});
 
-	it("reads nothing else new from the line: the row has the reason and no other new field", async () => {
+	it("takes the reason from the latest line that has a usable one", async () => {
+		expect(
+			await stopsOf([
+				assistantLine({ id: "a", stopReason: "tool_use" }),
+				assistantLine({ id: "a", stopReason: "end_turn" }),
+			]),
+		).toEqual([["a", "end_turn"]]);
+	});
+
+	it("reads nothing else new from the line: the row is the same with the reason added", async () => {
+		const [without] = await readLines([assistantLine({ stopReason: null })]);
 		const [row] = await readLines([assistantLine({ stopReason: "end_turn" })]);
-		expect(Object.keys(row ?? {}).sort()).toEqual(
-			[
-				"messageId",
-				"model",
-				"provider",
-				"reasoningUnreported",
-				"sessionId",
-				"skillsReported",
-				"source",
-				"stopReason",
-				"timestamp",
-				"toolsReported",
-				"tokens",
-			].sort(),
-		);
+		expect(row).toEqual({ ...without, stopReason: "end_turn" });
 	});
 
 	it("keeps, of two copies of a response in two transcripts, the reason of the copy de-duplication keeps", async () => {

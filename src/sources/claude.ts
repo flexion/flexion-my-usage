@@ -176,7 +176,8 @@ function parseRow(
 	) {
 		return undefined;
 	}
-	// The folder the line was written in: a path, the only thing read from the line beside usage.
+	// The folder the line was written in: a path. Tools, skills and the stop reason are read from the
+	// line elsewhere (in read); this is the only other thing parseRow takes beside usage.
 	const cwd = text(record.cwd);
 	return {
 		source: SOURCE,

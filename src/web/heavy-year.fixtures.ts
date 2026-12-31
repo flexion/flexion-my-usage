@@ -152,7 +152,7 @@ function buildDays(): {
 					cacheWrite,
 					reasoning,
 					notionalCost: modelCost,
-					unpricedTokens: 0,
+					unpricedTokens: unpriced ? modelTokens : 0,
 				});
 			}
 			bySource[source.name] = totals;

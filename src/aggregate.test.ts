@@ -2143,7 +2143,12 @@ describe("aggregateBreakdown", () => {
 
 	it("keeps each line's unpriced tokens to its own model and day, and 0 where every response was priced", () => {
 		const out = breakdown([
-			pricedRow({ model: "known", tokens: { input: 10 }, notionalCost: 1 }),
+			pricedRow({
+				model: "known",
+				unpriced: false,
+				tokens: { input: 10 },
+				notionalCost: 0,
+			}),
 			pricedRow({
 				model: "unknown",
 				unpriced: true,

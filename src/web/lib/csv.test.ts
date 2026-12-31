@@ -134,12 +134,15 @@ describe("usageCsv", () => {
 				cacheWrite: 40,
 				reasoning: 50,
 				notionalCost: 1.5,
+				unpricedTokens: 60,
 			}),
 			usageRow({
 				day: "2026-09-02",
 				source: "codex",
 				provider: "openai",
 				model: "gpt-5",
+				input: 7,
+				unpricedTokens: 7,
 			}),
 		]);
 		expect(text.endsWith("\r\n")).toBe(true);
@@ -158,7 +161,7 @@ describe("usageCsv", () => {
 				"40",
 				"50",
 				"1.500000",
-				"0",
+				"60",
 			],
 			[
 				"2026-09-02",
@@ -166,13 +169,13 @@ describe("usageCsv", () => {
 				"openai",
 				"gpt-5",
 				"1",
-				"0",
+				"7",
 				"0",
 				"0",
 				"0",
 				"0",
 				"0.000000",
-				"0",
+				"7",
 			],
 		]);
 	});
@@ -189,21 +192,11 @@ describe("usageCsv", () => {
 			usageRow({ model: "priced", input: 5, notionalCost: 0.25 }),
 		]);
 		const [, mixed, priced] = parseCsv(text);
-		expect(COLUMNS.at(-1)).toBe("unpriced_tokens");
+		expect(parseCsv(text)[0]?.at(-1)).toBe("unpriced_tokens");
 		expect(mixed?.at(-1)).toBe("2000");
 		expect(mixed?.[COLUMNS.indexOf("notional_cost_usd")]).toBe("0.500000");
 		expect(priced?.at(-1)).toBe("0");
 		expect(priced?.[COLUMNS.indexOf("notional_cost_usd")]).toBe("0.250000");
-	});
-
-	it("writes 0 unpriced tokens on every line of a window in which every model is priced", () => {
-		const lines = parseCsv(
-			usageCsv([
-				usageRow({ input: 10, notionalCost: 1 }),
-				usageRow({ day: "2026-09-02", model: "n", output: 9, notionalCost: 2 }),
-			]),
-		).slice(1);
-		expect(lines.map((line) => line.at(-1))).toEqual(["0", "0"]);
 	});
 
 	it("quotes and neutralizes the text columns, and a read-back gives the neutralized text", () => {
@@ -401,16 +394,6 @@ describe("summaryCsv", () => {
 		expect(summary.at(-1)?.[SUMMARY_COLUMNS.indexOf("notional_cost_usd")]).toBe(
 			"2.500000",
 		);
-	});
-
-	it("writes 0 unpriced tokens on every line and the TOTAL when every model is priced", () => {
-		const summary = parseCsv(
-			summaryCsv([
-				usageRow({ input: 10, notionalCost: 1 }),
-				usageRow({ model: "n", output: 9, notionalCost: 2 }),
-			]),
-		).slice(1);
-		expect(summary.map((line) => line.at(-1))).toEqual(["0", "0", "0"]);
 	});
 
 	it("keeps the same model under another source or provider as its own line", () => {

@@ -89,6 +89,66 @@ describe("sessionButtonNames", () => {
 		);
 	});
 
+	it("lengthens the id past 8 characters when two ids share their first 8", () => {
+		// Time-ordered ids (Codex's UUIDv7, opencode's) share their leading characters.
+		const a = claude({ sessionId: "aaaa1111-0001-7000-x" });
+		const b = claude({ sessionId: "aaaa1111-0002-7000-x" });
+		const names = sessionButtonNames([a, b]);
+		expect(nameOf(names, a)).toBe(
+			"2026-03-04 09:15, Claude Code, code/app, aaaa1111-0001, show session details",
+		);
+		expect(nameOf(names, b)).toBe(
+			"2026-03-04 09:15, Claude Code, code/app, aaaa1111-0002, show session details",
+		);
+		expect(nameOf(names, a)).not.toBe(nameOf(names, b));
+	});
+
+	it("gives a group of three the one length that parts them all, and no more", () => {
+		const a = claude({ sessionId: "aaaa1111-0001-7000-x" });
+		const b = claude({ sessionId: "aaaa1111-0002-7000-x" });
+		const c = claude({ sessionId: "cccc3333-0001-7000-x" });
+		const names = sessionButtonNames([a, b, c]);
+		expect(nameOf(names, a)).toContain(", aaaa1111-0001, ");
+		expect(nameOf(names, b)).toContain(", aaaa1111-0002, ");
+		expect(nameOf(names, c)).toContain(", cccc3333-0001, ");
+		expect(new Set(names.values()).size).toBe(3);
+	});
+
+	it("sizes each group of clashing rows by itself", () => {
+		const a = claude({ sessionId: "aaaa1111-0001-7000-x" });
+		const b = claude({ sessionId: "aaaa1111-0002-7000-x" });
+		const other = claude({
+			sessionId: "dddd4444-0001-7000-x",
+			project: "/x/y/z",
+		});
+		const twin = claude({
+			sessionId: "eeee5555-0001-7000-x",
+			project: "/x/y/z",
+		});
+		const names = sessionButtonNames([a, b, other, twin]);
+		expect(nameOf(names, other)).toContain(", dddd4444, ");
+		expect(nameOf(names, twin)).toContain(", eeee5555, ");
+		expect(nameOf(names, a)).toContain(", aaaa1111-0001, ");
+	});
+
+	it("tells an id that starts another apart by one more character, and uses the whole of two equal ids, without throwing", () => {
+		const short = claude({ sessionId: "abcdefgh" });
+		const long = claude({ sessionId: "abcdefghij" });
+		const names = sessionButtonNames([short, long]);
+		expect(nameOf(names, short)).not.toBe(nameOf(names, long));
+		expect(nameOf(names, short)).toContain(", abcdefgh, ");
+		expect(nameOf(names, long)).toContain(", abcdefghi, ");
+
+		const one = claude({ sessionId: "same-same-same" });
+		const same = claude({
+			sessionId: "same-same-same",
+			project: "/z/code/app",
+		});
+		const both = sessionButtonNames([one, same]);
+		expect(nameOf(both, one)).toContain(", same-same-same, ");
+		expect(nameOf(both, same)).toContain(", same-same-same, ");
+	});
+
 	it("puts an id only on the rows whose name would repeat", () => {
 		const a = claude({ sessionId: "aaaa1111-0000" });
 		const b = claude({ sessionId: "bbbb2222-0000" });

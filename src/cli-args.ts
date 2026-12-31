@@ -61,6 +61,16 @@ Options:
   --no-price-refresh  Skip the automatic refresh of a stale price cache (--refresh-prices still forces one)
   -h, --help          Show this help
   -v, --version       Print the version and exit
+
+Environment:
+  OPENCODE_DB         Read only this opencode database (a relative path starts in its data folder)
+  XDG_DATA_HOME       Move opencode's data folder from ~/.local/share
+  CLAUDE_CONFIG_DIR   Read Claude Code transcripts from here instead of ~/.claude
+  CODEX_HOME          Read Codex CLI rollouts from here instead of ~/.codex
+  XDG_CACHE_HOME      Keep the price cache under here (an absolute path) instead of ~/.cache
+  HTTPS_PROXY         Send the price fetch through this proxy
+  HTTP_PROXY          Proxy for the price fetch when HTTPS_PROXY is not set
+  NO_PROXY            Hosts that skip the proxy for the price fetch
 `;
 
 const MAX_PORT = 65535;

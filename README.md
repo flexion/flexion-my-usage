@@ -104,6 +104,16 @@ Options:
   --no-price-refresh  Skip the automatic refresh of a stale price cache (--refresh-prices still forces one)
   -h, --help          Show this help
   -v, --version       Print the version and exit
+
+Environment:
+  OPENCODE_DB         Read only this opencode database (a relative path starts in its data folder)
+  XDG_DATA_HOME       Move opencode's data folder from ~/.local/share
+  CLAUDE_CONFIG_DIR   Read Claude Code transcripts from here instead of ~/.claude
+  CODEX_HOME          Read Codex CLI rollouts from here instead of ~/.codex
+  XDG_CACHE_HOME      Keep the price cache under here (an absolute path) instead of ~/.cache
+  HTTPS_PROXY         Send the price fetch through this proxy
+  HTTP_PROXY          Proxy for the price fetch when HTTPS_PROXY is not set
+  NO_PROXY            Hosts that skip the proxy for the price fetch
 ```
 
 `--port` is for when you want a stable URL to bookmark; if that port is already taken, the command fails and says so rather than quietly picking another. `--plan 20` tells the dashboard what your subscription costs per month, in dollars and optional cents (`17.50`; at least 0.01, up to 7 digits before the point); give it once per subscription (`--plan 20 --plan 100`) and the prices are added up. A Plan Value tile then shows the window's notional cost as a multiple of that price prorated to the window (a month counts as 30 days, so the default 30-day window is one full month's price): "4.2x" means the usage would have cost 4.2 times what the plan did. Without `--plan` there is no tile. The price lives only in that run's command line; nothing is written to disk or sent anywhere. `--no-open` is for headless or SSH sessions. `--refresh-prices` is the way to pick up rates for a newly released model without deleting the cache file by hand (see [Proxies and offline machines](#proxies-and-offline-machines) for where that file lives). `--no-price-refresh` is the opposite: it suppresses the automatic refresh a stale cache would otherwise trigger, for a permanently offline machine that hand-seeds the cache - an explicit `--refresh-prices` still works even with this set, since the two answer different questions. `--version` prints the installed version (the `version` field of the package's own `package.json`) and a newline to stdout, then exits `0` without scanning, fetching prices, starting a server or opening a browser; if `--help` is given too, the help wins.

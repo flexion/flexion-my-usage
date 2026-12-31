@@ -1471,7 +1471,7 @@ describe("runCli: the pre-1.3.16 note (myusage-gow.44)", () => {
 		old.timestamp = new Date(Date.now() - 60 * 24 * 60 * 60 * 1000);
 		const r = await runWith([from("claude", "c1"), old]);
 		expect(r.stdout).toBe(
-			"my-usage: 1 responses in the last 30 days (2 scanned in total)\n" +
+			"my-usage: 1 response in the last 30 days (2 scanned in total)\n" +
 				NOTE +
 				`Serving at ${SERVER_URL} - press Ctrl+C to stop.\n`,
 		);

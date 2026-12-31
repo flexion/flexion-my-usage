@@ -610,6 +610,13 @@ export interface UsagePayload {
 	 */
 	oldestDays: Record<string, string>;
 	/**
+	 * The IANA name of the time zone of the my-usage process (myusage-gow.92), e.g. "Europe/Berlin":
+	 * the zone the days above are counted in. The page draws times in the browser's zone, so when the
+	 * two are at different offsets (a page reached through a forwarded port from another zone, a run
+	 * with TZ set) a line under the title says which zone the days follow.
+	 */
+	timeZone: string;
+	/**
 	 * The reading (the version route's answer: newest response time per source, and the skipped and
 	 * total database counts) of the look this payload was built from (myusage-gow.63). The page
 	 * keeps it as its baseline, so a later check that reads differently refetches, and usage that

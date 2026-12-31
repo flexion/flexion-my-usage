@@ -4061,14 +4061,11 @@ describe("App: how far back each source's files reach (myusage-gow.72)", () => {
 // When the two are at different offsets a line under the title says so (myusage-gow.92). The
 // browser's zone here is the test process's own, pinned through TZ.
 describe("App: the time zone the days are counted in (myusage-gow.92)", () => {
-	let ambientTz: string | undefined;
 	beforeEach(() => {
-		ambientTz = process.env.TZ;
-		process.env.TZ = "Asia/Tokyo";
+		vi.stubEnv("TZ", "Asia/Tokyo");
 	});
 	afterEach(() => {
-		if (ambientTz === undefined) delete process.env.TZ;
-		else process.env.TZ = ambientTz;
+		vi.unstubAllEnvs();
 	});
 
 	const BERLIN_NOTE =
@@ -4121,7 +4118,7 @@ describe("App: the time zone the days are counted in (myusage-gow.92)", () => {
 	});
 
 	it("compares the offsets at the page's clock: London and a zone on UTC agree in winter, not in summer time", async () => {
-		process.env.TZ = "Africa/Abidjan";
+		vi.stubEnv("TZ", "Africa/Abidjan");
 		const london = inZone("Europe/London");
 		render(
 			<App

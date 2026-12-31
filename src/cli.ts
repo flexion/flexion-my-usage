@@ -473,6 +473,8 @@ export async function runCli(
 			noPriceRefresh: options.noPriceRefresh,
 		});
 		let snapshot = snapshotOf(scan, priced);
+		// The zone the days are counted in, read once: the page names it when its own differs.
+		const { timeZone } = Intl.DateTimeFormat().resolvedOptions();
 		const startedAt = deps.now();
 		const days = aggregateDaily(
 			snapshot.table,
@@ -502,6 +504,7 @@ export async function runCli(
 				planMonthlyPrice: options.plan,
 				skipped,
 				oldestDays,
+				timeZone,
 				reading,
 			});
 		};

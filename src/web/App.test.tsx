@@ -3245,6 +3245,99 @@ describe("App: the custom date range", () => {
 		expect(window.location.search).toBe("");
 	});
 
+	it.each<[string, string, string]>([
+		["Month to date", "2026-03-01", "2026-03-15"],
+		["7 days", "2026-03-09", "2026-03-15"],
+		["Today", "2026-03-15", "2026-03-15"],
+		["Last month", "2026-02-01", "2026-02-28"],
+	])(
+		"opens on the days of %s when Custom is pressed from it",
+		async (button, from, to) => {
+			const { requested, load } = rangeLoad();
+			render(
+				<App loadDay={neverLoadDay} save={noSave} load={load} now={clock} />,
+			);
+			await screen.findByRole("region", { name: "Notional Cost" });
+			fireEvent.click(screen.getByRole("button", { name: button }));
+			await waitFor(() => expect(pressed(button)).toBe("true"));
+			await screen.findByRole("region", { name: "Notional Cost" });
+			const before = requested.length;
+			const cost = screen.getByRole("region", {
+				name: "Notional Cost",
+			}).textContent;
+			open();
+			expect((startField() as HTMLInputElement).value).toBe(from);
+			expect((endField() as HTMLInputElement).value).toBe(to);
+			// Nothing changes and nothing is asked for until Apply.
+			expect(requested.length).toBe(before);
+			expect(
+				screen.getByRole("region", { name: "Notional Cost" }).textContent,
+			).toBe(cost);
+			expect(screen.queryByRole("alert")).toBeNull();
+		},
+	);
+
+	it("opens on the default 30 days' own days when the page is showing them", async () => {
+		const { load } = rangeLoad();
+		render(
+			<App loadDay={neverLoadDay} save={noSave} load={load} now={clock} />,
+		);
+		await screen.findByRole("region", { name: "Notional Cost" });
+		open();
+		expect((startField() as HTMLInputElement).value).toBe("2026-02-14");
+		expect((endField() as HTMLInputElement).value).toBe("2026-03-15");
+	});
+
+	it("applies the prefilled days untouched as the custom range", async () => {
+		const { requested, load } = rangeLoad();
+		render(
+			<App loadDay={neverLoadDay} save={noSave} load={load} now={clock} />,
+		);
+		await screen.findByRole("region", { name: "Notional Cost" });
+		fireEvent.click(screen.getByRole("button", { name: "7 days" }));
+		await waitFor(() => expect(requested).toContain("7d"));
+		open();
+		apply();
+		await kpiCost("$11.00");
+		expect(requested.at(-1)).toEqual({ from: "2026-03-09", to: "2026-03-15" });
+	});
+
+	it("stops both pickers at today, and the end's at the start", async () => {
+		const { load } = rangeLoad();
+		render(
+			<App loadDay={neverLoadDay} save={noSave} load={load} now={clock} />,
+		);
+		await screen.findByRole("region", { name: "Notional Cost" });
+		open();
+		expect(startField().getAttribute("max")).toBe("2026-03-15");
+		expect(endField().getAttribute("max")).toBe("2026-03-15");
+		expect(startField().getAttribute("min")).toBeNull();
+		expect(endField().getAttribute("min")).toBe("2026-02-14");
+		fireEvent.change(startField(), { target: { value: "2026-03-05" } });
+		expect(endField().getAttribute("min")).toBe("2026-03-05");
+		fireEvent.change(startField(), { target: { value: "" } });
+		expect(endField().getAttribute("min")).toBeNull();
+	});
+
+	it("stops the pickers at the local day: late on the 14th west of UTC it is the 15th in UTC", async () => {
+		vi.stubEnv("TZ", "Pacific/Pago_Pago");
+		try {
+			const late = () => new Date(2026, 2, 14, 23, 30);
+			expect(late().toISOString().slice(0, 10)).toBe("2026-03-15");
+			const { load } = rangeLoad();
+			render(
+				<App loadDay={neverLoadDay} save={noSave} load={load} now={late} />,
+			);
+			await screen.findByRole("region", { name: "Notional Cost" });
+			open();
+			expect(startField().getAttribute("max")).toBe("2026-03-14");
+			expect(endField().getAttribute("max")).toBe("2026-03-14");
+			expect((endField() as HTMLInputElement).value).toBe("2026-03-14");
+		} finally {
+			vi.unstubAllEnvs();
+		}
+	});
+
 	it("applying a good range loads it, keeps it in the URL, and every section names it", async () => {
 		const { requested, load } = rangeLoad();
 		render(

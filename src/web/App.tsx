@@ -22,11 +22,11 @@ import { type UsageVersion, versionChanged } from "../usage-version";
 import {
 	CUSTOM_WINDOW,
 	comparesToSameTime,
-	type DateRange,
 	selectionLabel,
 	type UsageWindow,
 	WINDOW_OPTIONS,
 	type WindowSelection,
+	windowDays,
 } from "../usage-window";
 import { UsageRequestError } from "./api";
 import { ErrorBoundary } from "./components/ErrorBoundary";
@@ -439,8 +439,6 @@ const WINDOW_PICKER_OPTIONS: ToggleOption<
 	UsageWindow | typeof CUSTOM_WINDOW
 >[] = [...WINDOW_OPTIONS, { value: CUSTOM_WINDOW, label: "Custom" }];
 
-const NO_RANGE: DateRange = { from: "", to: "" };
-
 /** The baseline before any payload has loaded; a check never runs while it is still the one held. */
 const NO_READING: UsageVersion = { newest: {}, skipped: 0, total: 0 };
 /** No failed checks in a row (myusage-gow.87). */
@@ -746,7 +744,7 @@ export function App({
 			{(custom || opening) && (
 				<RangeForm
 					key={custom ? selectionKey : "new"}
-					initial={custom ? selection : NO_RANGE}
+					initial={custom ? selection : windowDays(selection, now())}
 					problem={problem}
 					now={now}
 					onApply={(range) => {

@@ -4,6 +4,7 @@ import {
 	comparesToSameTime,
 	DEFAULT_WINDOW,
 	parseWindow,
+	pickerLimits,
 	previousPeriodStop,
 	previousWindowEnd,
 	rangeSearch,
@@ -12,6 +13,7 @@ import {
 	type UsageWindow,
 	WINDOW_IDS,
 	windowDayCount,
+	windowDays,
 	windowSearch,
 	windowSpan,
 } from "./usage-window.js";
@@ -636,5 +638,75 @@ describe("comparesToSameTime", () => {
 		expect(comparesToSameTime({ from: "2026-03-04", to: "2026-03-04" })).toBe(
 			false,
 		);
+	});
+});
+
+// myusage-gow.86: Custom opens on the days of the window in view, and its pickers stop at today.
+describe("windowDays", () => {
+	it.each<[UsageWindow, Date, string, string]>([
+		["7d", new Date(2026, 2, 14, 13), "2026-03-08", "2026-03-14"],
+		["30d", new Date(2026, 2, 14, 13), "2026-02-13", "2026-03-14"],
+		["90d", new Date(2026, 2, 14, 13), "2025-12-15", "2026-03-14"],
+		["mtd", new Date(2026, 2, 14, 13), "2026-03-01", "2026-03-14"],
+		["mtd", new Date(2026, 2, 1, 0, 5), "2026-03-01", "2026-03-01"],
+		["today", new Date(2026, 2, 14, 13), "2026-03-14", "2026-03-14"],
+		["last-month", new Date(2026, 2, 14, 13), "2026-02-01", "2026-02-28"],
+		["last-month", new Date(2026, 0, 5, 9), "2025-12-01", "2025-12-31"],
+		["last-month", new Date(2024, 2, 31, 9), "2024-02-01", "2024-02-29"],
+	])("%s on %s covers %s to %s", (window, now, from, to) => {
+		expect(windowDays(window, now)).toEqual({ from, to });
+	});
+
+	it("counts the same number of days as windowDayCount, whatever the window", () => {
+		const now = new Date(2026, 2, 14, 13);
+		for (const id of WINDOW_IDS) {
+			const { from, to } = windowDays(id, now);
+			const checked = checkRange(from, to, new Date(2026, 3, 20));
+			expect(checked.ok && checked.dayCount).toBe(windowDayCount(id, now));
+		}
+	});
+});
+
+describe("pickerLimits", () => {
+	const now = new Date(2026, 2, 14, 13);
+
+	it("stops both pickers at today's local day", () => {
+		expect(pickerLimits("2026-03-01", now).max).toBe("2026-03-14");
+		expect(pickerLimits("", now).max).toBe("2026-03-14");
+	});
+
+	it("keeps the end from before a start that is a real day", () => {
+		expect(pickerLimits("2026-03-01", now).endMin).toBe("2026-03-01");
+	});
+
+	it.each([
+		["", "empty"],
+		["2026-02-30", "not a real day"],
+		["soon", "text"],
+	])("puts no lower limit on the end when the start is %j (%s)", (from) => {
+		expect(pickerLimits(from, now).endMin).toBeUndefined();
+	});
+});
+
+describe("pickerLimits in a zone behind UTC", () => {
+	let ambientTz: string | undefined;
+	beforeEach(() => {
+		ambientTz = process.env.TZ;
+		process.env.TZ = "Pacific/Pago_Pago";
+		expect(new Date(2026, 6, 1, 12).getTimezoneOffset()).toBe(660);
+	});
+	afterEach(() => {
+		if (ambientTz === undefined) delete process.env.TZ;
+		else process.env.TZ = ambientTz;
+	});
+
+	it("takes today as the local day: at 23:30 on the 14th there it is already the 15th in UTC", () => {
+		const lateOnThe14th = new Date(2026, 2, 14, 23, 30);
+		expect(lateOnThe14th.toISOString().slice(0, 10)).toBe("2026-03-15");
+		expect(pickerLimits("", lateOnThe14th).max).toBe("2026-03-14");
+		expect(windowDays("today", lateOnThe14th)).toEqual({
+			from: "2026-03-14",
+			to: "2026-03-14",
+		});
 	});
 });

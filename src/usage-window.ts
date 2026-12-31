@@ -162,6 +162,46 @@ export function isDay(value: string | null | undefined): value is string {
 	);
 }
 
+/** A local date's calendar day as YYYY-MM-DD, whatever day it is in UTC. */
+function dayOf(year: number, month: number, date: number): string {
+	// Date normalises an overflowing month or date (day 0 is the previous month's last day).
+	const d = new Date(year, month, date);
+	const pad = (n: number) => String(n).padStart(2, "0");
+	return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+}
+
+/**
+ * The first and last local day a fixed window covers at `now`, as a custom range's fields take
+ * them (myusage-gow.86): Custom opens on the days of the window that was on show.
+ */
+export function windowDays(window: UsageWindow, now: Date): DateRange {
+	const year = now.getFullYear();
+	const month = now.getMonth();
+	const date = now.getDate();
+	if (window === "last-month") {
+		return { from: dayOf(year, month - 1, 1), to: dayOf(year, month, 0) };
+	}
+	return {
+		from: dayOf(year, month, date - windowDayCount(window, now) + 1),
+		to: dayOf(year, month, date),
+	};
+}
+
+/**
+ * What the two date fields' own pickers are told: neither goes past today's local day (`max`),
+ * and the end goes no earlier than a start that is a real day (`endMin`). Hints for the picker
+ * only; checkRange stays the rule.
+ */
+export function pickerLimits(
+	from: string,
+	now: Date,
+): { max: string; endMin: string | undefined } {
+	return {
+		max: dayOf(now.getFullYear(), now.getMonth(), now.getDate()),
+		endMin: isDay(from) ? from : undefined,
+	};
+}
+
 export type RangeCheck =
 	| { ok: true; range: DateRange; dayCount: number }
 	| { ok: false; message: string };

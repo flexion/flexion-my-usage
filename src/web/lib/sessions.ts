@@ -25,8 +25,10 @@ export function formatStart(iso: string): string {
 /**
  * The accessible name of each session's open button, by `sessionKey`: "<start>, <source>, <project
  * label>, show session details". The visible text is the start alone, which two sessions of one
- * minute share, so a name that two rows in `sessions` would share gets the first 8 characters of
- * the session's id before "show session details". A name that is already unique carries no id.
+ * minute share, so rows whose name would otherwise be shared get a short form of the session id
+ * before "show session details": the shortest prefix, of at least 8 characters, that parts every
+ * row of the group (ids that start alike, as time-ordered ones do, need more). A name that is
+ * already unique carries no id.
  */
 export function sessionButtonNames(
 	sessions: readonly SessionTotals[],
@@ -35,18 +37,39 @@ export function sessionButtonNames(
 		(session) =>
 			`${formatStart(session.start)}, ${sourceLabel(session.source)}, ${projectLabel(session.project)}`,
 	);
-	const uses = new Map<string, number>();
-	for (const head of heads) uses.set(head, (uses.get(head) ?? 0) + 1);
+	const groups = new Map<string, SessionTotals[]>();
+	sessions.forEach((session, i) => {
+		const head = heads[i] as string;
+		groups.set(head, [...(groups.get(head) ?? []), session]);
+	});
 	const names = new Map<string, string>();
 	sessions.forEach((session, i) => {
 		const head = heads[i] as string;
+		const group = groups.get(head) as SessionTotals[];
 		const id =
-			(uses.get(head) as number) > 1
-				? `, ${session.sessionId.slice(0, 8)}`
+			group.length > 1
+				? `, ${session.sessionId.slice(0, idPrefixLength(group))}`
 				: "";
 		names.set(sessionKey(session), `${head}${id}, show session details`);
 	});
 	return names;
+}
+
+/**
+ * How many characters of each id tell a group of sessions apart: 8, or more only as far as the
+ * ids need. Ids that are equal never part, so the count runs to the longest id and shows it whole.
+ */
+function idPrefixLength(group: readonly SessionTotals[]): number {
+	const longest = Math.max(...group.map((one) => one.sessionId.length));
+	let length = 8;
+	while (
+		length < longest &&
+		new Set(group.map((one) => one.sessionId.slice(0, length))).size <
+			group.length
+	) {
+		length++;
+	}
+	return length;
 }
 
 /** The session's models as table rows, in the payload's order (costliest first). */

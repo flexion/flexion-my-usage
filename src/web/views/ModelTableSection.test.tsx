@@ -182,7 +182,7 @@ describe("ModelTableSection", () => {
 		expect(
 			screen.getByRole("region", { name: "Responses in By model" }).textContent,
 		).toMatch(/^Responses/);
-		expect(container.textContent).not.toMatch(/invocations/i);
+		expect(container.innerHTML).not.toMatch(/invocations/i);
 		expect(screen.queryByRole("region", { name: "Invocations" })).toBeNull();
 	});
 

@@ -1,7 +1,7 @@
 // Per-model ranking for the window, ported from the forked dashboard's By Model view. The
 // reader picks the measure the models are ranked by (cost, tokens or responses); each row shows
 // its share of that measure's window total as a bar and a percentage, and two KPIs above the
-// table give the window's invocations (responses) and tokens. The dashboard's cost-composition
+// table give the window's responses and tokens. The dashboard's cost-composition
 // bar is here too (myusage-gow.52), a thin stacked bar under each row's notional cost: the share
 // of that cost from input, cache read, cache write, output and reasoning tokens, named by a
 // legend above the table. The dashboard shared the cost out by Anthropic's fixed rate ratios,

@@ -48,8 +48,8 @@ const EMPTY_DAY = {
 };
 
 /**
- * A quiet window (two days, no usage) whose only mark is the number of databases it says were scanned, so a test can
- * tell which answer is on the page: "1 of 3 databases could not be read" is the third answer. It
+ * A quiet window (two days, no usage) whose only mark is the number of usage files it says were scanned, so a test can
+ * tell which answer is on the page: "1 of 3 usage files could not be read" is the third answer. It
  * carries `version`, the reading of the snapshot it was built from (myusage-gow.63): the page's
  * baseline for the next check.
  */
@@ -104,7 +104,7 @@ function payload(
 const onPage = (generation: number) =>
 	`1 of ${generation} usage file${generation === 1 ? "" : "s"} could not be read - see terminal for details.`;
 
-/** A check's answer: the newest usage per source, and how many databases failed of how many. */
+/** A check's answer: the newest usage per source, and how many usage files failed of how many. */
 const reading = (
 	newest: Record<string, string>,
 	skipped = 1,
@@ -774,11 +774,11 @@ describe("App: live refresh", () => {
 	});
 });
 
-// A database that fails to read, or reads again, moves no source's newest usage, yet it changes
-// what the page says about unreadable databases (myusage-8z8). The check carries the counts so the
+// A usage file that fails to read, or reads again, moves no source's newest usage, yet it changes
+// what the page says about unreadable usage files (myusage-8z8). The check carries the counts so the
 // page refetches then; the fake server below answers both routes from the same counts, as the
 // real one does.
-describe("App: live refresh of the unreadable-databases note", () => {
+describe("App: live refresh of the unreadable-usage-files note", () => {
 	const NEWEST = { opencode: "2026-03-15T11:00:00.000Z" };
 	const NOTE =
 		"1 of 2 usage files could not be read - see terminal for details.";
@@ -822,7 +822,7 @@ describe("App: live refresh of the unreadable-databases note", () => {
 		expect(t.load).toHaveBeenCalledTimes(2);
 	});
 
-	it("drops the note once the database reads again, though no source has newer usage", async () => {
+	it("drops the note once the usage file reads again, though no source has newer usage", async () => {
 		const t = setupCounts(1, 2);
 		await screen.findByText(NOTE);
 		await act(async () => {});

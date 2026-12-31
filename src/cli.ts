@@ -286,8 +286,8 @@ interface Snapshot {
 	 * What the version route answers for this look, and what every data answer carries
 	 * (myusage-gow.63): the page's baseline comes from the payload it shows, so a check that reads
 	 * differently refetches and nothing landing between the two can be missed. The skipped counts
-	 * are part of the reading: a database failing or reading again moves no source's newest time
-	 * when another database holds it, yet the page's note on unreadable databases has to follow
+	 * are part of the reading: a usage file failing or reading again moves no source's newest time
+	 * when another file holds it, yet the page's note on unreadable usage files has to follow
 	 * (myusage-8z8).
 	 */
 	reading: UsageVersion;

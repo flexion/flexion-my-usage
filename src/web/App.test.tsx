@@ -765,6 +765,11 @@ describe("App", () => {
 			"5 of 12,345 usage files could not be read - see terminal for details.",
 		],
 		[
+			1234,
+			12345,
+			"1,234 of 12,345 usage files could not be read - see terminal for details.",
+		],
+		[
 			1,
 			12345,
 			"1 of 12,345 usage files could not be read - see terminal for details.",

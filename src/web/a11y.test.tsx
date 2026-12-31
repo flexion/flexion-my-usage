@@ -429,7 +429,7 @@ describe("live regions", () => {
 	const announcer = (container: HTMLElement) =>
 		container.querySelector("[aria-live]") as HTMLElement;
 
-	it("one polite region announces loading and what loaded; the skipped-databases note is the only other live element", async () => {
+	it("one polite region announces loading and what loaded; the skipped-usage-files note is the only other live element", async () => {
 		let resolve: (payload: UsagePayload) => void = () => {};
 		const pending = new Promise<UsagePayload>((r) => {
 			resolve = r;
@@ -440,7 +440,7 @@ describe("live regions", () => {
 		expect(liveRegions(container)).toEqual([announcer(container)]);
 		expect(announcer(container).getAttribute("aria-live")).toBe("polite");
 		expect(announcer(container).textContent).toBe("Loading usage");
-		// The fixture's own data: one of three databases could not be read.
+		// The fixture's own data: one of three usage files could not be read.
 		resolve(FULL_PAYLOAD);
 		await screen.findByRole("region", { name: "Notional Cost" });
 		const note = screen.getByRole("status");

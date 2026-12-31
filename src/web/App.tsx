@@ -97,7 +97,7 @@ function dayKey(date: Date): number {
 
 /**
  * Names how many discovered usage files failed to read, or nothing when none did. Count-only on
- * purpose: which database failed, and why, already went to the terminal, and a failed database
+ * purpose: which usage file failed, and why, already went to the terminal, and a failed file
  * contributes no rows, so there is nothing to flag per day.
  */
 function SkipNote({ skipped }: { skipped: SkippedDatabases }) {

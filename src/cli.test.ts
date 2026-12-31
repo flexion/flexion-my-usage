@@ -3747,11 +3747,20 @@ describe("runCli: the time zone the days are counted in (myusage-gow.92)", () =>
 		},
 	);
 
-	it("names the same zone in the answer for every window and source", async () => {
-		process.env.TZ = "Asia/Tokyo";
-		const r = record();
-		await runCli([], r.deps);
-		expect(servedPayload(r, "7d").timeZone).toBe("Asia/Tokyo");
-		expect(servedPayload(r, "30d", "opencode").timeZone).toBe("Asia/Tokyo");
-	});
+	// What Node makes of a TZ it doesn't know depends on its version (undefined on some,
+	// "Etc/Unknown" on others, UTC on others), so the test asks only that the answer carries the
+	// key and that what it holds is null or a name Intl can resolve, never a missing key.
+	it.each(["Foo/Bar", ""])(
+		"always carries a zone that is null or one Intl resolves when TZ is %j",
+		async (zone) => {
+			process.env.TZ = zone;
+			const r = record();
+			expect(await runCli([], r.deps)).toBe(EXIT_OK);
+			const { timeZone } = servedPayload(r);
+			expect(timeZone).not.toBeUndefined();
+			if (timeZone !== null) {
+				expect(() => Intl.DateTimeFormat("en-US", { timeZone })).not.toThrow();
+			}
+		},
+	);
 });

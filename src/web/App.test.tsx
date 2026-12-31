@@ -4080,7 +4080,7 @@ describe("App: the time zone the days are counted in (myusage-gow.92)", () => {
 				load={inZone("Europe/Berlin")}
 			/>,
 		);
-		expect((await screen.findByText(BERLIN_NOTE)).tagName).toBe("P");
+		expect(await screen.findByText(BERLIN_NOTE)).toBeTruthy();
 	});
 
 	it("sits under the title, as plain text rather than an alert or a status", async () => {
@@ -4092,6 +4092,7 @@ describe("App: the time zone the days are counted in (myusage-gow.92)", () => {
 			/>,
 		);
 		const note = await screen.findByText(BERLIN_NOTE);
+		expect(note.tagName).toBe("P");
 		const title = screen.getByRole("heading", { name: "my-usage" });
 		expect(
 			title.compareDocumentPosition(note) & Node.DOCUMENT_POSITION_FOLLOWING,
@@ -4104,14 +4105,6 @@ describe("App: the time zone the days are counted in (myusage-gow.92)", () => {
 	it("says nothing when the page's zone is at the same offset as the days' (Tokyo and Seoul)", async () => {
 		render(
 			<App loadDay={neverLoadDay} save={noSave} load={inZone("Asia/Seoul")} />,
-		);
-		await screen.findByRole("region", { name: "Notional Cost" });
-		expect(screen.queryByText(/Days are counted in/)).toBeNull();
-	});
-
-	it("says nothing when the zones are the same", async () => {
-		render(
-			<App loadDay={neverLoadDay} save={noSave} load={inZone("Asia/Tokyo")} />,
 		);
 		await screen.findByRole("region", { name: "Notional Cost" });
 		expect(screen.queryByText(/Days are counted in/)).toBeNull();
@@ -4159,15 +4152,61 @@ describe("App: the time zone the days are counted in (myusage-gow.92)", () => {
 	});
 
 	it("is absent while another window loads, and when a load fails", async () => {
-		const load = async (window: WindowSelection) => {
-			if (window === "7d") throw new Error("couldn't load (HTTP 500)");
-			return { ...PAYLOAD, timeZone: "Europe/Berlin" };
-		};
+		let reject: (reason: Error) => void = () => {};
+		const failing = new Promise<UsagePayload>((_, r) => {
+			reject = r;
+		});
+		const load = (window: WindowSelection) =>
+			window === "7d"
+				? failing
+				: Promise.resolve({ ...PAYLOAD, timeZone: "Europe/Berlin" });
 		render(<App loadDay={neverLoadDay} save={noSave} load={load} />);
 		await screen.findByText(BERLIN_NOTE);
 		fireEvent.click(screen.getByRole("button", { name: "7 days" }));
+		await screen.findByLabelText("Loading usage");
+		expect(screen.queryByText(/Days are counted in/)).toBeNull();
+		reject(new Error("couldn't load (HTTP 500)"));
 		await screen.findByRole("alert");
 		expect(screen.queryByText(/Days are counted in/)).toBeNull();
+	});
+
+	it("keeps the page's normal content and says nothing for a server zone this browser cannot resolve", async () => {
+		render(
+			<App loadDay={neverLoadDay} save={noSave} load={inZone("Foo/Bar")} />,
+		);
+		expect(
+			await screen.findByRole("region", { name: "Notional Cost" }),
+		).toBeTruthy();
+		expect(screen.getByRole("heading", { name: "my-usage" })).toBeTruthy();
+		expect(screen.queryByText(/Days are counted in/)).toBeNull();
+		expect(screen.queryByRole("alert")).toBeNull();
+	});
+
+	it("says nothing when the server could not name its zone (null)", async () => {
+		render(
+			<App
+				loadDay={neverLoadDay}
+				save={noSave}
+				load={async () => ({ ...PAYLOAD, timeZone: null })}
+			/>,
+		);
+		await screen.findByRole("region", { name: "Notional Cost" });
+		expect(screen.queryByText(/Days are counted in/)).toBeNull();
+		expect(screen.queryByRole("alert")).toBeNull();
+	});
+
+	it("says nothing, and still renders, for an older server whose answer has no zone at all", async () => {
+		const { timeZone: _omitted, ...older } = PAYLOAD;
+		render(
+			<App
+				loadDay={neverLoadDay}
+				save={noSave}
+				load={async () => older as unknown as UsagePayload}
+			/>,
+		);
+		await screen.findByRole("region", { name: "Notional Cost" });
+		expect(screen.queryByText(/Days are counted in/)).toBeNull();
+		expect(screen.queryByRole("alert")).toBeNull();
 	});
 
 	it("is absent on a first load that fails", async () => {

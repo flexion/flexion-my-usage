@@ -19,6 +19,7 @@ import { dayResponsesJson } from "./day-responses.js";
 import { NODE_FLOOR, nodeUpgradeMessage } from "./node-version.js";
 import { parsePackageVersion } from "./package-version.js";
 import type { PricedRow } from "./pricing.js";
+import { usableZoneName } from "./process-time-zone.js";
 import type { RunningServer, Site, StaticFile } from "./server.js";
 import { dedupeRows } from "./sources/dedupe.js";
 import type {
@@ -474,7 +475,9 @@ export async function runCli(
 		});
 		let snapshot = snapshotOf(scan, priced);
 		// The zone the days are counted in, read once: the page names it when its own differs.
-		const { timeZone } = Intl.DateTimeFormat().resolvedOptions();
+		const timeZone = usableZoneName(
+			Intl.DateTimeFormat().resolvedOptions().timeZone,
+		);
 		const startedAt = deps.now();
 		const days = aggregateDaily(
 			snapshot.table,

@@ -43,4 +43,21 @@ describe("timeZoneNote", () => {
 	it("treats UTC and a zone on UTC at that moment as the same", () => {
 		expect(timeZoneNote("UTC", "Europe/London", JANUARY)).toBeUndefined();
 	});
+
+	it("says nothing, and does not throw, for a server zone this browser does not know", () => {
+		expect(timeZoneNote("Foo/Bar", "Asia/Tokyo", JANUARY)).toBeUndefined();
+		expect(timeZoneNote("Etc/Unknown", "Asia/Tokyo", JANUARY)).toBeUndefined();
+	});
+
+	it("says nothing, and does not throw, for a browser zone this browser does not know", () => {
+		expect(timeZoneNote("Europe/Berlin", "Foo/Bar", JANUARY)).toBeUndefined();
+		expect(
+			timeZoneNote("Europe/Berlin", "Etc/Unknown", JANUARY),
+		).toBeUndefined();
+	});
+
+	it("says nothing when the server named no zone (null, or an older server that sends none)", () => {
+		expect(timeZoneNote(null, "Asia/Tokyo", JANUARY)).toBeUndefined();
+		expect(timeZoneNote(undefined, "Asia/Tokyo", JANUARY)).toBeUndefined();
+	});
 });

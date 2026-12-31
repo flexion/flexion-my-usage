@@ -1,8 +1,10 @@
 import { describe, expect, it } from "vitest";
-import type { DayBucket, UsageRow } from "../../usage-payload";
+import type { DayBucket, ProjectTotals, UsageRow } from "../../usage-payload";
 import {
 	csvCell,
 	csvFilename,
+	projectsCsv,
+	projectsFilename,
 	summaryCsv,
 	summaryFilename,
 	usageCsv,
@@ -20,6 +22,7 @@ const usageRow = (over: Partial<UsageRow> = {}): UsageRow => ({
 	cacheWrite: 0,
 	reasoning: 0,
 	notionalCost: 0,
+	unpricedTokens: 0,
 	...over,
 });
 
@@ -113,12 +116,13 @@ const COLUMNS = [
 	"cache_write_tokens",
 	"reasoning_tokens",
 	"notional_cost_usd",
+	"unpriced_tokens",
 ] as const;
 
 describe("usageCsv", () => {
-	it("starts with the header: date, source, provider, model, responses, the five token buckets, then notional cost", () => {
+	it("starts with the header: date, source, provider, model, responses, the five token buckets, then notional cost and unpriced tokens", () => {
 		expect(usageCsv([])).toBe(
-			"date,source,provider,model,responses,input_tokens,output_tokens,cache_read_tokens,cache_write_tokens,reasoning_tokens,notional_cost_usd\r\n",
+			"date,source,provider,model,responses,input_tokens,output_tokens,cache_read_tokens,cache_write_tokens,reasoning_tokens,notional_cost_usd,unpriced_tokens\r\n",
 		);
 	});
 
@@ -132,12 +136,15 @@ describe("usageCsv", () => {
 				cacheWrite: 40,
 				reasoning: 50,
 				notionalCost: 1.5,
+				unpricedTokens: 60,
 			}),
 			usageRow({
 				day: "2026-09-02",
 				source: "codex",
 				provider: "openai",
 				model: "gpt-5",
+				input: 7,
+				unpricedTokens: 7,
 			}),
 		]);
 		expect(text.endsWith("\r\n")).toBe(true);
@@ -156,6 +163,7 @@ describe("usageCsv", () => {
 				"40",
 				"50",
 				"1.500000",
+				"60",
 			],
 			[
 				"2026-09-02",
@@ -163,14 +171,34 @@ describe("usageCsv", () => {
 				"openai",
 				"gpt-5",
 				"1",
-				"0",
+				"7",
 				"0",
 				"0",
 				"0",
 				"0",
 				"0.000000",
+				"7",
 			],
 		]);
+	});
+
+	it("writes how many of a line's tokens had no rate as the last column, and leaves the cost as given", () => {
+		const text = usageCsv([
+			usageRow({
+				model: "mixed",
+				input: 1000,
+				output: 2000,
+				notionalCost: 0.5,
+				unpricedTokens: 2000,
+			}),
+			usageRow({ model: "priced", input: 5, notionalCost: 0.25 }),
+		]);
+		const [, mixed, priced] = parseCsv(text);
+		expect(parseCsv(text)[0]?.at(-1)).toBe("unpriced_tokens");
+		expect(mixed?.at(-1)).toBe("2000");
+		expect(mixed?.[COLUMNS.indexOf("notional_cost_usd")]).toBe("0.500000");
+		expect(priced?.at(-1)).toBe("0");
+		expect(priced?.[COLUMNS.indexOf("notional_cost_usd")]).toBe("0.250000");
 	});
 
 	it("quotes and neutralizes the text columns, and a read-back gives the neutralized text", () => {
@@ -191,7 +219,9 @@ describe("usageCsv", () => {
 
 	it("keeps a cost to six places, so a floating sum doesn't print as 0.30000000000000004", () => {
 		const cell = (notionalCost: number) =>
-			parseCsv(usageCsv([usageRow({ notionalCost })]))[1]?.at(-1);
+			parseCsv(usageCsv([usageRow({ notionalCost })]))[1]?.[
+				COLUMNS.indexOf("notional_cost_usd")
+			];
 		expect(cell(0.1 + 0.2)).toBe("0.300000");
 		expect(cell(0.0000045)).toBe("0.000005");
 		expect(cell(12)).toBe("12.000000");
@@ -199,7 +229,9 @@ describe("usageCsv", () => {
 
 	it("writes a cost of a thousand or more with no thousands separator", () => {
 		const cell = (notionalCost: number) =>
-			parseCsv(usageCsv([usageRow({ notionalCost })]))[1]?.at(-1);
+			parseCsv(usageCsv([usageRow({ notionalCost })]))[1]?.[
+				COLUMNS.indexOf("notional_cost_usd")
+			];
 		expect(cell(12345.678)).toBe("12345.678000");
 		expect(cell(1234567.5)).toBe("1234567.500000");
 	});
@@ -294,10 +326,11 @@ const SUMMARY_COLUMNS = [
 	"cache_write_tokens",
 	"reasoning_tokens",
 	"notional_cost_usd",
+	"unpriced_tokens",
 ] as const;
 
 describe("summaryCsv", () => {
-	it("starts with the header: source, provider, model, responses, the five token buckets, then notional cost", () => {
+	it("starts with the header: source, provider, model, responses, the five token buckets, then notional cost and unpriced tokens", () => {
 		expect(parseCsv(summaryCsv([usageRow()]))[0]).toEqual([...SUMMARY_COLUMNS]);
 	});
 
@@ -325,11 +358,44 @@ describe("summaryCsv", () => {
 			}),
 		]);
 		expect(text.split("\r\n")).toEqual([
-			"source,provider,model,responses,input_tokens,output_tokens,cache_read_tokens,cache_write_tokens,reasoning_tokens,notional_cost_usd",
-			"claude,anthropic,claude-sonnet-4-5,5,11,22,33,44,55,0.750000",
-			"TOTAL,,,5,11,22,33,44,55,0.750000",
+			"source,provider,model,responses,input_tokens,output_tokens,cache_read_tokens,cache_write_tokens,reasoning_tokens,notional_cost_usd,unpriced_tokens",
+			"claude,anthropic,claude-sonnet-4-5,5,11,22,33,44,55,0.750000,0",
+			"TOTAL,,,5,11,22,33,44,55,0.750000,0",
 			"",
 		]);
+	});
+
+	it("sums the unpriced tokens of a model's days into its line, and every line into TOTAL, which equals the detail file's column", () => {
+		const rows = [
+			usageRow({ model: "priced", input: 100, notionalCost: 2 }),
+			usageRow({ model: "ghost", output: 300, unpricedTokens: 300 }),
+			usageRow({
+				day: "2026-09-02",
+				model: "ghost",
+				output: 200,
+				unpricedTokens: 200,
+			}),
+			usageRow({
+				model: "mixed",
+				input: 1000,
+				cacheRead: 2000,
+				notionalCost: 0.5,
+				unpricedTokens: 2000,
+			}),
+		];
+		const summary = parseCsv(summaryCsv(rows)).slice(1);
+		const unpriced = (line: string[] | undefined) => line?.at(-1);
+		const byModel = new Map(summary.map((line) => [line[2], unpriced(line)]));
+		expect(byModel.get("priced")).toBe("0");
+		expect(byModel.get("ghost")).toBe("500");
+		expect(byModel.get("mixed")).toBe("2000");
+		expect(summary.at(-1)?.[0]).toBe("TOTAL");
+		expect(unpriced(summary.at(-1))).toBe("2500");
+		const detail = parseCsv(usageCsv(rows)).slice(1);
+		expect(detail.reduce((n, line) => n + Number(line.at(-1)), 0)).toBe(2500);
+		expect(summary.at(-1)?.[SUMMARY_COLUMNS.indexOf("notional_cost_usd")]).toBe(
+			"2.500000",
+		);
 	});
 
 	it("keeps the same model under another source or provider as its own line", () => {
@@ -346,11 +412,9 @@ describe("summaryCsv", () => {
 			"codex/anthropic/claude-sonnet-4-5",
 			"claude/bedrock/claude-sonnet-4-5",
 		]);
-		expect(body.map((line) => line.at(-1))).toEqual([
-			"7.000000",
-			"2.000000",
-			"1.000000",
-		]);
+		expect(
+			body.map((line) => line[SUMMARY_COLUMNS.indexOf("notional_cost_usd")]),
+		).toEqual(["7.000000", "2.000000", "1.000000"]);
 	});
 
 	it("orders lines by cost, then tokens, then model, largest first, and leaves the TOTAL line last", () => {
@@ -428,14 +492,15 @@ describe("summaryCsv", () => {
 			usageRow({ day: "2026-09-02", notionalCost: 0.2 }),
 		]);
 		const [, line, total] = parseCsv(text);
-		expect(line?.at(-1)).toBe("0.300000");
-		expect(total?.at(-1)).toBe("0.300000");
+		const at = SUMMARY_COLUMNS.indexOf("notional_cost_usd");
+		expect(line?.[at]).toBe("0.300000");
+		expect(total?.[at]).toBe("0.300000");
 	});
 
 	it("has a TOTAL line of zeros for no rows", () => {
 		expect(summaryCsv([]).split("\r\n")).toEqual([
-			"source,provider,model,responses,input_tokens,output_tokens,cache_read_tokens,cache_write_tokens,reasoning_tokens,notional_cost_usd",
-			"TOTAL,,,0,0,0,0,0,0,0.000000",
+			"source,provider,model,responses,input_tokens,output_tokens,cache_read_tokens,cache_write_tokens,reasoning_tokens,notional_cost_usd,unpriced_tokens",
+			"TOTAL,,,0,0,0,0,0,0,0.000000,0",
 			"",
 		]);
 	});
@@ -500,9 +565,9 @@ describe("usageCsv, unchanged by the summary", () => {
 				usageRow({ day: "2026-09-02", model: "a,b" }),
 			]),
 		).toBe(
-			"date,source,provider,model,responses,input_tokens,output_tokens,cache_read_tokens,cache_write_tokens,reasoning_tokens,notional_cost_usd\r\n" +
-				"2026-09-01,claude,anthropic,claude-sonnet-4-5,2,3,0,0,0,0,0.300000\r\n" +
-				'2026-09-02,claude,anthropic,"a,b",1,0,0,0,0,0,0.000000\r\n',
+			"date,source,provider,model,responses,input_tokens,output_tokens,cache_read_tokens,cache_write_tokens,reasoning_tokens,notional_cost_usd,unpriced_tokens\r\n" +
+				"2026-09-01,claude,anthropic,claude-sonnet-4-5,2,3,0,0,0,0,0.300000,0\r\n" +
+				'2026-09-02,claude,anthropic,"a,b",1,0,0,0,0,0,0.000000,0\r\n',
 		);
 	});
 });
@@ -535,5 +600,161 @@ describe("summaryFilename", () => {
 				csvFilename("7d", [day("2026-08-26"), day("2026-09-01")], "claude"),
 			),
 		).toBe("my-usage-7d-claude-2026-08-26-to-2026-09-01-by-model.csv");
+	});
+});
+
+const folder = (over: Partial<ProjectTotals> = {}): ProjectTotals => ({
+	project: "/home/me/code/app",
+	responses: 1,
+	tokens: 10,
+	notionalCost: 1,
+	...over,
+});
+
+describe("projectsCsv", () => {
+	it("starts with the header: project, path, responses, tokens, notional cost", () => {
+		expect(parseCsv(projectsCsv([folder()]))[0]).toEqual([
+			"project",
+			"path",
+			"responses",
+			"tokens",
+			"notional_cost_usd",
+		]);
+	});
+
+	it("writes one CRLF-terminated line per folder, costliest first, then a TOTAL line", () => {
+		const text = projectsCsv([
+			folder({
+				project: "/home/me/code/small",
+				responses: 2,
+				tokens: 30,
+				notionalCost: 0.25,
+			}),
+			folder({
+				project: "/home/me/code/big",
+				responses: 3,
+				tokens: 400,
+				notionalCost: 1.5,
+			}),
+		]);
+		expect(text.split("\r\n")).toEqual([
+			"project,path,responses,tokens,notional_cost_usd",
+			"code/big,/home/me/code/big,3,400,1.500000",
+			"code/small,/home/me/code/small,2,30,0.250000",
+			"TOTAL,,5,430,1.750000",
+			"",
+		]);
+	});
+
+	it("gives two folders with one label two lines, not the table's merged one", () => {
+		const records = parseCsv(
+			projectsCsv([
+				folder({ project: "/x/code/app", notionalCost: 2 }),
+				folder({ project: "/y/code/app", notionalCost: 1 }),
+			]),
+		);
+		expect(records.slice(1, 3)).toEqual([
+			["code/app", "/x/code/app", "1", "10", "2.000000"],
+			["code/app", "/y/code/app", "1", "10", "1.000000"],
+		]);
+	});
+
+	it("labels a Claude Code worktree by its repository, as the table does, keeping its full path", () => {
+		const path = "/home/me/code/app/.claude/worktrees/feature";
+		expect(parseCsv(projectsCsv([folder({ project: path })]))[1]).toEqual([
+			"code/app",
+			path,
+			"1",
+			"10",
+			"1.000000",
+		]);
+	});
+
+	it("guards a folder whose name would start a formula, and quotes its comma", () => {
+		const text = projectsCsv([folder({ project: "/=sum,a" })]);
+		expect(text.split("\r\n")[1]).toBe(`"'=sum,a","/=sum,a",1,10,1.000000`);
+		expect(parseCsv(text)[1]).toEqual([
+			"'=sum,a",
+			"/=sum,a",
+			"1",
+			"10",
+			"1.000000",
+		]);
+	});
+
+	it("guards a path that itself leads with a formula character", () => {
+		expect(parseCsv(projectsCsv([folder({ project: "=cmd" })]))[1]).toEqual([
+			"'=cmd",
+			"'=cmd",
+			"1",
+			"10",
+			"1.000000",
+		]);
+	});
+
+	it("breaks a cost tie by tokens, then label, then path, whatever the input order", () => {
+		const tied = [
+			folder({ project: "/b/code/a", tokens: 5 }),
+			folder({ project: "/a/code/b", tokens: 5 }),
+			folder({ project: "/z/code/a", tokens: 9 }),
+			folder({ project: "/a/code/a", tokens: 5 }),
+		];
+		const paths = (rows: ProjectTotals[]) =>
+			parseCsv(projectsCsv(rows))
+				.slice(1, -1)
+				.map((r) => r[1]);
+		const expected = ["/z/code/a", "/a/code/a", "/b/code/a", "/a/code/b"];
+		expect(paths(tied)).toEqual(expected);
+		expect(paths([...tied].reverse())).toEqual(expected);
+	});
+
+	it("files usage with no folder under the label the Projects table shows for it", () => {
+		const records = parseCsv(
+			projectsCsv([folder({ project: "unknown", notionalCost: 3 })]),
+		);
+		expect(records[1]?.[0]).toBe("unknown");
+		expect(records[1]?.[1]).toBe("unknown");
+	});
+
+	it("adds the lines' costs, as printed, up to the TOTAL's six places", () => {
+		const records = parseCsv(
+			projectsCsv([
+				folder({ project: "/a/x/one", notionalCost: 0.1234564 }),
+				folder({ project: "/a/x/two", notionalCost: 0.1234564 }),
+				folder({ project: "/a/x/three", notionalCost: 0.0000006 }),
+			]),
+		);
+		const costs = records.slice(1, -1).map((r) => Number(r[4]));
+		const printed = costs.reduce((n, c) => n + Math.round(c * 1e6), 0);
+		expect(records.at(-1)?.[4]).toBe((printed / 1e6).toFixed(6));
+		expect(records.at(-1)?.[4]).toBe("0.246913");
+	});
+
+	it("is the header and a zero TOTAL for a window with no folders", () => {
+		expect(projectsCsv([]).split("\r\n")).toEqual([
+			"project,path,responses,tokens,notional_cost_usd",
+			"TOTAL,,0,0,0.000000",
+			"",
+		]);
+	});
+});
+
+describe("projectsFilename", () => {
+	const day = (name: string) => ({ day: name }) as DayBucket;
+
+	it("is the detail file's name with -by-project before .csv", () => {
+		expect(
+			projectsFilename(
+				csvFilename("30d", [day("2026-08-03"), day("2026-09-01")]),
+			),
+		).toBe("my-usage-30d-2026-08-03-to-2026-09-01-by-project.csv");
+	});
+
+	it("keeps a chosen source's name", () => {
+		expect(
+			projectsFilename(
+				csvFilename("7d", [day("2026-08-26"), day("2026-09-01")], "claude"),
+			),
+		).toBe("my-usage-7d-claude-2026-08-26-to-2026-09-01-by-project.csv");
 	});
 });

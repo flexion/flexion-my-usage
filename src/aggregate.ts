@@ -482,7 +482,9 @@ function dailyCollector(
  * same figure, not merely a close one; and each model's own totals over it (myusage-gow.40), from
  * the same rows, listed in the order the models first appeared.
  */
-function previousCollector(t: RowTable, dayCount: number) {
+function previousCollector(t: RowTable, dayCount: number, stop?: Date) {
+	// A response made after the stop (a millisecond count) is left out; with no stop, none is.
+	const stopAt = stop === undefined ? Number.POSITIVE_INFINITY : stop.getTime();
 	const cost = new Float64Array(dayCount);
 	const tokens = new Float64Array(dayCount);
 	const responses = new Float64Array(dayCount);
@@ -492,6 +494,7 @@ function previousCollector(t: RowTable, dayCount: number) {
 	const modelResponses = new Float64Array(seriesCount);
 	return {
 		add(i: number, index: number): void {
+			if ((t.madeAt[i] as number) > stopAt) return;
 			cost[index] = (cost[index] as number) + (t.notionalCost[i] as number);
 			tokens[index] = (tokens[index] as number) + (t.tokens[i] as number);
 			responses[index] = (responses[index] as number) + 1;
@@ -1110,6 +1113,7 @@ function breakdownCollector(
 					cacheWrite: 0,
 					reasoning: 0,
 					notionalCost: 0,
+					unpricedTokens: 0,
 				};
 				byKey.set(key, totals);
 			}
@@ -1120,6 +1124,8 @@ function breakdownCollector(
 			totals.cacheWrite += t.cacheWrite[i] as number;
 			totals.reasoning += t.reasoning[i] as number;
 			totals.notionalCost += t.notionalCost[i] as number;
+			if ((t.flags[i] as number) & UNPRICED)
+				totals.unpricedTokens += t.tokens[i] as number;
 		},
 		finish() {
 			// Day first (a label's order is its day's), then source, provider and model. The few
@@ -1290,7 +1296,9 @@ export type WindowAggregates = Pick<
  * Every section's figures for the window of `windowDays` days ending `now`, and the totals of
  * the window of the same length just before it, in all (for the tiles' change badges,
  * myusage-gow.3) and per model (for the By Model table's, myusage-gow.40), in one pass over the
- * table. With a `source`, only that source's rows count; a name no row carries
+ * table. The previous window counts only the responses made up to `previousStop` when one is
+ * given (Today against yesterday by the same time, myusage-gow.83), and all of its days otherwise.
+ * With a `source`, only that source's rows count; a name no row carries
  * counts them all, as the data route answers a stale or edited link. Each figure is the one its
  * own `aggregateX` gives.
  */
@@ -1299,11 +1307,12 @@ export function aggregateWindow(
 	windowDays: number,
 	now: Date,
 	source: string | null = null,
+	previousStop?: Date,
 ): WindowAggregates {
 	const span = spanOf(windowDays, now);
 	const sourceId = source === null ? -1 : table.sourceNames.indexOf(source);
 	const days = dailyCollector(table, span);
-	const previous = previousCollector(table, windowDays);
+	const previous = previousCollector(table, windowDays, previousStop);
 	const efficiency = tokenMixCollector(table);
 	const toolDays = toolDaysCollector(table, span);
 	const skills = skillsCollector(table);

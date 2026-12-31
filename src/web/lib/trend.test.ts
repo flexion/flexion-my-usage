@@ -5,6 +5,7 @@ import {
 	percentChange,
 	previousLabel,
 	trendOf,
+	versusPhrase,
 } from "./trend";
 
 describe("percentChange", () => {
@@ -148,5 +149,24 @@ describe("previousLabel", () => {
 		expect(previousLabel(30)).toBe("previous 30 days");
 		expect(previousLabel(7)).toBe("previous 7 days");
 		expect(previousLabel(1)).toBe("previous day");
+	});
+
+	it("for Today says yesterday by the same time", () => {
+		expect(previousLabel(1, true)).toBe("yesterday by the same time");
+	});
+});
+
+describe("versusPhrase", () => {
+	it("puts the article before a period named by its length", () => {
+		expect(versusPhrase("previous 30 days")).toBe(
+			"versus the previous 30 days",
+		);
+		expect(versusPhrase("previous day")).toBe("versus the previous day");
+	});
+
+	it("reads yesterday by the same time without an article", () => {
+		expect(versusPhrase("yesterday by the same time")).toBe(
+			"versus yesterday by the same time",
+		);
 	});
 });

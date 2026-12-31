@@ -17,13 +17,18 @@ function renderKpis(
 	planMonthlyPrice: number | null = null,
 	days = 30,
 	projection: MonthProjection | null = null,
-	reach: { projectionIncomplete?: boolean; coverageNote?: string | null } = {},
+	reach: {
+		projectionIncomplete?: boolean;
+		coverageNote?: string | null;
+		sameTimeOfDay?: boolean;
+	} = {},
 ) {
 	render(
 		<UsageKpis
 			totals={totals}
 			previous={previous}
 			previousDays={days}
+			sameTimeOfDay={reach.sameTimeOfDay ?? false}
 			planMonthlyPrice={planMonthlyPrice}
 			windowLabel="Last 30 days"
 			projection={projection}
@@ -71,6 +76,50 @@ describe("change against the previous window", () => {
 		);
 		expect(within(tile("Responses")).getByRole("img").textContent).toBe(
 			"● flat vs previous 30 days",
+		);
+	});
+
+	it("for Today names yesterday by the same time, on all three tiles, in the text and the spoken label", () => {
+		renderKpis(
+			{ notionalCost: 3, tokens: 500, responses: 80 },
+			{ notionalCost: 2, tokens: 1_000, responses: 80 },
+			null,
+			1,
+			null,
+			{ sameTimeOfDay: true },
+		);
+		const badge = (name: string) => within(tile(name)).getByRole("img");
+		expect(badge("Notional Cost").textContent).toBe(
+			"▲ 50% vs yesterday by the same time",
+		);
+		expect(badge("Notional Cost").getAttribute("aria-label")).toBe(
+			"up 50% versus yesterday by the same time",
+		);
+		expect(badge("Total Tokens").textContent).toBe(
+			"▼ 50% vs yesterday by the same time",
+		);
+		expect(badge("Total Tokens").getAttribute("aria-label")).toBe(
+			"down 50% versus yesterday by the same time",
+		);
+		expect(badge("Responses").textContent).toBe(
+			"● flat vs yesterday by the same time",
+		);
+		expect(badge("Responses").getAttribute("aria-label")).toBe(
+			"flat versus yesterday by the same time",
+		);
+	});
+
+	it("for one day that is not Today, still says the previous day", () => {
+		renderKpis(
+			{ notionalCost: 15, tokens: 500, responses: 80 },
+			{ notionalCost: 10, tokens: 1_000, responses: 80 },
+			null,
+			1,
+			null,
+			{ sameTimeOfDay: false },
+		);
+		expect(within(tile("Notional Cost")).getByRole("img").textContent).toBe(
+			"▲ 50% vs previous day",
 		);
 	});
 
@@ -287,6 +336,7 @@ describe("month-to-date projection", () => {
 				totals={{ notionalCost: 100, tokens: 1, responses: 1 }}
 				previous={NOTHING}
 				previousDays={10}
+				sameTimeOfDay={false}
 				planMonthlyPrice={null}
 				windowLabel="Month to date"
 				projection={projectionOf(2026, 9, evenCosts(10, 10))}
@@ -362,6 +412,7 @@ describe("how far back the session files reach (myusage-gow.72)", () => {
 				totals={totals}
 				previous={NOTHING}
 				previousDays={10}
+				sameTimeOfDay={false}
 				planMonthlyPrice={null}
 				windowLabel="Month to date"
 				projection={projection}

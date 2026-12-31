@@ -54,6 +54,20 @@ export function previousAverageLabel(
 }
 
 /**
+ * What the legend and the summary call Today's previous line ("Yesterday by this time $35.00"):
+ * the total of yesterday's responses up to the same clock time, as it is. Not a per-day average,
+ * for it is part of one day (myusage-gow.83). Null when there was none of the measure: there is
+ * no line to name.
+ */
+export function yesterdayByThisTimeLabel(
+	previousTotal: number,
+	format: (value: number) => string,
+): string | null {
+	if (previousTotal <= 0) return null;
+	return `Yesterday by this time ${format(previousTotal)}`;
+}
+
+/**
  * The Daily chart in a sentence: its title (and stack, when it has one), the span, the total and
  * the heaviest day (the earliest of equally heavy ones), and what its lines say (`averages`, the
  * labels the legend under the chart carries). `points` is never empty: the

@@ -112,7 +112,18 @@ export function describeTrend(
 	}
 }
 
-/** The comparison period's name, by its length: "previous 30 days". */
-export function previousLabel(days: number): string {
+/**
+ * The comparison period's name, by its length: "previous 30 days". Today, being part of a day,
+ * is compared with the same part of yesterday and says so (myusage-gow.83).
+ */
+export function previousLabel(days: number, sameTimeOfDay = false): string {
+	if (sameTimeOfDay) return "yesterday by the same time";
 	return days === 1 ? "previous day" : `previous ${days} days`;
+}
+
+/** The spoken comparison: "versus the previous 30 days", "versus yesterday by the same time". */
+export function versusPhrase(comparedTo: string): string {
+	return comparedTo.startsWith("previous")
+		? `versus the ${comparedTo}`
+		: `versus ${comparedTo}`;
 }

@@ -63,6 +63,7 @@ import {
 	previousAverageLabel,
 	seriesTable,
 	thisPeriodAverageLabel,
+	yesterdayByThisTimeLabel,
 } from "../lib/chartSummary";
 import {
 	AREA_CURSOR,
@@ -311,6 +312,7 @@ function DrillDownHint({
 export function DailyCostSection({
 	days,
 	previous,
+	sameTimeOfDay,
 	today,
 	labelFor,
 	windowLabel,
@@ -324,6 +326,11 @@ export function DailyCostSection({
 	 * From the same source filter as `days`.
 	 */
 	previous: PeriodTotals;
+	/**
+	 * True for Today: the previous total is yesterday up to the same clock time, so its line is
+	 * named for that and not as a per-day average.
+	 */
+	sameTimeOfDay: boolean;
 	/**
 	 * The local calendar day today (YYYY-MM-DD). A window that ends on it leaves it out of its
 	 * average, as the day is not over; a window that ended before it counts every day.
@@ -448,11 +455,9 @@ export function DailyCostSection({
 	const averageLabel = thisPeriodAverageLabel(average, fmt.value);
 	const previousTotal =
 		metric === "tokens" ? previous.tokens : previous.notionalCost;
-	const previousAverage = previousAverageLabel(
-		previousTotal,
-		days.length,
-		fmt.value,
-	);
+	const previousAverage = sameTimeOfDay
+		? yesterdayByThisTimeLabel(previousTotal, fmt.value)
+		: previousAverageLabel(previousTotal, days.length, fmt.value);
 	const summary = dailySummary(
 		title,
 		stackName,

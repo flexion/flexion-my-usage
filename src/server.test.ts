@@ -149,7 +149,14 @@ describe("reply", () => {
 	});
 
 	it("the data route takes the window from the query string", async () => {
-		for (const window of ["today", "7d", "30d", "90d", "mtd"] as const) {
+		for (const window of [
+			"today",
+			"7d",
+			"30d",
+			"90d",
+			"mtd",
+			"last-month",
+		] as const) {
 			expect(
 				text(
 					await reply("GET", `${DATA_PATH}?window=${window}`, OK_HOST, SITE),

@@ -84,6 +84,22 @@ describe("TrendBadge compact", () => {
 	});
 });
 
+describe("TrendBadge against yesterday by the same time", () => {
+	it("says so in the visible text and in the spoken label", () => {
+		render(
+			<TrendBadge
+				trend={{ direction: "down", percent: -85, tone: "good" }}
+				comparedTo="yesterday by the same time"
+			/>,
+		);
+		const badge = screen.getByRole("img");
+		expect(badge.textContent).toBe("▼ 85% vs yesterday by the same time");
+		expect(badge.getAttribute("aria-label")).toBe(
+			"down 85% versus yesterday by the same time",
+		);
+	});
+});
+
 describe("SectionHeader", () => {
 	it("renders the title alone when there's no caption", () => {
 		render(<SectionHeader title="By Model" />);

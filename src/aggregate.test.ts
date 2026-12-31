@@ -16,8 +16,13 @@ import {
 import { percentile } from "./percentile.js";
 import { FIRST_PARTY_FALLBACK_LABEL, type PricedRow } from "./pricing.js";
 import { periodTotals, TOP_SESSIONS, unpricedModels } from "./usage-payload.js";
-import { previousWindowEnd, windowSpan } from "./usage-window.js";
+import {
+	previousPeriodStop,
+	previousWindowEnd,
+	windowSpan,
+} from "./usage-window.js";
 import { cacheLatency } from "./web/lib/latency.fixtures.js";
+import { describeTrend, trendOf } from "./web/lib/trend.js";
 
 // Every test runs in one fixed zone that observes daylight saving, never the machine's own. On a
 // UTC runner local days and UTC days coincide, so a bucketing that wrongly used UTC days would
@@ -2179,7 +2184,56 @@ describe("aggregateBreakdown", () => {
 				cacheWrite: 3,
 				reasoning: 2,
 				notionalCost: 0.75,
+				unpricedTokens: 0,
 			},
+		]);
+	});
+
+	it("counts only the tokens of an unpriced response as unpriced, beside the cost of the priced one", () => {
+		const [line, ...rest] = breakdown([
+			pricedRow({
+				timestamp: at(2026, 9, 19, 9),
+				notionalCost: 0.5,
+				tokens: { input: 400, output: 600 },
+			}),
+			pricedRow({
+				timestamp: at(2026, 9, 19, 10),
+				notionalCost: 0,
+				unpriced: true,
+				tokens: { input: 1000, cacheRead: 500, reasoning: 500 },
+			}),
+		]);
+		expect(rest).toEqual([]);
+		expect(line?.notionalCost).toBe(0.5);
+		expect(line?.input).toBe(1400);
+		expect(line?.unpricedTokens).toBe(2000);
+	});
+
+	it("keeps each line's unpriced tokens to its own model and day, and 0 where every response was priced", () => {
+		const out = breakdown([
+			pricedRow({
+				model: "known",
+				unpriced: false,
+				toolsReported: true,
+				tokens: { input: 10 },
+				notionalCost: 0,
+			}),
+			pricedRow({
+				model: "unknown",
+				unpriced: true,
+				tokens: { input: 7 },
+			}),
+			pricedRow({
+				model: "unknown",
+				timestamp: at(2026, 9, 18),
+				unpriced: true,
+				tokens: { output: 3 },
+			}),
+		]);
+		expect(out.map((r) => [r.day, r.model, r.unpricedTokens])).toEqual([
+			["2026-09-18", "unknown", 3],
+			["2026-09-19", "known", 0],
+			["2026-09-19", "unknown", 7],
 		]);
 	});
 
@@ -3186,4 +3240,166 @@ describe("tabulate", () => {
 			aggregateBreakdown(rows, 3, now()),
 		);
 	});
+});
+
+// myusage-gow.83: Today is part of a day, so it is compared with part of yesterday.
+describe("aggregateWindow: the previous period of Today", () => {
+	const row = (
+		month: number,
+		day: number,
+		hour: number,
+		minute: number,
+		cost: number,
+		model = "claude-sonnet-4-5",
+	) =>
+		pricedRow({
+			model,
+			timestamp: at(2026, month, day, hour, minute),
+			notionalCost: cost,
+			tokens: { input: cost * 10 },
+		});
+
+	/** Today at 09:00 on 4 March: yesterday's 08:00 and 15:00 responses, and today's 08:30 one. */
+	const march = () =>
+		tabulate([row(3, 3, 8, 0, 2), row(3, 3, 15, 0, 18), row(3, 4, 8, 30, 3)]);
+	const NINE = () => at(2026, 3, 4, 9, 0);
+
+	it("counts yesterday's responses up to the same clock time, and not the rest of the day", () => {
+		const got = aggregateWindow(
+			march(),
+			1,
+			NINE(),
+			null,
+			previousPeriodStop("today", NINE()),
+		);
+		expect(got.days.map((d) => d.notionalCost)).toEqual([3]);
+		expect(got.previous).toEqual({ notionalCost: 2, tokens: 20, responses: 1 });
+	});
+
+	it("would fail if faked: counting all of yesterday gives 20, so the change is a fall of 85%, not a rise of 50%", () => {
+		const cut = aggregateWindow(
+			march(),
+			1,
+			NINE(),
+			null,
+			previousPeriodStop("today", NINE()),
+		);
+		const whole = aggregateWindow(march(), 1, NINE(), null);
+		expect(whole.previous.notionalCost).toBe(20);
+		const today = cut.days[0]?.notionalCost as number;
+		const badge = (previous: number) =>
+			describeTrend(trendOf(today, previous, { risingIsBad: true }))?.text;
+		expect(badge(cut.previous.notionalCost)).toBe("▲ 50%");
+		expect(badge(whole.previous.notionalCost)).toBe("▼ 85%");
+	});
+
+	it("counts a response made at the very moment of the cut, and not one a millisecond after", () => {
+		const stop = previousPeriodStop("today", NINE());
+		const at9 = pricedRow({
+			timestamp: at(2026, 3, 3, 9, 0),
+			notionalCost: 1,
+		});
+		const after = pricedRow({
+			timestamp: new Date(at(2026, 3, 3, 9, 0).getTime() + 1),
+			notionalCost: 100,
+		});
+		const { previous } = aggregateWindow(
+			tabulate([at9, after]),
+			1,
+			NINE(),
+			null,
+			stop,
+		);
+		expect(previous.notionalCost).toBe(1);
+	});
+
+	it("follows the same cut per model", () => {
+		const table = tabulate([
+			row(3, 3, 8, 0, 2, "claude-sonnet-4-5"),
+			row(3, 3, 15, 0, 18, "claude-sonnet-4-5"),
+			row(3, 3, 7, 0, 5, "claude-opus-4-5"),
+			row(3, 3, 22, 0, 40, "claude-haiku-4-5"),
+		]);
+		const { previous, previousByModel } = aggregateWindow(
+			table,
+			1,
+			NINE(),
+			null,
+			previousPeriodStop("today", NINE()),
+		);
+		expect(
+			previousByModel.map((m) => [m.model, m.notionalCost, m.responses]),
+		).toEqual([
+			["claude-sonnet-4-5", 2, 1],
+			["claude-opus-4-5", 5, 1],
+		]);
+		expect(previous).toEqual({ notionalCost: 7, tokens: 70, responses: 2 });
+	});
+
+	it("with a source, cuts that source's rows the same way", () => {
+		const table = tabulate([
+			pricedRow({
+				source: "claude",
+				timestamp: at(2026, 3, 3, 8),
+				notionalCost: 1,
+			}),
+			pricedRow({
+				source: "claude",
+				timestamp: at(2026, 3, 3, 15),
+				notionalCost: 10,
+			}),
+			pricedRow({
+				source: "codex",
+				timestamp: at(2026, 3, 3, 8),
+				notionalCost: 100,
+			}),
+		]);
+		const { previous } = aggregateWindow(
+			table,
+			1,
+			NINE(),
+			"claude",
+			previousPeriodStop("today", NINE()),
+		);
+		expect(previous.notionalCost).toBe(1);
+	});
+
+	it.each([
+		{
+			name: "spring forward, 8 March (the day before is 23 hours long)",
+			now: () => at(2026, 3, 9, 9, 0),
+			day: [2026, 3, 8],
+		},
+		{
+			name: "on the spring-forward day itself",
+			now: () => at(2026, 3, 8, 9, 0),
+			day: [2026, 3, 7],
+		},
+		{
+			name: "fall back, 1 November (the day before is 25 hours long)",
+			now: () => at(2026, 11, 2, 9, 0),
+			day: [2026, 11, 1],
+		},
+		{
+			name: "on the fall-back day itself",
+			now: () => at(2026, 11, 1, 9, 0),
+			day: [2026, 10, 31],
+		},
+	])(
+		"keeps the local clock time across daylight saving: $name",
+		({ now, day }) => {
+			const [y, m, d] = day as [number, number, number];
+			const { previous } = aggregateWindow(
+				tabulate([
+					pricedRow({ timestamp: at(y, m, d, 8, 59), notionalCost: 1 }),
+					pricedRow({ timestamp: at(y, m, d, 9, 1), notionalCost: 100 }),
+				]),
+				1,
+				now(),
+				null,
+				previousPeriodStop("today", now()),
+			);
+			expect(previous).toMatchObject({ notionalCost: 1, responses: 1 });
+		},
+	);
 });

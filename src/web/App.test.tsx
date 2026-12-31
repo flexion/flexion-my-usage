@@ -184,6 +184,7 @@ const PAYLOAD: UsagePayload = {
 			cacheWrite: 0,
 			reasoning: 60,
 			notionalCost: 1.25,
+			unpricedTokens: 0,
 		},
 	],
 	sources: [],
@@ -1173,8 +1174,34 @@ describe("App", () => {
 			{
 				filename: "my-usage-30d-2026-09-01-to-2026-09-02.csv",
 				text:
-					"date,source,provider,model,responses,input_tokens,output_tokens,cache_read_tokens,cache_write_tokens,reasoning_tokens,notional_cost_usd\r\n" +
-					"2026-09-01,claude,p,alpha,2,100,240,300,0,60,1.250000\r\n",
+					"date,source,provider,model,responses,input_tokens,output_tokens,cache_read_tokens,cache_write_tokens,reasoning_tokens,notional_cost_usd,unpriced_tokens\r\n" +
+					"2026-09-01,claude,p,alpha,2,100,240,300,0,60,1.250000,0\r\n",
+			},
+		]);
+	});
+
+	it("downloads the window's usage by project folder when Download projects CSV is clicked", async () => {
+		const saved: { filename: string; text: string }[] = [];
+		render(
+			<App
+				loadDay={neverLoadDay}
+				save={(filename, text) => saved.push({ filename, text })}
+				load={async () => PAYLOAD}
+			/>,
+		);
+		const exportSection = await screen.findByRole("region", { name: "Export" });
+		fireEvent.click(
+			within(exportSection).getByRole("button", {
+				name: "Download projects CSV",
+			}),
+		);
+		expect(saved).toEqual([
+			{
+				filename: "my-usage-30d-2026-09-01-to-2026-09-02-by-project.csv",
+				text:
+					"project,path,responses,tokens,notional_cost_usd\r\n" +
+					"code/app,/home/me/code/app,2,400,1.250000\r\n" +
+					"TOTAL,,2,400,1.250000\r\n",
 			},
 		]);
 	});
@@ -1206,6 +1233,32 @@ describe("App", () => {
 		expect(saved[0]?.filename).toMatch(/^my-usage-7d-/);
 		expect(saved[0]?.text).toContain(",m-7d,");
 		expect(saved[0]?.text).not.toContain(",m-30d,");
+	});
+
+	it("exports Last month under a filename naming the month's first and last day", async () => {
+		window.history.replaceState(null, "", "/?window=last-month");
+		const saved: { filename: string; text: string }[] = [];
+		const february = (day: string): UsagePayload["days"][number] => ({
+			...(PAYLOAD.days[0] as UsagePayload["days"][number]),
+			day,
+		});
+		const load = async () => ({
+			...PAYLOAD,
+			days: [february("2026-02-01"), february("2026-02-28")],
+		});
+		render(
+			<App
+				loadDay={neverLoadDay}
+				save={(filename, text) => saved.push({ filename, text })}
+				load={load}
+			/>,
+		);
+		fireEvent.click(
+			await screen.findByRole("button", { name: "Download CSV" }),
+		);
+		expect(saved.map((file) => file.filename)).toEqual([
+			"my-usage-last-month-2026-02-01-to-2026-02-28.csv",
+		]);
 	});
 
 	it("a failed load shows the error and a hint instead of the dashboard", async () => {
@@ -1621,6 +1674,7 @@ const COSTS: Record<UsageWindow, number> = {
 	"30d": 30,
 	"90d": 90,
 	mtd: 15,
+	"last-month": 31,
 };
 
 /** What a window's payload costs: its own figure, and $11 for any custom range. */
@@ -1659,7 +1713,7 @@ function pressed(name: string): string | null {
 }
 
 describe("App: the time-window picker", () => {
-	it("offers Today, 7, 30 and 90 days, month to date and a custom range, with the default (30 days) selected", async () => {
+	it("offers Today, 7, 30 and 90 days, month to date, last month and a custom range, with the default (30 days) selected", async () => {
 		const { requested, load } = recordingLoad();
 		render(<App loadDay={neverLoadDay} save={noSave} load={load} />);
 		const group = screen.getByRole("group", { name: "Time window" });
@@ -1673,6 +1727,7 @@ describe("App: the time-window picker", () => {
 			"30 days",
 			"90 days",
 			"Month to date",
+			"Last month",
 			"Custom",
 		]);
 		expect(pressed("30 days")).toBe("true");
@@ -1695,7 +1750,7 @@ describe("App: the time-window picker", () => {
 		expect(cost.textContent).toContain("Last 7 days");
 	});
 
-	it("choosing Today asks for it, puts it in the address, and the tiles compare with the previous day", async () => {
+	it("choosing Today asks for it, puts it in the address, and the tiles and By Model compare with yesterday by the same time", async () => {
 		// Each window answers with its real number of days: 30 for the default, one for Today.
 		const requested: WindowSelection[] = [];
 		const load = async (window: WindowSelection) => {
@@ -1720,12 +1775,32 @@ describe("App: the time-window picker", () => {
 		expect(kpi().textContent).toContain("Today");
 		expect(kpi().textContent).not.toContain("Last");
 		expect(within(kpi()).getByRole("img").getAttribute("aria-label")).toMatch(
-			/ versus the previous day$/,
+			/ versus yesterday by the same time$/,
 		);
+		expect(kpi().textContent).toContain("vs yesterday by the same time");
+		const byModel = screen.getByRole("region", { name: "By model" });
+		const modelBadges = within(byModel)
+			.getAllByRole("img")
+			.filter((badge) => badge.getAttribute("aria-label")?.includes("versus"));
+		expect(modelBadges.length).toBeGreaterThan(0);
+		for (const badge of modelBadges) {
+			expect(badge.getAttribute("aria-label")).toMatch(
+				/ versus yesterday by the same time$/,
+			);
+		}
 		// The chart's caption says Today too, rather than counting its days.
 		const chart = screen.getByRole("region", { name: "Daily Cost" });
 		expect(chart.textContent).toContain("Today");
 		expect(chart.textContent).not.toMatch(/Last \d+ days/);
+		// Its dashed reference line is yesterday's part-day total, not a per-day average.
+		expect(chart.textContent).toContain("Yesterday by this time $0.50");
+		expect(chart.textContent).not.toContain("Prev period avg");
+		expect(
+			screen.getByRole("img", { name: /^Daily / }).getAttribute("aria-label"),
+		).toContain("Yesterday by this time $0.50");
+		expect(byModel.textContent).toContain(
+			"vs yesterday by the same time (cost)",
+		);
 		await expectNoAxeViolations(document.body);
 	});
 
@@ -1771,6 +1846,39 @@ describe("App: the time-window picker", () => {
 		const chart = screen.getByRole("region", { name: "Daily Cost" });
 		expect(chart.textContent).toContain("Month to date");
 		expect(chart.textContent).not.toMatch(/Last \d+ days/);
+	});
+
+	it("starts on last month when the URL says so, and labels it as such", async () => {
+		window.history.replaceState(null, "", "/?window=last-month");
+		const { requested, load } = recordingLoad();
+		render(<App loadDay={neverLoadDay} save={noSave} load={load} />);
+		const cost = await screen.findByRole("region", { name: "Notional Cost" });
+		expect(requested).toEqual(["last-month"]);
+		expect(pressed("Last month")).toBe("true");
+		expect(pressed("30 days")).toBe("false");
+		expect(cost.textContent).toContain("Last month");
+		const chart = screen.getByRole("region", { name: "Daily Cost" });
+		expect(chart.textContent).toContain("Last month");
+		expect(chart.textContent).not.toMatch(/Last \d+ days/);
+	});
+
+	it("choosing Last month asks for it and puts it in the address, where a reload finds it", async () => {
+		const first = recordingLoad();
+		const view = render(
+			<App loadDay={neverLoadDay} save={noSave} load={first.load} />,
+		);
+		await screen.findByRole("region", { name: "Notional Cost" });
+		fireEvent.click(screen.getByRole("button", { name: "Last month" }));
+		await kpiCost("$31.00");
+		expect(first.requested).toEqual(["30d", "last-month"]);
+		expect(window.location.search).toBe("?window=last-month");
+		view.unmount();
+
+		const reloaded = recordingLoad();
+		render(<App loadDay={neverLoadDay} save={noSave} load={reloaded.load} />);
+		await kpiCost("$31.00");
+		expect(reloaded.requested).toEqual(["last-month"]);
+		expect(pressed("Last month")).toBe("true");
 	});
 
 	it("an unknown window in the URL falls back to the default", async () => {
@@ -1940,6 +2048,7 @@ function payloadForSource(
 				cacheWrite: 0,
 				reasoning: 0,
 				notionalCost: cost,
+				unpricedTokens: 0,
 			},
 		],
 		days: [
@@ -3136,6 +3245,99 @@ describe("App: the custom date range", () => {
 		expect(window.location.search).toBe("");
 	});
 
+	it.each<[string, string, string]>([
+		["Month to date", "2026-03-01", "2026-03-15"],
+		["7 days", "2026-03-09", "2026-03-15"],
+		["Today", "2026-03-15", "2026-03-15"],
+		["Last month", "2026-02-01", "2026-02-28"],
+	])(
+		"opens on the days of %s when Custom is pressed from it",
+		async (button, from, to) => {
+			const { requested, load } = rangeLoad();
+			render(
+				<App loadDay={neverLoadDay} save={noSave} load={load} now={clock} />,
+			);
+			await screen.findByRole("region", { name: "Notional Cost" });
+			fireEvent.click(screen.getByRole("button", { name: button }));
+			await waitFor(() => expect(pressed(button)).toBe("true"));
+			await screen.findByRole("region", { name: "Notional Cost" });
+			const before = requested.length;
+			const cost = screen.getByRole("region", {
+				name: "Notional Cost",
+			}).textContent;
+			open();
+			expect((startField() as HTMLInputElement).value).toBe(from);
+			expect((endField() as HTMLInputElement).value).toBe(to);
+			// Nothing changes and nothing is asked for until Apply.
+			expect(requested.length).toBe(before);
+			expect(
+				screen.getByRole("region", { name: "Notional Cost" }).textContent,
+			).toBe(cost);
+			expect(screen.queryByRole("alert")).toBeNull();
+		},
+	);
+
+	it("opens on the default 30 days' own days when the page is showing them", async () => {
+		const { load } = rangeLoad();
+		render(
+			<App loadDay={neverLoadDay} save={noSave} load={load} now={clock} />,
+		);
+		await screen.findByRole("region", { name: "Notional Cost" });
+		open();
+		expect((startField() as HTMLInputElement).value).toBe("2026-02-14");
+		expect((endField() as HTMLInputElement).value).toBe("2026-03-15");
+	});
+
+	it("applies the prefilled days untouched as the custom range", async () => {
+		const { requested, load } = rangeLoad();
+		render(
+			<App loadDay={neverLoadDay} save={noSave} load={load} now={clock} />,
+		);
+		await screen.findByRole("region", { name: "Notional Cost" });
+		fireEvent.click(screen.getByRole("button", { name: "7 days" }));
+		await waitFor(() => expect(requested).toContain("7d"));
+		open();
+		apply();
+		await kpiCost("$11.00");
+		expect(requested.at(-1)).toEqual({ from: "2026-03-09", to: "2026-03-15" });
+	});
+
+	it("stops both pickers at today, and the end's at the start", async () => {
+		const { load } = rangeLoad();
+		render(
+			<App loadDay={neverLoadDay} save={noSave} load={load} now={clock} />,
+		);
+		await screen.findByRole("region", { name: "Notional Cost" });
+		open();
+		expect(startField().getAttribute("max")).toBe("2026-03-15");
+		expect(endField().getAttribute("max")).toBe("2026-03-15");
+		expect(startField().getAttribute("min")).toBeNull();
+		expect(endField().getAttribute("min")).toBe("2026-02-14");
+		fireEvent.change(startField(), { target: { value: "2026-03-05" } });
+		expect(endField().getAttribute("min")).toBe("2026-03-05");
+		fireEvent.change(startField(), { target: { value: "" } });
+		expect(endField().getAttribute("min")).toBeNull();
+	});
+
+	it("stops the pickers at the local day: late on the 14th west of UTC it is the 15th in UTC", async () => {
+		vi.stubEnv("TZ", "Pacific/Pago_Pago");
+		try {
+			const late = () => new Date(2026, 2, 14, 23, 30);
+			expect(late().toISOString().slice(0, 10)).toBe("2026-03-15");
+			const { load } = rangeLoad();
+			render(
+				<App loadDay={neverLoadDay} save={noSave} load={load} now={late} />,
+			);
+			await screen.findByRole("region", { name: "Notional Cost" });
+			open();
+			expect(startField().getAttribute("max")).toBe("2026-03-14");
+			expect(endField().getAttribute("max")).toBe("2026-03-14");
+			expect((endField() as HTMLInputElement).value).toBe("2026-03-14");
+		} finally {
+			vi.unstubAllEnvs();
+		}
+	});
+
 	it("applying a good range loads it, keeps it in the URL, and every section names it", async () => {
 		const { requested, load } = rangeLoad();
 		render(
@@ -3180,6 +3382,14 @@ describe("App: the custom date range", () => {
 		apply();
 		await kpiCost("$11.00");
 		expect(requested.at(-1)).toEqual({ from: "2026-03-15", to: "2026-03-15" });
+		// A whole chosen day is compared with the whole day before it, not Today's part of one.
+		const badge = within(
+			screen.getByRole("region", { name: "Notional Cost" }),
+		).getByRole("img");
+		expect(badge.getAttribute("aria-label")).toMatch(
+			/ versus the previous day$/,
+		);
+		expect(badge.textContent).toContain("vs previous day");
 	});
 
 	it("starts on the range named in the URL, with the fields filled in, so a reload keeps it", async () => {
@@ -3742,6 +3952,24 @@ describe("App: the month-to-date projection (myusage-gow.31)", () => {
 		fireEvent.click(screen.getByRole("button", { name: "30 days" }));
 		await kpiCost("$30.00");
 		expect(projectionLine()).toBeNull();
+	});
+
+	it("shows no line for Last month, a finished month with nothing left to project", async () => {
+		window.history.replaceState(null, "", "/?window=last-month");
+		render(
+			<App
+				loadDay={neverLoadDay}
+				save={noSave}
+				load={async (window) =>
+					withDays(payloadFor(window, 0), monthDays(2026, 8, evenCosts(31, 10)))
+				}
+				now={today}
+			/>,
+		);
+		await kpiCost("$310.00");
+		expect(pressed("Last month")).toBe("true");
+		expect(projectionLine()).toBeNull();
+		expect(screen.queryByText(/so far/)).toBeNull();
 	});
 
 	it("follows the source: one source picked shows that source's figures, outside the live announcer", async () => {

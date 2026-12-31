@@ -21,11 +21,12 @@ import { sourceLabel } from "../usage-source";
 import { type UsageVersion, versionChanged } from "../usage-version";
 import {
 	CUSTOM_WINDOW,
-	type DateRange,
+	comparesToSameTime,
 	selectionLabel,
 	type UsageWindow,
 	WINDOW_OPTIONS,
 	type WindowSelection,
+	windowDays,
 } from "../usage-window";
 import { UsageRequestError } from "./api";
 import { ErrorBoundary } from "./components/ErrorBoundary";
@@ -208,6 +209,7 @@ function Dashboard({
 						totals={periodTotals(days)}
 						previous={previous}
 						previousDays={days.length}
+						sameTimeOfDay={comparesToSameTime(window)}
 						planMonthlyPrice={payload.planMonthlyPrice}
 						windowLabel={selectionLabel(window)}
 						projection={monthProjection(window, days)}
@@ -222,6 +224,7 @@ function Dashboard({
 				<DailyCostSection
 					days={days}
 					previous={previous}
+					sameTimeOfDay={comparesToSameTime(window)}
 					today={today}
 					labelFor={labelFor}
 					windowLabel={selectionLabel(window)}
@@ -242,6 +245,7 @@ function Dashboard({
 					windowLabel={selectionLabel(window)}
 					previous={previousByModel}
 					previousDays={days.length}
+					sameTimeOfDay={comparesToSameTime(window)}
 				/>
 			))}
 			{guard("Needs pricing", SECTION_IDS.needsPricing, () => (
@@ -288,6 +292,7 @@ function Dashboard({
 			{guard("Export", SECTION_IDS.export, () => (
 				<ExportSection
 					rows={breakdown}
+					projects={projects}
 					filename={csvFilename(window, days, source)}
 					windowLabel={selectionLabel(window)}
 					save={save}
@@ -433,8 +438,6 @@ const realNow = () => new Date();
 const WINDOW_PICKER_OPTIONS: ToggleOption<
 	UsageWindow | typeof CUSTOM_WINDOW
 >[] = [...WINDOW_OPTIONS, { value: CUSTOM_WINDOW, label: "Custom" }];
-
-const NO_RANGE: DateRange = { from: "", to: "" };
 
 /** The baseline before any payload has loaded; a check never runs while it is still the one held. */
 const NO_READING: UsageVersion = { newest: {}, skipped: 0, total: 0 };
@@ -598,7 +601,13 @@ export function App({
 				const day = dayKey(now());
 				const dayMoved =
 					typeof selection === "string" && loadedDay.current !== day;
-				if (!dayMoved && !versionChanged(known.current, version))
+				// Today is compared with yesterday up to the same clock time, which moves every minute
+				// though no usage landed (myusage-gow.83), so it is asked for again at every check.
+				if (
+					!dayMoved &&
+					!comparesToSameTime(selection) &&
+					!versionChanged(known.current, version)
+				)
 					return "worked";
 				const payload = await load(selection, requestedSource);
 				if (!active) return "dropped";
@@ -735,7 +744,7 @@ export function App({
 			{(custom || opening) && (
 				<RangeForm
 					key={custom ? selectionKey : "new"}
-					initial={custom ? selection : NO_RANGE}
+					initial={custom ? selection : windowDays(selection, now())}
 					problem={problem}
 					now={now}
 					onApply={(range) => {

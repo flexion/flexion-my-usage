@@ -464,6 +464,7 @@ export function ModelTableSection({
 	windowLabel,
 	previous,
 	previousDays,
+	sameTimeOfDay,
 }: {
 	/** Every day of the window: the model drawer draws its series from them. */
 	days: DayBucket[];
@@ -479,6 +480,8 @@ export function ModelTableSection({
 	previous: PreviousModelTotals[];
 	/** How many days that window (and this one) cover, for the change's spoken label. */
 	previousDays: number;
+	/** True for Today: the change is against yesterday up to the same clock time. */
+	sameTimeOfDay: boolean;
 }) {
 	// The rank is in the address (myusage-gow.73), not state here: the dashboard is swapped for a
 	// loading skeleton at every window or source pick, which unmounts this section. A toggle is
@@ -516,10 +519,14 @@ export function ModelTableSection({
 		setOpen(id);
 	};
 	const mixOf = (rows: ModelRow[]) => costMixOf(rows, pricedTokens, rates);
+	// The last column's heading says what the change is against: Today's is part of yesterday.
+	const compareHeading = `vs ${
+		sameTimeOfDay ? previousLabel(previousDays, true) : "previous"
+	} (${measure})`;
 	const rowProps = {
 		measure,
 		total,
-		comparedTo: previousLabel(previousDays),
+		comparedTo: previousLabel(previousDays, sameTimeOfDay),
 	};
 	return (
 		<Card
@@ -620,7 +627,7 @@ export function ModelTableSection({
 										Share
 									</MeasureHeader>
 									<MeasureHeader column={null} measure={measure} last>
-										vs previous ({measure})
+										{compareHeading}
 									</MeasureHeader>
 								</tr>
 							</thead>

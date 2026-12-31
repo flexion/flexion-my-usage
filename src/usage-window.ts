@@ -6,11 +6,19 @@
 // imports on purpose, like usage-payload.ts: src/web/ type-checks against this file under its
 // own DOM-only tsconfig.
 
-export const WINDOW_IDS = ["today", "7d", "30d", "90d", "mtd"] as const;
+export const WINDOW_IDS = [
+	"today",
+	"7d",
+	"30d",
+	"90d",
+	"mtd",
+	"last-month",
+] as const;
 
 /**
  * `today` is the current local calendar day, midnight to now (not the last 24 hours); `7d`/`30d`/`90d`
- * are rolling windows ending today; `mtd` runs from the 1st of this month.
+ * are rolling windows ending today; `mtd` runs from the 1st of this month; `last-month` is the whole
+ * previous calendar month, the 1st to its last day, and so ends before today.
  */
 export type UsageWindow = (typeof WINDOW_IDS)[number];
 
@@ -41,6 +49,7 @@ export const WINDOW_OPTIONS: { value: UsageWindow; label: string }[] = [
 	{ value: "30d", label: "30 days" },
 	{ value: "90d", label: "90 days" },
 	{ value: "mtd", label: "Month to date" },
+	{ value: "last-month", label: "Last month" },
 ];
 
 /**
@@ -52,7 +61,7 @@ export function parseWindow(value: string | null | undefined): UsageWindow {
 	return WINDOW_IDS.find((id) => id === value) ?? DEFAULT_WINDOW;
 }
 
-/** How many local calendar days, ending today, the window covers. */
+/** How many local calendar days the window covers: ending today, or for `last-month` the previous month's. */
 export function windowDayCount(window: UsageWindow, now: Date): number {
 	switch (window) {
 		case "today":
@@ -65,6 +74,9 @@ export function windowDayCount(window: UsageWindow, now: Date): number {
 			return 90;
 		case "mtd":
 			return now.getDate();
+		case "last-month":
+			// Day 0 of this month is the last day of the previous one, however long either is.
+			return new Date(now.getFullYear(), now.getMonth(), 0).getDate();
 	}
 }
 
@@ -83,12 +95,45 @@ export function previousWindowEnd(now: Date, dayCount: number): Date {
 	);
 }
 
+/**
+ * Whether the previous period is only as much of its day as Today has had of this one: true for
+ * Today alone. Every other window and every custom range, a one-day range included, is a whole
+ * number of finished days and is compared with whole days.
+ */
+export function comparesToSameTime(selection: WindowSelection): boolean {
+	return selection === "today";
+}
+
+/**
+ * The moment the previous period stops, for the aggregation: for Today, the same local clock
+ * time on the day before `now`, so a morning is not set against a whole day (myusage-gow.83);
+ * nothing for any other selection, whose previous period is whole days. Worked out from local
+ * calendar fields, not by taking 24 hours off, so a 23- or 25-hour day around a daylight-saving
+ * change cannot move it.
+ */
+export function previousPeriodStop(
+	selection: WindowSelection,
+	now: Date,
+): Date | undefined {
+	if (!comparesToSameTime(selection)) return undefined;
+	return new Date(
+		now.getFullYear(),
+		now.getMonth(),
+		now.getDate() - 1,
+		now.getHours(),
+		now.getMinutes(),
+		now.getSeconds(),
+		now.getMilliseconds(),
+	);
+}
+
 const LABELS: Record<UsageWindow, string> = {
 	today: "Today",
 	"7d": "Last 7 days",
 	"30d": "Last 30 days",
 	"90d": "Last 90 days",
 	mtd: "Month to date",
+	"last-month": "Last month",
 };
 
 /** The window's name as the KPI tiles' sub-lines say it. */
@@ -115,6 +160,46 @@ export function isDay(value: string | null | undefined): value is string {
 		DAY_PATTERN.test(value) &&
 		new Date(dayStamp(value)).toISOString().slice(0, 10) === value
 	);
+}
+
+/** A local date's calendar day as YYYY-MM-DD, whatever day it is in UTC. */
+function dayOf(year: number, month: number, date: number): string {
+	// Date normalises an overflowing month or date (day 0 is the previous month's last day).
+	const d = new Date(year, month, date);
+	const pad = (n: number) => String(n).padStart(2, "0");
+	return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+}
+
+/**
+ * The first and last local day a fixed window covers at `now`, as a custom range's fields take
+ * them (myusage-gow.86): Custom opens on the days of the window that was on show.
+ */
+export function windowDays(window: UsageWindow, now: Date): DateRange {
+	const year = now.getFullYear();
+	const month = now.getMonth();
+	const date = now.getDate();
+	if (window === "last-month") {
+		return { from: dayOf(year, month - 1, 1), to: dayOf(year, month, 0) };
+	}
+	return {
+		from: dayOf(year, month, date - windowDayCount(window, now) + 1),
+		to: dayOf(year, month, date),
+	};
+}
+
+/**
+ * What the two date fields' own pickers are told: neither goes past today's local day (`max`),
+ * and the end goes no earlier than a start that is a real day (`endMin`). Hints for the picker
+ * only; checkRange stays the rule.
+ */
+export function pickerLimits(
+	from: string,
+	now: Date,
+): { max: string; endMin: string | undefined } {
+	return {
+		max: dayOf(now.getFullYear(), now.getMonth(), now.getDate()),
+		endMin: isDay(from) ? from : undefined,
+	};
 }
 
 export type RangeCheck =
@@ -168,13 +253,21 @@ export function checkRange(
 
 /**
  * How many days a selection covers and the moment they end at, for the aggregation: a fixed
- * window ends now; a range ends at noon on its last day (noon, like previousWindowEnd, is never
+ * window ends now, except Last month, which ends at noon on the previous month's last day; a
+ * range ends at noon on its last day (noon, like previousWindowEnd, is never
  * a time that doesn't exist on the day). The range must already have passed checkRange.
  */
 export function windowSpan(
 	selection: WindowSelection,
 	now: Date,
 ): { dayCount: number; end: Date } {
+	if (selection === "last-month") {
+		// Noon on day 0 of this month: the previous month's last day, whatever day it is now.
+		return {
+			dayCount: windowDayCount(selection, now),
+			end: new Date(now.getFullYear(), now.getMonth(), 0, 12),
+		};
+	}
 	if (typeof selection === "string") {
 		return { dayCount: windowDayCount(selection, now), end: now };
 	}

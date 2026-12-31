@@ -2,7 +2,7 @@
 // explained beside the fields it is about and loads nothing; what was typed stays, to be fixed
 // in place.
 import { type CSSProperties, useId, useState } from "react";
-import { checkRange, type DateRange } from "../../usage-window";
+import { checkRange, type DateRange, pickerLimits } from "../../usage-window";
 import { ON_ACCENT } from "../lib/chartTheme";
 
 const FIELD: CSSProperties = {
@@ -31,7 +31,7 @@ export function RangeForm({
 	now,
 	onApply,
 }: {
-	/** The fields' starting text: the range in the URL (even a bad one), or empty. */
+	/** The fields' starting text: the range in the URL (even a bad one), or the days of the window Custom was pressed from. */
 	initial: DateRange;
 	/** Why the range in the URL can't be shown, or null. */
 	problem: string | null;
@@ -46,8 +46,13 @@ export function RangeForm({
 	const explanationId = useId();
 	const message = refused ?? problem;
 	const describedBy = message === null ? undefined : explanationId;
+	// The pickers stop at today; only a hint, since a typed date gets past it and Apply checks.
+	const { max, endMin } = pickerLimits(from, now());
 	return (
 		<form
+			// The browser's own check against max and min would stop a submit before checkRange
+			// spoke; the pickers' limits are a hint and checkRange is the rule.
+			noValidate
 			onSubmit={(event) => {
 				event.preventDefault();
 				const checked = checkRange(from, to, now());
@@ -66,6 +71,7 @@ export function RangeForm({
 				<input
 					type="date"
 					value={from}
+					max={max}
 					onChange={(event) => setFrom(event.target.value)}
 					aria-invalid={message !== null}
 					aria-describedby={describedBy}
@@ -77,6 +83,8 @@ export function RangeForm({
 				<input
 					type="date"
 					value={to}
+					min={endMin}
+					max={max}
 					onChange={(event) => setTo(event.target.value)}
 					aria-invalid={message !== null}
 					aria-describedby={describedBy}

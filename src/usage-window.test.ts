@@ -679,12 +679,13 @@ describe("pickerLimits", () => {
 		expect(pickerLimits("2026-03-01", now).endMin).toBe("2026-03-01");
 	});
 
-	it.each([["", "empty"], ["2026-02-30", "not a real day"], ["soon", "text"]])(
-		"puts no lower limit on the end when the start is %j (%s)",
-		(from) => {
-			expect(pickerLimits(from, now).endMin).toBeUndefined();
-		},
-	);
+	it.each([
+		["", "empty"],
+		["2026-02-30", "not a real day"],
+		["soon", "text"],
+	])("puts no lower limit on the end when the start is %j (%s)", (from) => {
+		expect(pickerLimits(from, now).endMin).toBeUndefined();
+	});
 });
 
 describe("pickerLimits in a zone behind UTC", () => {

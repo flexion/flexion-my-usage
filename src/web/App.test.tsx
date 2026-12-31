@@ -3219,33 +3219,37 @@ describe("App: the custom date range", () => {
 		expect(window.location.search).toBe("");
 	});
 
-	it.each<[string, string, string, string]>([
-		["Month to date", "2026-03-01", "2026-03-01", "2026-03-15"],
-		["7 days", "2026-03-09", "2026-03-09", "2026-03-15"],
-		["Today", "2026-03-15", "2026-03-15", "2026-03-15"],
-		["Last month", "2026-02-01", "2026-02-01", "2026-02-28"],
-	])("opens on the days of %s when Custom is pressed from it", async (button, _first, from, to) => {
-		const { requested, load } = rangeLoad();
-		render(
-			<App loadDay={neverLoadDay} save={noSave} load={load} now={clock} />,
-		);
-		await screen.findByRole("region", { name: "Notional Cost" });
-		fireEvent.click(screen.getByRole("button", { name: button }));
-		await waitFor(() => expect(pressed(button)).toBe("true"));
-		await screen.findByRole("region", { name: "Notional Cost" });
-		const before = requested.length;
-		const cost = screen.getByRole("region", { name: "Notional Cost" })
-			.textContent;
-		open();
-		expect((startField() as HTMLInputElement).value).toBe(from);
-		expect((endField() as HTMLInputElement).value).toBe(to);
-		// Nothing changes and nothing is asked for until Apply.
-		expect(requested.length).toBe(before);
-		expect(
-			screen.getByRole("region", { name: "Notional Cost" }).textContent,
-		).toBe(cost);
-		expect(screen.queryByRole("alert")).toBeNull();
-	});
+	it.each<[string, string, string]>([
+		["Month to date", "2026-03-01", "2026-03-15"],
+		["7 days", "2026-03-09", "2026-03-15"],
+		["Today", "2026-03-15", "2026-03-15"],
+		["Last month", "2026-02-01", "2026-02-28"],
+	])(
+		"opens on the days of %s when Custom is pressed from it",
+		async (button, from, to) => {
+			const { requested, load } = rangeLoad();
+			render(
+				<App loadDay={neverLoadDay} save={noSave} load={load} now={clock} />,
+			);
+			await screen.findByRole("region", { name: "Notional Cost" });
+			fireEvent.click(screen.getByRole("button", { name: button }));
+			await waitFor(() => expect(pressed(button)).toBe("true"));
+			await screen.findByRole("region", { name: "Notional Cost" });
+			const before = requested.length;
+			const cost = screen.getByRole("region", {
+				name: "Notional Cost",
+			}).textContent;
+			open();
+			expect((startField() as HTMLInputElement).value).toBe(from);
+			expect((endField() as HTMLInputElement).value).toBe(to);
+			// Nothing changes and nothing is asked for until Apply.
+			expect(requested.length).toBe(before);
+			expect(
+				screen.getByRole("region", { name: "Notional Cost" }).textContent,
+			).toBe(cost);
+			expect(screen.queryByRole("alert")).toBeNull();
+		},
+	);
 
 	it("opens on the default 30 days' own days when the page is showing them", async () => {
 		const { load } = rangeLoad();

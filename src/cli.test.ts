@@ -3459,7 +3459,15 @@ describe("runCli: the oldest day each source still has (myusage-gow.72)", () => 
 						],
 					},
 				],
-				["/c/c.jsonl", { source: "claude", mtimeMs: mtime(12, 14), rows: [] }],
+				[
+					"/c/c.jsonl",
+					{
+						source: "claude",
+						mtimeMs: mtime(12, 14),
+						// Earlier than opencode's: it does not move opencode's day.
+						rows: [response("c1", "claude", new Date(2026, 7, 1, 9))],
+					},
+				],
 			]),
 		);
 		const r = record(d.deps);

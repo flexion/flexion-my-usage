@@ -144,6 +144,15 @@ describe("coverageNote", () => {
 		expect(coverageNote({ codex: "2026-12-29" }, days)).toBeNull();
 	});
 
+	it("does not read a source named like an Object.prototype member as having an oldest day", () => {
+		const days = daysEnding("2026-12-30", 30, ["constructor"]);
+		expect(coverageNote({}, days)).toBeNull();
+		expect(startsBeforeCoverage({}, days)).toBe(false);
+		expect(coverageNote({ constructor: "2026-12-14" }, days)).toContain(
+			"constructor session files on this machine go back to 2026-12-14.",
+		);
+	});
+
 	it("is null for a window with no days", () => {
 		expect(coverageNote(OLDEST, [])).toBeNull();
 	});

@@ -3850,7 +3850,8 @@ describe("App: how far back each source's files reach (myusage-gow.72)", () => {
 		it("keeps the projection as it is when the month's first day is on or after every oldest day", async () => {
 			await renderAt(
 				"/?window=mtd",
-				loadWith({ claude: "2026-12-01", codex: "2026-11-02" }),
+				// The 30 days before December 1 start on November 1: nothing is cut off anywhere.
+				loadWith({ claude: "2026-11-01", codex: "2026-10-01" }),
 			);
 			// Thirty days at $2 are $60 so far; 60 / 30 x 31 = $62.
 			expect(projectionLine()?.textContent).toBe(

@@ -27,6 +27,7 @@ import type {
 	SourceHandle,
 	SourceReadOptions,
 } from "./sources/types.js";
+import { oldestDays } from "./usage-coverage.js";
 import { usagePayloadJson } from "./usage-payload.js";
 import { sourcesIn } from "./usage-source.js";
 import { newestBySource, type UsageVersion } from "./usage-version.js";
@@ -144,6 +145,11 @@ type ReadResult =
 interface Scan {
 	handles: SourceHandle[];
 	reads: ReadResult[];
+	/**
+	 * The size and time each handle's file had when this look took them, in the order of
+	 * `handles`; none for a handle that is not stamped (opencode's) or whose stat failed.
+	 */
+	stamps: (FileStamp | undefined)[];
 	/** Every database's rows, a response copied into a second transcript counted once. */
 	rows: NormalizedUsageRow[];
 }
@@ -155,6 +161,12 @@ const ALWAYS_READ_SOURCE = "opencode";
 interface KeptRead {
 	stamp: FileStamp;
 	result: Extract<ReadResult, { ok: true }>;
+}
+
+/** What one handle's look came to: how its read went, and the stamp it was taken with. */
+interface Looked {
+	result: ReadResult;
+	stamp: FileStamp | undefined;
 }
 
 /** The size and time `deps.stat` reports, or none when it cannot say. */
@@ -202,10 +214,10 @@ function scanner(
 		// Each handle's read is caught right here, not left to reject out of this pool: a promise
 		// that always resolves (to an ok/error result) can never abort the run its sibling reads
 		// are part of.
-		const reads = await mapBounded(
+		const looked = await mapBounded(
 			handles,
 			READ_CONCURRENCY,
-			async (handle): Promise<ReadResult> => {
+			async (handle): Promise<Looked> => {
 				const key = `${handle.source}\0${handle.path}`;
 				const stamp =
 					handle.source === ALWAYS_READ_SOURCE
@@ -214,7 +226,7 @@ function scanner(
 				const before = kept.get(key);
 				if (stamp !== undefined && before && sameStamp(before.stamp, stamp)) {
 					next.set(key, before);
-					return before.result;
+					return { result: before.result, stamp };
 				}
 				try {
 					const result: ReadResult = {
@@ -222,17 +234,18 @@ function scanner(
 						rows: await deps.read(handle, readOptions),
 					};
 					if (stamp !== undefined) next.set(key, { stamp, result });
-					return result;
+					return { result, stamp };
 				} catch (error) {
-					return { ok: false, handle, error };
+					return { result: { ok: false, handle, error }, stamp };
 				}
 			},
 		);
 		kept = next;
+		const reads = looked.map((one) => one.result);
 		const rows = dedupeRows(
 			reads.flatMap((result) => (result.ok ? result.rows : [])),
 		);
-		return { handles, reads, rows };
+		return { handles, reads, stamps: looked.map((one) => one.stamp), rows };
 	};
 }
 
@@ -283,6 +296,11 @@ interface Snapshot {
 	 */
 	skipped: { skipped: number; total: number };
 	/**
+	 * How far back each source's usage reaches (myusage-gow.72), from the file times this look
+	 * already took and the rows it already read: no file is asked anything more.
+	 */
+	oldestDays: Record<string, string>;
+	/**
 	 * What the version route answers for this look, and what every data answer carries
 	 * (myusage-gow.63): the page's baseline comes from the payload it shows, so a check that reads
 	 * differently refetches and nothing landing between the two can be missed. The skipped counts
@@ -291,6 +309,42 @@ interface Snapshot {
 	 * (myusage-8z8).
 	 */
 	reading: UsageVersion;
+}
+
+/**
+ * Each source's oldest day (myusage-gow.72). A source read from per-session files goes by the
+ * last-modified time of its oldest file, which is what a cleanup of old files deletes by, not by
+ * the dates of the responses inside it (a transcript last written on the 14th can hold a response
+ * from September). The opencode database is one file written all the time, so it is the day of
+ * its earliest response.
+ */
+function oldestDaysOf(scan: Scan): Record<string, string> {
+	return oldestDays([
+		...scan.handles.flatMap((handle, i) => {
+			const stamp = scan.stamps[i];
+			return stamp === undefined
+				? []
+				: [{ source: handle.source, at: new Date(stamp.mtimeMs) }];
+		}),
+		...earliestOf(scan.rows, ALWAYS_READ_SOURCE),
+	]);
+}
+
+/** The earliest response of `source` among `rows` as a time to take the day of; none when it has no row. */
+function earliestOf(
+	rows: readonly NormalizedUsageRow[],
+	source: string,
+): { source: string; at: Date }[] {
+	let earliest: Date | undefined;
+	for (const row of rows) {
+		if (
+			row.source === source &&
+			(earliest === undefined || row.timestamp < earliest)
+		) {
+			earliest = row.timestamp;
+		}
+	}
+	return earliest === undefined ? [] : [{ source, at: earliest }];
 }
 
 function snapshotOf(scan: Scan, priced: PricedRow[]): Snapshot {
@@ -303,6 +357,7 @@ function snapshotOf(scan: Scan, priced: PricedRow[]): Snapshot {
 		table: tabulate(priced),
 		sources: sourcesIn(priced),
 		skipped,
+		oldestDays: oldestDaysOf(scan),
 		reading: { newest: newestBySource(priced), ...skipped },
 	};
 }
@@ -410,7 +465,7 @@ export async function runCli(
 			// already checked it, and the one before it is the same number of days back from there.
 			const { dayCount, end: now } = windowSpan(window, deps.now());
 			// One look's snapshot, taken once: a look finishing while this answers is the next request's.
-			const { table, sources, skipped, reading } = snapshot;
+			const { table, sources, skipped, oldestDays, reading } = snapshot;
 			return usagePayloadJson({
 				// Every section, and the window just before it for the tiles' change badges
 				// (myusage-gow.3), from one pass over the rows (myusage-gow.29).
@@ -418,6 +473,7 @@ export async function runCli(
 				sources,
 				planMonthlyPrice: options.plan,
 				skipped,
+				oldestDays,
 				reading,
 			});
 		};

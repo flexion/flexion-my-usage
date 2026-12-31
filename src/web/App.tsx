@@ -9,6 +9,7 @@ import {
 	useRef,
 	useState,
 } from "react";
+import { coverageNote, startsBeforeCoverage } from "../usage-coverage";
 import type { DayResponses } from "../usage-day";
 import {
 	periodTotals,
@@ -165,6 +166,7 @@ function Dashboard({
 		sessions,
 		breakdown,
 		skipped,
+		oldestDays,
 	} = payload;
 	const labelFor = modelLabeler(days);
 	// The day drawer's list is for the source these days were made for, and stays the same function
@@ -201,6 +203,10 @@ function Dashboard({
 						planMonthlyPrice={payload.planMonthlyPrice}
 						windowLabel={selectionLabel(window)}
 						projection={monthProjection(window, days)}
+						projectionIncomplete={
+							window === "mtd" && startsBeforeCoverage(oldestDays, days)
+						}
+						coverageNote={coverageNote(oldestDays, days)}
 					/>
 				</div>
 			))}

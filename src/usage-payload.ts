@@ -564,6 +564,16 @@ export interface UsagePayload {
 	planMonthlyPrice: number | null;
 	skipped: SkippedDatabases;
 	/**
+	 * How far back each source's usage reaches (myusage-gow.72): the local day (YYYY-MM-DD) its
+	 * oldest session file was last modified (Claude Code, Codex), or for opencode, whose history is
+	 * one database, the day of its earliest response. A source with no file is absent. A file's age
+	 * is not the age of what it holds (a transcript last written on the 14th can hold a response
+	 * from September), but it is what a cleanup of old files goes by, so earlier days can be
+	 * missing from the source's usage. Whichever window or source this payload is for, it is the
+	 * same: the page compares it with the window's first day (see usage-coverage.ts).
+	 */
+	oldestDays: Record<string, string>;
+	/**
 	 * The reading (the version route's answer: newest response time per source, and the skipped and
 	 * total database counts) of the look this payload was built from (myusage-gow.63). The page
 	 * keeps it as its baseline, so a later check that reads differently refetches, and usage that

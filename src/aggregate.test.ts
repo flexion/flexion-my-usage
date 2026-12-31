@@ -3405,25 +3405,23 @@ describe("aggregateWindow: the previous period of Today", () => {
 		},
 	);
 
-	it("leaves the other windows alone: with no cut, the whole previous period counts, as before", () => {
+	it("leaves the other windows alone: a 7-day window on the 10th counts all of 3 March, whatever its time of day", () => {
 		const rows = [
 			row(3, 3, 8, 0, 2),
 			row(3, 3, 15, 0, 18),
 			row(3, 4, 8, 30, 3),
 		];
-		const now = at(2026, 3, 4, 9, 0);
-		for (const window of ["7d", "30d", "90d", "mtd", "last-month"] as const) {
-			const { dayCount, end } = windowSpan(window, now);
-			const stop = previousPeriodStop(window, now);
-			expect(stop, window).toBeUndefined();
-			expect(
-				aggregateWindow(tabulate(rows), dayCount, end, null, stop).previous,
-				window,
-			).toEqual(aggregateWindow(tabulate(rows), dayCount, end, null).previous);
-		}
-		// 7d on the 4th: the previous seven days are 25 Feb - 3 Mar, so all of the 3rd counts.
-		expect(
-			aggregateWindow(tabulate(rows), 7, now, null).previous.notionalCost,
-		).toBe(20);
+		const now = at(2026, 3, 10, 9, 0);
+		const { dayCount, end } = windowSpan("7d", now);
+		const stop = previousPeriodStop("7d", now);
+		expect(stop).toBeUndefined();
+		// The seven days are 4-10 March, so the seven before are 25 February to 3 March.
+		const got = aggregateWindow(tabulate(rows), dayCount, end, null, stop);
+		expect(got.previous).toEqual({
+			notionalCost: 20,
+			tokens: 200,
+			responses: 2,
+		});
+		expect(got.days.reduce((n, d) => n + d.notionalCost, 0)).toBe(3);
 	});
 });

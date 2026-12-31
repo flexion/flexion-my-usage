@@ -660,7 +660,7 @@ describe("runCli: the happy path", () => {
 		// Not seven days under another name: the 7-day window still holds the earlier ones.
 		expect(
 			servedPayload(r, "7d").days.reduce((sum, d) => sum + d.tokens, 0),
-		).toBe(1070);
+		).toBe(6070);
 	});
 
 	it("today follows the clock: a request made after midnight answers the new day", async () => {

@@ -21,6 +21,7 @@ import { sourceLabel } from "../usage-source";
 import { type UsageVersion, versionChanged } from "../usage-version";
 import {
 	CUSTOM_WINDOW,
+	comparesToSameTime,
 	type DateRange,
 	selectionLabel,
 	type UsageWindow,
@@ -208,6 +209,7 @@ function Dashboard({
 						totals={periodTotals(days)}
 						previous={previous}
 						previousDays={days.length}
+						sameTimeOfDay={comparesToSameTime(window)}
 						planMonthlyPrice={payload.planMonthlyPrice}
 						windowLabel={selectionLabel(window)}
 						projection={monthProjection(window, days)}
@@ -242,6 +244,7 @@ function Dashboard({
 					windowLabel={selectionLabel(window)}
 					previous={previousByModel}
 					previousDays={days.length}
+					sameTimeOfDay={comparesToSameTime(window)}
 				/>
 			))}
 			{guard("Needs pricing", SECTION_IDS.needsPricing, () => (

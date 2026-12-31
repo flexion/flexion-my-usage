@@ -422,6 +422,135 @@ describe("App: live refresh", () => {
 		expect(load).toHaveBeenCalledTimes(3);
 	});
 
+	it("says the server can no longer be reached after two failed checks in a row, in a polite status region, and keeps the numbers", async () => {
+		const t = await ready(setup());
+		t.server.failing = true;
+		await t.minute();
+		expect(screen.queryByText(/Can't reach my-usage/)).toBeNull();
+		expect(screen.getByText("Updated 1 minute ago")).toBeTruthy();
+		await t.minute();
+		const notice = await screen.findByText(/Can't reach my-usage/);
+		// The first failed check ran a minute after START (12:00), so that is the time named.
+		expect(notice.textContent).toBe(
+			"Can't reach my-usage since 12:01 - the numbers are from before. Run my-usage again and open the address it prints.",
+		);
+		expect(notice.getAttribute("role")).toBe("status");
+		expect(screen.queryByRole("alert")).toBeNull();
+		expect(screen.queryByText(/^Updated /)).toBeNull();
+		expect(screen.getByText(onPage(1))).toBeTruthy();
+	});
+
+	it("starts the count over on a check that works: fail, work, fail shows no notice", async () => {
+		const t = await ready(setup());
+		t.server.failing = true;
+		await t.minute();
+		t.server.failing = false;
+		await t.minute();
+		t.server.failing = true;
+		await t.minute();
+		expect(screen.queryByText(/Can't reach my-usage/)).toBeNull();
+	});
+
+	it("clears the notice on the next check that works, with the reading unchanged and no new request for the data", async () => {
+		const t = await ready(setup());
+		t.server.failing = true;
+		await t.minute();
+		await t.minute();
+		await screen.findByText(/Can't reach my-usage/);
+		t.server.failing = false;
+		await t.minute();
+		await waitFor(() =>
+			expect(screen.queryByText(/Can't reach my-usage/)).toBeNull(),
+		);
+		expect(screen.getByText("Updated 3 minutes ago")).toBeTruthy();
+		expect(t.load).toHaveBeenCalledTimes(1);
+	});
+
+	it("counts a failed refetch after the reading changed as a failed check", async () => {
+		const fake = fakePollEnv();
+		let version: UsageVersion = reading({ claude: "t1" });
+		let failing = false;
+		const load = vi.fn(async () => {
+			if (failing) throw new Error("couldn't load usage data (HTTP 500)");
+			return payload(1, 0, { ...version });
+		});
+		render(
+			<App
+				loadDay={neverLoadDay}
+				save={noSave}
+				load={load}
+				live={{ loadVersion: async () => ({ ...version }), env: fake.env }}
+			/>,
+		);
+		await screen.findByText(onPage(1));
+		await watching(fake);
+		version = reading({ claude: "t2" });
+		failing = true;
+		await act(async () => {
+			fake.tick();
+		});
+		expect(screen.queryByText(/Can't reach my-usage/)).toBeNull();
+		await act(async () => {
+			fake.tick();
+		});
+		expect(load).toHaveBeenCalledTimes(3);
+		await screen.findByText(/Can't reach my-usage/);
+	});
+
+	it("counts no failure for a tab that is hidden: failed checks resume the count where it was once the tab is shown", async () => {
+		const t = await ready(setup());
+		t.server.failing = true;
+		await t.minute();
+		t.fake.setHidden(true);
+		const checks = t.loadVersion.mock.calls.length;
+		await t.minute();
+		await t.minute();
+		await t.minute();
+		expect(t.loadVersion.mock.calls.length).toBe(checks);
+		expect(screen.queryByText(/Can't reach my-usage/)).toBeNull();
+		// Shown again, the check made at once is the second failure, not a third.
+		await act(async () => {
+			t.fake.setHidden(false);
+		});
+		await screen.findByText(/Can't reach my-usage since 12:01 - /);
+	});
+
+	it("counts no failure for a check that fails after the tab was hidden", async () => {
+		const fake = fakePollEnv();
+		const rejections: ((reason: Error) => void)[] = [];
+		render(
+			<App
+				loadDay={neverLoadDay}
+				save={noSave}
+				load={async () => payload(1)}
+				live={{
+					loadVersion: () =>
+						new Promise((_, reject) => {
+							rejections.push(reject);
+					}),
+					env: fake.env,
+				}}
+			/>,
+		);
+		await screen.findByText(onPage(1));
+		await watching(fake);
+		await act(async () => {
+			fake.tick();
+		});
+		await act(async () => {
+			rejections[0]?.(new Error("server went away"));
+		});
+		// A second check is in flight when the tab is hidden; it fails, and counts for nothing.
+		await act(async () => {
+			fake.tick();
+		});
+		fake.setHidden(true);
+		await act(async () => {
+			rejections[1]?.(new Error("server went away"));
+		});
+		expect(screen.queryByText(/Can't reach my-usage/)).toBeNull();
+	});
+
 	it("pauses while the tab is hidden: no check is scheduled, and nothing is fetched", async () => {
 		const t = await ready(setup());
 		expect(t.fake.scheduled()).toEqual([60_000]);

@@ -2959,6 +2959,126 @@ describe("runCli: one day's responses", () => {
 // last read failed (myusage-gow.62): the page polls every minute, and re-reading every session
 // file each time took over a minute on a machine with 23,000 of them. `stat` is the fake disk's
 // answer; `read` records which files were actually read.
+describe("runCli: a line while a large first scan runs (myusage-gow.90)", () => {
+	const handlesOf = (n: number): SourceHandle[] =>
+		Array.from({ length: n }, (_, i) => ({
+			source: "claude",
+			path: `/t/${i}.jsonl`,
+		}));
+	const turns = async (n = 5) => {
+		for (let i = 0; i < n; i++) await new Promise((r) => setImmediate(r));
+	};
+
+	it("says how many files it is reading before any read has finished, on stderr", async () => {
+		const handles = handlesOf(501);
+		const release: (() => void)[] = [];
+		const r = record({
+			discover: async () => handles,
+			read: (handle) =>
+				new Promise((resolve) => {
+					release.push(() =>
+						resolve([{ ...row(handle.path, 1), source: "claude" }]),
+					);
+				}),
+		});
+
+		const running = runCli([], r.deps);
+		await turns();
+
+		// The reads are all still pending: the line was written after discovery, before they ended.
+		expect(release.length).toBeGreaterThan(0);
+		expect(r.stderr).toBe("my-usage: reading 501 usage files...\n");
+		expect(r.stdout).toBe("");
+
+		while (release.length < 501) {
+			release.splice(0).forEach((done) => {
+				done();
+			});
+			await turns();
+		}
+		release.splice(0).forEach((done) => {
+			done();
+		});
+		expect(await running).toBe(EXIT_OK);
+		expect(r.stderr).toBe("my-usage: reading 501 usage files...\n");
+	});
+
+	it("writes the count with thousands separators whatever the locale", async () => {
+		const r = record({ discover: async () => handlesOf(12_345) });
+		const originalLocale = Number.prototype.toLocaleString;
+		// A locale that groups with dots would show here if the count followed the process's.
+		Number.prototype.toLocaleString = function (
+			this: number,
+			locales?: Intl.LocalesArgument,
+			options?: Intl.NumberFormatOptions,
+		) {
+			return originalLocale.call(this, locales ?? "de-DE", options);
+		};
+		try {
+			await runCli([], r.deps);
+		} finally {
+			Number.prototype.toLocaleString = originalLocale;
+		}
+		expect(r.stderr).toBe("my-usage: reading 12,345 usage files...\n");
+	});
+
+	it("says nothing extra at 500 files", async () => {
+		const edge = record({
+			discover: async () => handlesOf(500),
+			read: async (handle) => [{ ...row(handle.path, 1), source: "claude" }],
+		});
+
+		expect(await runCli([], edge.deps)).toBe(EXIT_OK);
+
+		expect(edge.stderr).toBe("");
+		expect(edge.stdout).toBe(
+			"my-usage: 500 responses in the last 30 days (500 scanned in total)\n" +
+				`Serving at ${SERVER_URL} - press Ctrl+C to stop.\n`,
+		);
+	});
+
+	it("keeps stdout as it was above the threshold, so a script reading the Serving line still works", async () => {
+		const r = record({
+			discover: async () => handlesOf(501),
+			read: async (handle) => [{ ...row(handle.path, 1), source: "claude" }],
+		});
+
+		await runCli([], r.deps);
+
+		expect(r.stdout).toBe(
+			"my-usage: 501 responses in the last 30 days (501 scanned in total)\n" +
+				`Serving at ${SERVER_URL} - press Ctrl+C to stop.\n`,
+		);
+	});
+
+	it("prints no such line for a look started by the version route, even above 500 files", async () => {
+		let found = handlesOf(2);
+		const r = record({
+			discover: async () => found,
+			read: async (handle) => [{ ...row(handle.path, 1), source: "claude" }],
+		});
+		await runCli([], r.deps);
+		expect(r.stderr).toBe("");
+
+		found = handlesOf(700);
+		await r.served?.site.version();
+
+		expect(r.stderr).toBe("");
+	});
+
+	it("says it once in a run: a later look after a large first one adds nothing", async () => {
+		const r = record({
+			discover: async () => handlesOf(501),
+			read: async (handle) => [{ ...row(handle.path, 1), source: "claude" }],
+		});
+		await runCli([], r.deps);
+		await r.served?.site.version();
+		await r.served?.site.version();
+
+		expect(r.stderr).toBe("my-usage: reading 501 usage files...\n");
+	});
+});
+
 describe("runCli: a look re-reads only the files that changed (myusage-gow.62)", () => {
 	const NOW = new Date(2026, 2, 15, 13);
 	const T1 = new Date(2026, 2, 15, 9);

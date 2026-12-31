@@ -178,7 +178,7 @@ describe("ExportSection", () => {
 			"project,path,responses,tokens,notional_cost_usd",
 			"code/app,/y/code/app,2,15,2.000000",
 			"code/app,/x/code/app,2,15,1.000000",
-			`"'=sum,a",/=sum,a,2,15,0.250000`,
+			`"'=sum,a","/=sum,a",2,15,0.250000`,
 			"TOTAL,,6,45,3.250000",
 			"",
 		]);

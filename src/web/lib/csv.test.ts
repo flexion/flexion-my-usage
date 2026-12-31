@@ -1,9 +1,5 @@
 import { describe, expect, it } from "vitest";
-import type {
-	DayBucket,
-	ProjectTotals,
-	UsageRow,
-} from "../../usage-payload";
+import type { DayBucket, ProjectTotals, UsageRow } from "../../usage-payload";
 import {
 	csvCell,
 	csvFilename,
@@ -676,7 +672,7 @@ describe("projectsCsv", () => {
 
 	it("guards a folder whose name would start a formula, and quotes its comma", () => {
 		const text = projectsCsv([folder({ project: "/=sum,a" })]);
-		expect(text.split("\r\n")[1]).toBe(`"'=sum,a",/=sum,a,1,10,1.000000`);
+		expect(text.split("\r\n")[1]).toBe(`"'=sum,a","/=sum,a",1,10,1.000000`);
 		expect(parseCsv(text)[1]).toEqual([
 			"'=sum,a",
 			"/=sum,a",
@@ -725,7 +721,7 @@ describe("projectsCsv", () => {
 			projectsCsv([
 				folder({ project: "/a/x/one", notionalCost: 0.1234564 }),
 				folder({ project: "/a/x/two", notionalCost: 0.1234564 }),
-				folder({ project: "/a/x/three", notionalCost: 0.0000005 }),
+				folder({ project: "/a/x/three", notionalCost: 0.0000006 }),
 			]),
 		);
 		const costs = records.slice(1, -1).map((r) => Number(r[4]));

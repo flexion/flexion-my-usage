@@ -34,6 +34,7 @@ import { SectionNav } from "./components/SectionNav";
 import { SkeletonChart, SkeletonKpiRow } from "./components/Skeleton";
 import { csvFilename } from "./lib/csv";
 import { errorText } from "./lib/errorText";
+import { formatInt } from "./lib/formatters";
 import { type PollEnv, startPolling } from "./lib/livePolling";
 import { modelLabeler, rankModels } from "./lib/modelStacks";
 import { monthProjection } from "./lib/projection";
@@ -95,8 +96,8 @@ function dayKey(date: Date): number {
 }
 
 /**
- * Names how many discovered databases failed to read, or nothing when none did. Count-only on
- * purpose: which database failed, and why, already went to the terminal, and a failed database
+ * Names how many discovered usage files failed to read, or nothing when none did. Count-only on
+ * purpose: which usage file failed, and why, already went to the terminal, and a failed file
  * contributes no rows, so there is nothing to flag per day.
  */
 function SkipNote({ skipped }: { skipped: SkippedDatabases }) {
@@ -113,8 +114,9 @@ function SkipNote({ skipped }: { skipped: SkippedDatabases }) {
 				fontSize: "0.8125rem",
 			}}
 		>
-			{skipped.skipped} of {skipped.total} databases could not be read - see
-			terminal for details.
+			{`${formatInt(skipped.skipped)} of ${formatInt(skipped.total)} usage ${
+				skipped.total === 1 ? "file" : "files"
+			} could not be read - see terminal for details.`}
 		</p>
 	);
 }

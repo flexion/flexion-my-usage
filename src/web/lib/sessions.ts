@@ -5,7 +5,7 @@ import type { SessionTotals } from "../../usage-payload";
 import { sourceLabel } from "../../usage-source";
 import { type ModelRow, modelKey } from "./modelStacks";
 import { projectLabel } from "./projects";
-import { nextSort, sortedBy, type TableSort } from "./tableSort";
+import { nextSort, sortedBy, sortParam, type TableSort } from "./tableSort";
 
 /** A session's key: one source's session id (two sources may reuse an id). */
 export function sessionKey(session: SessionTotals): string {
@@ -28,10 +28,21 @@ export function sessionModelRows(session: SessionTotals): ModelRow[] {
 }
 
 /** A column of the Sessions table that can be sorted; Models is a list, so it cannot. */
-export type SessionSortKey =
-	"start" | "source" | "project" | "responses" | "tokens" | "notionalCost";
+export const SESSION_SORT_KEYS = [
+	"start",
+	"source",
+	"project",
+	"responses",
+	"tokens",
+	"notionalCost",
+] as const;
+
+export type SessionSortKey = (typeof SESSION_SORT_KEYS)[number];
 
 export type SessionSort = TableSort<SessionSortKey>;
+
+/** The table's sort in the address: `sessions=<column>.<asc|desc>`. */
+export const SESSION_SORT_PARAM = sortParam("sessions", SESSION_SORT_KEYS);
 
 /** The sort a press of a header gives: Start newest first, Source and Project A to Z, figures largest first. */
 export function nextSessionSort(

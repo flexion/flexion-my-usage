@@ -1,12 +1,23 @@
 // The Response latency table's ordering (myusage-gow.54).
 import type { ModelLatency } from "../../usage-payload";
 import { modelKey } from "./modelStacks";
-import { nextSort, sortedBy, type TableSort } from "./tableSort";
+import { nextSort, sortedBy, sortParam, type TableSort } from "./tableSort";
 
 /** A column of the Response latency table that can be sorted. */
-export type LatencySortKey = "model" | "responses" | "p50" | "p95" | "p99";
+export const LATENCY_SORT_KEYS = [
+	"model",
+	"responses",
+	"p50",
+	"p95",
+	"p99",
+] as const;
+
+export type LatencySortKey = (typeof LATENCY_SORT_KEYS)[number];
 
 export type LatencySort = TableSort<LatencySortKey>;
+
+/** The table's sort in the address: `latency=<column>.<asc|desc>`. */
+export const LATENCY_SORT_PARAM = sortParam("latency", LATENCY_SORT_KEYS);
 
 /** The sort a press of a header gives: Model A to Z, figures largest first. */
 export function nextLatencySort(

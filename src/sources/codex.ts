@@ -268,9 +268,13 @@ export const codexSource = {
 		options: ReadOptions = {},
 	): Promise<NormalizedUsageRow[]> {
 		const meta = await firstSessionMeta(handle.path, options);
+		// The thread's own id keeps the legacy response ids apart per thread; the rows belong to the
+		// session that started the thread (session_id), which for a sub-agent or review thread is not
+		// the thread's own id.
+		const threadId =
+			text(meta?.id) ?? basename(handle.path).replace(ROLLOUT_SUFFIX, "");
 		const context: Context = {
-			sessionId:
-				text(meta?.id) ?? basename(handle.path).replace(ROLLOUT_SUFFIX, ""),
+			sessionId: text(meta?.session_id) ?? threadId,
 			provider: text(meta?.model_provider) ?? DEFAULT_PROVIDER,
 			project: undefined,
 		};
@@ -289,7 +293,7 @@ export const codexSource = {
 		let model: string | undefined;
 		// The thread a line belongs to: the latest session_meta before it. A fork copies its
 		// parent's session_meta along with the lines, so copies share the parent's scope.
-		let scope = context.sessionId;
+		let scope = threadId;
 		// Whether the last token_usage_record that produced a row has not yet met its token_count.
 		let awaitingCount = false;
 		// The thread total the pending record carries, whose count repeats it; undefined when the

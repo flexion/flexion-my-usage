@@ -3,12 +3,15 @@ import type { ReactNode } from "react";
 
 export function KpiCard({
 	label,
+	name = label,
 	value,
 	delta,
 	sub,
 	accent = false,
 }: {
 	label: string;
+	/** The tile's accessible name, when the label alone would name two tiles on the page alike. */
+	name?: string;
 	value: string;
 	/** The change against the previous period, shown under the value (see TrendBadge, which supplies its own spacing). */
 	delta?: ReactNode;
@@ -18,7 +21,7 @@ export function KpiCard({
 }) {
 	return (
 		<section
-			aria-label={label}
+			aria-label={name}
 			style={{
 				flex: "1 1 180px",
 				minWidth: 0,

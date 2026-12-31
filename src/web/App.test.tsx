@@ -238,8 +238,9 @@ describe("App", () => {
 		// The model section's KPIs are this window's responses and tokens.
 		const models = screen.getByRole("region", { name: "By model" });
 		expect(
-			within(models).getByRole("region", { name: "Invocations" }).textContent,
-		).toBe("Invocations2Last 30 days");
+			within(models).getByRole("region", { name: "Responses in By model" })
+				.textContent,
+		).toBe("Responses2Last 30 days");
 		expect(
 			within(models).getByRole("region", { name: "Tokens" }).textContent,
 		).toBe("Tokens400Last 30 days");
@@ -757,18 +758,36 @@ describe("App", () => {
 		);
 	});
 
-	it("names skipped databases on the page itself", async () => {
-		render(
-			<App
-				loadDay={neverLoadDay}
-				save={noSave}
-				load={async () => ({ ...PAYLOAD, skipped: { skipped: 1, total: 3 } })}
-			/>,
-		);
-		expect((await screen.findByRole("status")).textContent).toBe(
-			"1 of 3 databases could not be read - see terminal for details.",
-		);
-	});
+	it.each([
+		[
+			5,
+			12345,
+			"5 of 12,345 usage files could not be read - see terminal for details.",
+		],
+		[
+			1234,
+			12345,
+			"1,234 of 12,345 usage files could not be read - see terminal for details.",
+		],
+		[
+			1,
+			12345,
+			"1 of 12,345 usage files could not be read - see terminal for details.",
+		],
+		[1, 1, "1 of 1 usage file could not be read - see terminal for details."],
+	])(
+		"names %i of %i skipped usage files on the page itself",
+		async (skipped, total, note) => {
+			render(
+				<App
+					loadDay={neverLoadDay}
+					save={noSave}
+					load={async () => ({ ...PAYLOAD, skipped: { skipped, total } })}
+				/>,
+			);
+			expect((await screen.findByRole("status")).textContent).toBe(note);
+		},
+	);
 
 	describe("one drawer at a time, a day's or a session's", () => {
 		const reserved = "min(26rem, 60vw)";
@@ -2285,6 +2304,239 @@ describe("App: the By Model rank and the Distribution measure", () => {
 		await waitFor(() => expect(ranked()).toEqual(["gamma", "beta", "alpha"]));
 		expect(rankPressed("Tokens")).toBe("true");
 		expect(distPressed("Tokens")).toBe("true");
+	});
+});
+
+// Each table's sort is kept in the address (myusage-gow.74), as `projects`, `sessions`, `skills`
+// and `latency` with `<column>.<asc|desc>`. Body swaps the dashboard for a loading skeleton at every
+// window or source pick, which unmounts the tables, so a sort held in them would go back to the
+// default order.
+describe("App: the tables' sorts", () => {
+	/** Three models and two sessions that the default order and the p95 or Tokens order rank apart. */
+	function tables(
+		window: WindowSelection,
+		source: string | null,
+	): UsagePayload {
+		const base = payloadForSource(window, source);
+		const model = (name: string, responses: number, p95: number) => ({
+			provider: "p",
+			model: name,
+			responses,
+			p50: 500,
+			p95,
+			p99: p95,
+		});
+		const [first] = PAYLOAD.sessions as [SessionTotals];
+		return {
+			...base,
+			latency: {
+				...PAYLOAD.latency,
+				byModel: [
+					model("alpha", 5, 3_800),
+					model("beta", 2, 9_000),
+					model("gamma", 1, 1_000),
+				],
+			},
+			sessions: [
+				first,
+				{
+					...first,
+					sessionId: "ses_other",
+					project: "/home/me/code/lib",
+					tokens: 900,
+					notionalCost: 0.5,
+				},
+			],
+		};
+	}
+	const load = async (window: WindowSelection, source: string | null) =>
+		tables(window, source);
+
+	const latencyTable = async () =>
+		within(
+			await screen.findByRole("table", { name: "Response latency by model" }),
+		);
+	const latencyP95 = async () =>
+		(await latencyTable()).getByRole("columnheader", { name: "p95" });
+	const latencyModels = async () =>
+		(await latencyTable())
+			.getAllByRole("row")
+			.slice(1)
+			.map((r) => /alpha|beta|gamma|delta/.exec(r.textContent ?? "")?.[0]);
+	const sessionsRegion = async () =>
+		within(await screen.findByRole("region", { name: "Sessions" }));
+	const sessionProjects = async () =>
+		(await sessionsRegion())
+			.getAllByRole("row")
+			.slice(1)
+			.map((r) => /code\/(app|lib)/.exec(r.textContent ?? "")?.[1]);
+	const sessionTokens = async () =>
+		(await sessionsRegion()).getByRole("columnheader", { name: "Tokens" });
+	const search = () => new URLSearchParams(window.location.search);
+
+	it("keeps the Response latency sort by p95 when the 7 days window is picked: the header is sorted, the rows are in order, and both parameters are in the address", async () => {
+		render(<App loadDay={neverLoadDay} save={noSave} load={load} />);
+		expect(await latencyModels()).toEqual(["alpha", "beta", "gamma"]);
+		fireEvent.click(
+			within(await latencyP95()).getByRole("button", { name: "p95" }),
+		);
+		expect((await latencyP95()).getAttribute("aria-sort")).toBe("descending");
+		expect(await latencyModels()).toEqual(["beta", "alpha", "gamma"]);
+		fireEvent.click(screen.getByRole("button", { name: "7 days" }));
+		expect(await screen.findByLabelText("Loading usage")).toBeTruthy();
+		expect((await latencyP95()).getAttribute("aria-sort")).toBe("descending");
+		expect(await latencyModels()).toEqual(["beta", "alpha", "gamma"]);
+		expect(search().get("latency")).toBe("p95.desc");
+		expect(search().get("window")).toBe("7d");
+	});
+
+	it("keeps the sort when a source is picked", async () => {
+		render(<App loadDay={neverLoadDay} save={noSave} load={load} />);
+		fireEvent.click(
+			within(await sessionTokens()).getByRole("button", { name: "Tokens" }),
+		);
+		fireEvent.click(await screen.findByRole("button", { name: "Codex" }));
+		expect((await sessionTokens()).getAttribute("aria-sort")).toBe(
+			"descending",
+		);
+		expect(await sessionProjects()).toEqual(["lib", "app"]);
+		expect(search().get("sessions")).toBe("tokens.desc");
+		expect(search().get("source")).toBe("codex");
+	});
+
+	it("keeps two tables' sorts at once", async () => {
+		render(<App loadDay={neverLoadDay} save={noSave} load={load} />);
+		fireEvent.click(
+			within(await sessionTokens()).getByRole("button", { name: "Tokens" }),
+		);
+		fireEvent.click(
+			within(await latencyP95()).getByRole("button", { name: "p95" }),
+		);
+		expect(search().get("sessions")).toBe("tokens.desc");
+		expect(search().get("latency")).toBe("p95.desc");
+		fireEvent.click(screen.getByRole("button", { name: "90 days" }));
+		expect((await sessionTokens()).getAttribute("aria-sort")).toBe(
+			"descending",
+		);
+		expect((await latencyP95()).getAttribute("aria-sort")).toBe("descending");
+		expect(await sessionProjects()).toEqual(["lib", "app"]);
+		expect(await latencyModels()).toEqual(["beta", "alpha", "gamma"]);
+		expect(search().get("sessions")).toBe("tokens.desc");
+		expect(search().get("latency")).toBe("p95.desc");
+		expect(search().get("window")).toBe("90d");
+	});
+
+	it("opens on the sort the address names, so a reload keeps it", async () => {
+		window.history.replaceState(
+			null,
+			"",
+			"/?latency=p95.asc&sessions=tokens.desc",
+		);
+		render(<App loadDay={neverLoadDay} save={noSave} load={load} />);
+		expect(await latencyModels()).toEqual(["gamma", "alpha", "beta"]);
+		expect((await latencyP95()).getAttribute("aria-sort")).toBe("ascending");
+		expect(await sessionProjects()).toEqual(["lib", "app"]);
+	});
+
+	it("a press replaces the history entry, so a window pick then Back returns to the entry that holds the sort", async () => {
+		render(<App loadDay={neverLoadDay} save={noSave} load={load} />);
+		await sessionsRegion();
+		const entries = window.history.length;
+		fireEvent.click(
+			within(await sessionTokens()).getByRole("button", { name: "Tokens" }),
+		);
+		expect(window.history.length).toBe(entries);
+		fireEvent.click(screen.getByRole("button", { name: "7 days" }));
+		await sessionsRegion();
+		expect(window.history.length).toBe(entries + 1);
+		await act(async () => {
+			window.history.back();
+		});
+		await waitFor(() => expect(pressed("30 days")).toBe("true"));
+		expect((await sessionTokens()).getAttribute("aria-sort")).toBe(
+			"descending",
+		);
+		expect(window.location.search).toBe("?sessions=tokens.desc");
+		await act(async () => {
+			window.history.forward();
+		});
+		await waitFor(() => expect(pressed("7 days")).toBe("true"));
+		expect((await sessionTokens()).getAttribute("aria-sort")).toBe(
+			"descending",
+		);
+		expect(window.location.search).toBe("?sessions=tokens.desc&window=7d");
+	});
+
+	it("keeps the sort through a live refresh, whose new payload arrives in the sorted order", async () => {
+		const fake = fakePollEnv();
+		let generation = 1;
+		let version: UsageVersion = {
+			newest: { claude: "t1" },
+			skipped: 0,
+			total: 1,
+		};
+		// The refreshed payload holds a fourth model, slower than any other.
+		const refreshing = async (
+			window: WindowSelection,
+			source: string | null,
+		) => {
+			const base = tables(window, source);
+			if (generation === 1) return base;
+			return {
+				...base,
+				latency: {
+					...base.latency,
+					byModel: [
+						...base.latency.byModel,
+						{
+							provider: "p",
+							model: "delta",
+							responses: 1,
+							p50: 500,
+							p95: 20_000,
+							p99: 20_000,
+						},
+					],
+				},
+			};
+		};
+		render(
+			<App
+				loadDay={neverLoadDay}
+				save={noSave}
+				load={refreshing}
+				live={{ loadVersion: async () => ({ ...version }), env: fake.env }}
+			/>,
+		);
+		fireEvent.click(
+			within(await latencyP95()).getByRole("button", { name: "p95" }),
+		);
+		expect(await latencyModels()).toEqual(["beta", "alpha", "gamma"]);
+		await act(async () => {});
+		generation = 2;
+		version = { newest: { claude: "t2" }, skipped: 0, total: 1 };
+		await act(async () => {
+			fake.tick();
+		});
+		await waitFor(async () =>
+			expect(await latencyModels()).toEqual([
+				"delta",
+				"beta",
+				"alpha",
+				"gamma",
+			]),
+		);
+		expect((await latencyP95()).getAttribute("aria-sort")).toBe("descending");
+	});
+
+	it("reads a column it does not know as the default order, with no header sorted, and does not throw", async () => {
+		window.history.replaceState(null, "", "/?sessions=bogus.up");
+		render(<App loadDay={neverLoadDay} save={noSave} load={load} />);
+		expect(await sessionProjects()).toEqual(["app", "lib"]);
+		for (const cell of (await sessionsRegion()).getAllByRole("columnheader")) {
+			expect(cell.getAttribute("aria-sort")).toBeNull();
+		}
+		expect(window.location.search).toBe("?sessions=bogus.up");
 	});
 });
 

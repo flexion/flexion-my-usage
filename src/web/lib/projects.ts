@@ -2,7 +2,7 @@
 // segments (a Claude Code worktree by its repository's), merged where two folders share a label,
 // and cut to the top few with the tail folded into one Other row. Plain data in, plain data out, like the other lib modules.
 import type { ProjectTotals } from "../../usage-payload";
-import { nextSort, type TableSort } from "./tableSort";
+import { nextSort, sortParam, type TableSort } from "./tableSort";
 
 /** Named rows before the rest fold into Other. */
 export const PROJECT_TOP_N = 8;
@@ -67,9 +67,19 @@ function addTo(into: Figures, add: Figures): void {
 }
 
 /** A column the table can be sorted by. */
-export type ProjectSortKey = "label" | "responses" | "tokens" | "notionalCost";
+export const PROJECT_SORT_KEYS = [
+	"label",
+	"responses",
+	"tokens",
+	"notionalCost",
+] as const;
+
+export type ProjectSortKey = (typeof PROJECT_SORT_KEYS)[number];
 
 export type ProjectSort = TableSort<ProjectSortKey>;
+
+/** The table's sort in the address: `projects=<column>.<asc|desc>`. */
+export const PROJECT_SORT_PARAM = sortParam("projects", PROJECT_SORT_KEYS);
 
 /**
  * The sort a press of a header gives: the first press of a column sorts largest first (A to Z for

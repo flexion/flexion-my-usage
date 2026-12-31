@@ -5,6 +5,7 @@ import { fileURLToPath } from "node:url";
 import { zstdCompressSync } from "node:zlib";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { makeFixtureDir } from "../__tests__/test-fixture-root.js";
+import { aggregateSessions } from "../aggregate.js";
 import { type CliDeps, EXIT_OK, runCli } from "../cli.js";
 import {
 	fakeFetch,
@@ -435,7 +436,7 @@ describe("codexSource.discover: archived_sessions", () => {
 		await writeArchived(
 			home,
 			"old",
-			[sessionMeta({ id: "old" }), record({ id: "resp_z" })],
+			[sessionMeta({ id: "old", session_id: "old" }), record({ id: "resp_z" })],
 			true,
 		);
 
@@ -942,28 +943,71 @@ describe("codexSource.read", () => {
 		expect(absent[0]?.provider).toBe("openai");
 	});
 
-	it("takes the session id from session_meta, else from the file name", async () => {
-		const withMeta = await readLines([
-			sessionMeta({ id: "meta-id" }),
-			record(),
-		]);
-		const without = await readLines([record()], "from-file-name");
-		const emptyId = await readLines(
-			[sessionMeta({ id: "" }), record()],
-			"fallback",
-		);
+	it.each([
+		["session_id", { id: "T2", session_id: "S1" }, "S1"],
+		[
+			"id, when session_id is missing",
+			{ id: "T2", session_id: undefined },
+			"T2",
+		],
+		["id, when session_id is empty", { id: "T2", session_id: "" }, "T2"],
+		["id, when session_id is not a string", { id: "T2", session_id: 7 }, "T2"],
+		[
+			"file name, when id is empty and session_id is missing",
+			{ id: "", session_id: undefined },
+			"rollout-2026-03-04T05-06-07-case",
+		],
+		[
+			"file name, when neither id nor session_id is there",
+			{ id: undefined, session_id: undefined },
+			"rollout-2026-03-04T05-06-07-case",
+		],
+	])(
+		"takes the session from session_meta's %s",
+		async (_name, meta, expected) => {
+			const rows = await readLines([sessionMeta(meta), record()], "case");
 
-		expect(withMeta[0]?.sessionId).toBe("meta-id");
-		expect(without[0]?.sessionId).toBe(
+			expect(rows[0]?.sessionId).toBe(expected);
+		},
+	);
+
+	it("takes the file name when the rollout has no session_meta", async () => {
+		const rows = await readLines([record()], "from-file-name");
+
+		expect(rows[0]?.sessionId).toBe(
 			"rollout-2026-03-04T05-06-07-from-file-name",
 		);
-		expect(emptyId[0]?.sessionId).toBe("rollout-2026-03-04T05-06-07-fallback");
+	});
+
+	it("counts a sub-agent thread's rows in the session that started it", async () => {
+		const subagent = await readLines(
+			[
+				sessionMeta({
+					id: "T2",
+					session_id: "S1",
+					parent_thread_id: "T1",
+					thread_source: "subagent",
+				}),
+				record(),
+			],
+			"sub",
+		);
+
+		expect(subagent.map((row) => row.sessionId)).toEqual(["S1"]);
 	});
 
 	it("uses the first session_meta only: a forked or resumed file may repeat it", async () => {
 		const rows = await readLines([
-			sessionMeta({ id: "first", model_provider: "openai" }),
-			sessionMeta({ id: "second", model_provider: "azure" }),
+			sessionMeta({
+				id: "first",
+				session_id: "first",
+				model_provider: "openai",
+			}),
+			sessionMeta({
+				id: "second",
+				session_id: "second",
+				model_provider: "azure",
+			}),
 			record(),
 		]);
 
@@ -1049,10 +1093,28 @@ describe("codexSource.read: rollouts without token_usage_record (older Codex)", 
 		expect(dedupeRows([...one, ...two])).toHaveLength(2);
 	});
 
+	it("builds an older sub-agent rollout's response ids from the thread id, not the session", async () => {
+		const only = usage();
+		const lines = (id: string) => [
+			sessionMeta({ id, session_id: "S1", parent_thread_id: "T1" }),
+			turnContext(),
+			tokenCount(only, only, "2026-03-04T05:06:07.000Z"),
+		];
+
+		const a = await readLines(lines("T2"), "a");
+		const b = await readLines(lines("T3"), "b");
+
+		expect(a.map((row) => row.sessionId)).toEqual(["S1"]);
+		expect(b.map((row) => row.sessionId)).toEqual(["S1"]);
+		// Two threads of one session with identical usage are two responses, not one: their legacy
+		// ids are built from each thread's own id (built from the session they would collide).
+		expect(dedupeRows([...a, ...b])).toHaveLength(2);
+	});
+
 	it("counts two different sessions whose token_counts carry identical usage", async () => {
 		const only = usage();
 		const lines = (id: string) => [
-			sessionMeta({ id }),
+			sessionMeta({ id, session_id: id }),
 			turnContext(),
 			tokenCount(only, only, "2026-03-04T05:06:07.000Z"),
 		];
@@ -1688,7 +1750,12 @@ describe("codexSource.read: streamed rollouts", () => {
 		const path = await writeRollout(home, "late-meta", [
 			turnContext(),
 			record({ id: "resp_1" }),
-			sessionMeta({ id: "late-thread", model_provider: "azure", cwd: "/late" }),
+			sessionMeta({
+				id: "late-thread",
+				session_id: "late-thread",
+				model_provider: "azure",
+				cwd: "/late",
+			}),
 			record({ id: "resp_2" }),
 		]);
 
@@ -1711,7 +1778,11 @@ describe("codexSource.read: streamed rollouts", () => {
 	it("keeps an older-format token_count's id in its thread's scope when the session_meta comes after it", async () => {
 		const only = usage();
 		const meta = () =>
-			sessionMeta({ id: "late-thread", model_provider: "azure" });
+			sessionMeta({
+				id: "late-thread",
+				session_id: "late-session",
+				model_provider: "azure",
+			});
 
 		const first = await readLines([meta(), turnContext(), tokenCount(only)]);
 		const late = await readLines(
@@ -1723,7 +1794,8 @@ describe("codexSource.read: streamed rollouts", () => {
 		expect(late.map((row) => row.messageId)).toEqual(
 			first.map((row) => row.messageId),
 		);
-		expect(late.map((row) => row.sessionId)).toEqual(["late-thread"]);
+		// The ids stay in the thread's scope; the rows belong to the session that started it.
+		expect(late.map((row) => row.sessionId)).toEqual(["late-session"]);
 		expect(late.map((row) => row.provider)).toEqual(["azure"]);
 	});
 
@@ -1774,6 +1846,66 @@ describe("codexSource.read: pricing", () => {
 		expect(row).toMatchObject({ provider: "openai", unpriced: false });
 		// 0.5M uncached at $1.25 per M plus 0.5M cached at $0.125 per M.
 		expect(row?.notionalCost).toBeCloseTo(0.5 * 1.25 + 0.5 * 0.125, 9);
+	});
+});
+
+describe("codexSource.read: sub-agent threads", () => {
+	it("sums a root thread and its sub-agent thread into one session of five responses, costing the five rows' sum", async () => {
+		const home = await isolatedHome();
+		vi.stubEnv("CODEX_HOME", home);
+		const root = [
+			sessionMeta({ id: "S1", session_id: "S1" }),
+			record({ id: "resp_r1" }),
+			record({ id: "resp_r2", usage: usage({ input_tokens: 2000 }) }),
+		];
+		const sub = [
+			sessionMeta({
+				id: "T2",
+				session_id: "S1",
+				parent_thread_id: "S1",
+				thread_source: "subagent",
+			}),
+			record({ id: "resp_s1" }),
+			record({ id: "resp_s2", usage: usage({ input_tokens: 3000 }) }),
+			record({ id: "resp_s3", usage: usage({ output_tokens: 500 }) }),
+		];
+		await writeRollout(home, "S1", root);
+		await writeRollout(home, "T2", sub);
+
+		const combined = combineSources([codexSource]);
+		const handles = await combined.discover();
+		const rows = (
+			await Promise.all(handles.map((handle) => combined.read(handle)))
+		).flat();
+		const priced = await price(rows, {
+			cacheDir: await newCacheDir(),
+			fetch: fakeFetch(LITELLM_FIXTURE),
+			warn: () => {},
+		});
+		const sessions = aggregateSessions(
+			priced,
+			3,
+			new Date("2026-03-05T12:00:00.000Z"),
+		);
+
+		expect(rows).toHaveLength(5);
+		expect(sessions).toHaveLength(1);
+		expect(sessions[0]).toMatchObject({ sessionId: "S1", responses: 5 });
+		const sum = priced.reduce((total, row) => total + row.notionalCost, 0);
+		expect(sum).toBeGreaterThan(0);
+		expect(sessions[0]?.notionalCost).toBeCloseTo(sum, 9);
+		const tokens = rows.reduce(
+			(total, row) =>
+				total +
+				row.tokens.input +
+				row.tokens.output +
+				row.tokens.reasoning +
+				row.tokens.cacheRead +
+				row.tokens.cacheWrite,
+			0,
+		);
+		expect(sessions[0]?.tokens).toBe(tokens);
+		expect(sessions[0]?.models.map((model) => model.responses)).toEqual([5]);
 	});
 });
 

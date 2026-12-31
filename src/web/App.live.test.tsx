@@ -527,7 +527,7 @@ describe("App: live refresh", () => {
 					loadVersion: () =>
 						new Promise((_, reject) => {
 							rejections.push(reject);
-					}),
+						}),
 					env: fake.env,
 				}}
 			/>,
@@ -664,7 +664,7 @@ describe("App: live refresh", () => {
 		expect(screen.queryByText(/^Updated /)).toBeNull();
 	});
 
-	it("keeps ageing while checks fail: the line says how stale it is, with no alert", async () => {
+	it("keeps ageing while one check fails, and swaps the age for the notice at the second: no alert either way", async () => {
 		const t = await ready(setup());
 		t.server.failing = true;
 		await t.minute();
@@ -672,7 +672,10 @@ describe("App: live refresh", () => {
 		expect(screen.getByText("Updated 1 minute ago")).toBeTruthy();
 		await t.minute();
 		expect(t.loadVersion).toHaveBeenCalledTimes(2);
-		expect(screen.getByText("Updated 2 minutes ago")).toBeTruthy();
+		expect(screen.queryByText(/^Updated /)).toBeNull();
+		expect(
+			screen.getByText(/^Can't reach my-usage since 12:01 - /),
+		).toBeTruthy();
 		expect(screen.queryByRole("alert")).toBeNull();
 		// The numbers already on show stay.
 		expect(screen.getByText(onPage(1))).toBeTruthy();
